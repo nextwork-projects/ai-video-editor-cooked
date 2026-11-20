@@ -275,7 +275,8 @@ class InMemoryUsageLedger(UsageLedger):
 
 
 def _account(value):
-    """An opaque account identifier, supplied by the caller; stories 1.2 and 1.3 create the account."""
+    """An opaque account identifier, supplied by the caller; story 1.2 creates the account and story
+    1.3 proves the paid access that gates editing."""
     if not isinstance(value, str) or not value.strip():
         raise EntitlementError(NO_ACCOUNT_CONTEXT, "an account identifier is required")
     return value

@@ -27,3 +27,12 @@ to `in-progress`, and `check.yml` adds the minimum-Python hosted demo job.
 To resume: commit or stash that work, take a branch that fits story 1.2
 (e.g. `feat/1-2-verify-waitlist-email-access`), and re-invoke with `story 1.2`. This record is
 itself untracked, so commit it with the rest.
+
+## Resolved
+
+The owner approved the remediation in the same session. The 1.1 review work and both halt records
+were committed as `5db3514` on `feat/1-1-account-entitlements`, and
+`feat/1-2-verify-waitlist-email-access` was branched from it with a clean tree. The run then
+resumed at step-01 item 4 and routed to
+`_bmad-output/implementation-artifacts/spec-1-2-verify-waitlist-email-access.md`. This file is kept
+as the halt record, not as current state; the live artifact is that spec.

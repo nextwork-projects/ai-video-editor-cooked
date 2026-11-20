@@ -21,7 +21,7 @@ for s in "$T/fetch.py demo" "$T/editplan.py demo" "$T/visual.py demo" "$T/graphi
   "$A/motion/scripts/check_motion.py demo" "$A/motion/scripts/check_composition.py demo" "$A/motion/scripts/measure_ink.py demo" \
   "$A/motion/scripts/clip_motion.py demo" "$A/style-edit/scripts/style_check.py demo" "$A/product-video/scripts/gates.py demo" "$A/product-video/scripts/product.py demo" \
   "$A/product-video/scripts/journey.py demo" "$A/product-video/scripts/meter.py demo" "$A/product-video/scripts/sound.py demo" \
-  "$A/improve/scripts/improve.py demo" "$A/update/scripts/update.py demo" "hosted/entitlements.py demo" "$A/style-edit/scripts/preview.py demo" "tests/golden.py demo" "tests/fresh_install.py demo"; do
+  "$A/improve/scripts/improve.py demo" "$A/update/scripts/update.py demo" "hosted/entitlements.py demo" "hosted/access.py demo" "$A/style-edit/scripts/preview.py demo" "tests/golden.py demo" "tests/fresh_install.py demo"; do
   echo "== $s"
   # shellcheck disable=SC2086
   "$PY" $s || failed+=("$s")   # keep going: one CI run lists every failing check, not just the first
