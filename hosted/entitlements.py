@@ -121,7 +121,9 @@ class PolicyRecord:
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
-            object.__setattr__(self, name, value.strip())
+            # Account subjects are opaque identifiers. Program names and versions are normalized labels.
+            normalized = value if name == "subject" and self.scope == SCOPE_ACCOUNT else value.strip()
+            object.__setattr__(self, name, normalized)
         for name in ("project_capacity", "master_allowance"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
@@ -144,7 +146,6 @@ class MasterConsumption:
     def __post_init__(self):
         if not isinstance(self.account, str) or not self.account.strip():
             raise ValueError("account must be a non-empty string")
-        object.__setattr__(self, "account", self.account.strip())
         object.__setattr__(self, "at", _utc(self.at))
         if not isinstance(self.reference, str):
             raise ValueError("reference must be a string")
@@ -218,7 +219,9 @@ class UsageLedger(ABC):
 
 class InMemoryPolicyStore(PolicyStore):
     def __init__(self, records=()):
-        self._records = list(records)
+        self._records = []
+        for record in records:
+            self.add(record)
 
     def add(self, record):
         if not isinstance(record, PolicyRecord):
@@ -259,7 +262,7 @@ class InMemoryUsageLedger(UsageLedger):
 
     def append_master_consumption(self, account, at=None, reference=""):
         account = _account(account)
-        event = MasterConsumption(account=account, at=at or datetime.now(timezone.utc), reference=reference)
+        event = MasterConsumption(account=account, at=at if at is not None else datetime.now(timezone.utc), reference=reference)
         self._masters.setdefault(account, []).append(event)
         return event
 
@@ -275,6 +278,12 @@ def _account(value):
     """An opaque account identifier, supplied by the caller; stories 1.2 and 1.3 create the account."""
     if not isinstance(value, str) or not value.strip():
         raise EntitlementError(NO_ACCOUNT_CONTEXT, "an account identifier is required")
+    return value
+
+
+def _program(value):
+    if not isinstance(value, str) or not value.strip():
+        raise EntitlementError(NO_POLICY_CONTEXT, "a non-empty program identifier is required")
     return value.strip()
 
 
@@ -299,6 +308,7 @@ class Entitlements:
     def policy(self, account, program=PROGRAM, at=None):
         """The record in force for the account at that instant, or EntitlementError no_policy_context."""
         account = _account(account)
+        program = _program(program)
         at = _utc(at) if at is not None else datetime.now(timezone.utc)
         override = _newest_effective(self.policy_store.records(SCOPE_ACCOUNT, account), at)
         if override is not None:
@@ -324,7 +334,14 @@ class Entitlements:
             used, limit, reason = self.usage.masters_consumed(account), record.master_allowance, MASTER_ALLOWANCE_EXHAUSTED
         remaining = max(0, limit - used)
         if remaining == 0:
-            guidance = NO_PROJECT_ALLOWED if action == "project.create" and limit == 0 else GUIDANCE[reason]
+            if action == "project.create" and limit == 0:
+                guidance = NO_PROJECT_ALLOWED
+            elif action == "project.create":
+                needed = max(1, used - limit + 1)
+                noun = "project" if needed == 1 else "projects"
+                guidance = f"Delete {needed} existing {noun} to free enough capacity, then create again."
+            else:
+                guidance = GUIDANCE[reason]
             return Decision(False, action, reason, limit, used, 0, record.version, guidance)
         return Decision(True, action, OK, limit, used, remaining, record.version)
 
@@ -357,7 +374,7 @@ def _flags(argv, allowed):
             raise ValueError(f"unknown option {item.split('=', 1)[0]}")
         if not sep:
             value = next(items, None)
-            if value is None:
+            if value is None or value.startswith("--"):
                 raise ValueError(f"--{key} needs a value")
         flags[key] = value
     return words, flags
@@ -394,7 +411,7 @@ def _decide(argv):
     account, action = words
     entitlements, _, _ = seeded()
     _preload(entitlements, account, flags)
-    decision = entitlements.decide(account, action, program=flags.get("program") or PROGRAM,
+    decision = entitlements.decide(account, action, program=flags.get("program", PROGRAM),
                                    at=_when(flags.get("at")))
     print(json.dumps(decision.to_dict(), indent=1))
     return 0
@@ -450,6 +467,7 @@ def demo():
     d = ent.decide("acct-a", "project.create", at=now)
     assert not d.allowed and d.reason == PROJECT_CAPACITY_REACHED and d.used == 1 and d.remaining == 0, d
     assert "delete" in d.guidance.lower(), d
+    assert "1 existing project" in d.guidance, d
     assert ent.usage.projects_held("acct-a") == 1, "resolving a decision never touches the project"
 
     # Master unused: allowed with no consumption yet.
@@ -486,6 +504,7 @@ def demo():
     d = ent2.decide("acct-b", "project.create", at=now)
     assert not d.allowed and d.reason == PROJECT_CAPACITY_REACHED and d.used == 2 and d.remaining == 0, d
     assert d.policy_version == "cut" and ent2.usage.projects_held("acct-b") == 2, "usage is not rewritten"
+    assert "2 existing projects" in d.guidance, d
     assert json.dumps(ent2.usage.snapshot("acct-b"), sort_keys=True) == held
 
     # Future-dated policy: today uses the previous version, from its effective instant the new one, and
@@ -498,6 +517,9 @@ def demo():
     assert d.policy_version == "early-access:v1" and not d.allowed, d
     d = ent3.decide("acct-c", "project.create", at=tomorrow)
     assert d.policy_version == "early-access:v2" and d.used == 1 and d.remaining == 1, d
+    store3.add(PolicyRecord("backfilled", SCOPE_PROGRAM, PROGRAM, 9, 9, now + timedelta(hours=6)))
+    d = ent3.decide("acct-c", "project.create", at=tomorrow)
+    assert d.policy_version == "early-access:v2" and d.limit == 2, d
     assert json.dumps(ent3.usage.snapshot("acct-c"), sort_keys=True) == used
 
     # Account override: it wins for that account only, and alone it is enough context.
@@ -510,6 +532,28 @@ def demo():
     only_override = Entitlements(InMemoryPolicyStore([PolicyRecord("vip", SCOPE_ACCOUNT, "acct-d", 3, 2, now)]),
                                  InMemoryUsageLedger())
     assert only_override.decide("acct-d", "project.create", at=now).allowed
+
+    # Account identifiers are opaque: surrounding whitespace is not silently rewritten.
+    opaque_id = " acct-space "
+    opaque_store = InMemoryPolicyStore([PolicyRecord("opaque", SCOPE_ACCOUNT, opaque_id, 2, 1, now)])
+    assert opaque_store.records(SCOPE_ACCOUNT, opaque_id)[0].subject == opaque_id
+    opaque_usage = InMemoryUsageLedger()
+    opaque_usage.claim_project(opaque_id)
+    assert opaque_usage.projects_held(opaque_id) == 1 and opaque_usage.projects_held(opaque_id.strip()) == 0
+
+    # Constructor records pass through the same validation as later additions.
+    try:
+        InMemoryPolicyStore([seeded_policy, seeded_policy])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("duplicate constructor policy versions were accepted")
+    try:
+        InMemoryPolicyStore([object()])
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("a non-policy constructor record was accepted")
 
     # Program scoping: a beta record is used only when beta is the program asked for.
     ent5, store5, _ = seeded()
@@ -580,6 +624,18 @@ def demo():
     ent.usage.append_master_consumption("acct-a", at=now, reference="master-2")
     assert [e["reference"] for e in ent.usage.snapshot("acct-a")["consumptions"]] == ["master-1", "master-2"]
 
+    # Master allowance changes preserve usage, stay account-scoped, and never reset at a month boundary.
+    ent7, store7, _ = seeded()
+    ent7.usage.append_master_consumption("acct-i", at=now, reference="old-master")
+    store7.add(PolicyRecord("acct-i:v2", SCOPE_ACCOUNT, "acct-i", 1, 2, tomorrow))
+    d = ent7.decide("acct-i", "master.render", at=tomorrow)
+    assert d.allowed and d.used == 1 and d.remaining == 1 and d.policy_version == "acct-i:v2", d
+    ent7.usage.append_master_consumption("acct-i", at=tomorrow, reference="new-master")
+    next_month = tomorrow + timedelta(days=31)
+    d = ent7.decide("acct-i", "master.render", at=next_month)
+    assert not d.allowed and d.used == 2 and d.remaining == 0, d
+    assert ent7.decide("acct-j", "master.render", at=next_month).allowed, "usage is account-scoped"
+
     # A new version is added, never edited: the seeded record is unchanged and both remain readable.
     assert store.records(SCOPE_PROGRAM, PROGRAM)[0] is seeded_policy, "a policy change never edits a record"
     try:
@@ -602,10 +658,23 @@ def demo():
     assert _when("2026-11-20T00:00:00Z") == _when("2026-11-20"), "a trailing Z parses as UTC"
     status, out, _ = cli(["decide", "acct-cli", "project.create", "--at", "2026-11-20"])
     payload = json.loads(out)
-    assert status == 0 and payload["reason"] == OK and payload["policy_version"] == seeded_policy.version, (status, payload)
+    assert status == 0 and payload == {
+        "allowed": True, "action": "project.create", "reason": OK, "limit": 1, "used": 0,
+        "remaining": 1, "policy_version": seeded_policy.version, "guidance": None,
+    }, (status, payload)
     status, out, _ = cli(["decide", "acct-cli", "project.create", "--projects", "1", "--at", "2026-11-20"])
     payload = json.loads(out)
-    assert status == 0 and payload["reason"] == PROJECT_CAPACITY_REACHED, (status, payload)
+    assert status == 0 and payload == {
+        "allowed": False, "action": "project.create", "reason": PROJECT_CAPACITY_REACHED, "limit": 1,
+        "used": 1, "remaining": 0, "policy_version": seeded_policy.version,
+        "guidance": "Delete 1 existing project to free enough capacity, then create again.",
+    }, (status, payload)
+    status, out, _ = cli(["decide", "acct-cli", "preview.render"])
+    payload = json.loads(out)
+    assert status == 0 and payload == {
+        "allowed": True, "action": "preview.render", "reason": NOT_GATED, "limit": None,
+        "used": None, "remaining": None, "policy_version": None, "guidance": None,
+    }, (status, payload)
     status, out, _ = cli(["usage", "acct-cli", "--projects", "1", "--masters", "1"])
     snapshot = json.loads(out)
     assert status == 0 and snapshot["projects_held"] == 1 and snapshot["masters_consumed"] == 1, (status, snapshot)
@@ -614,6 +683,14 @@ def demo():
     assert status == 0 and record["version"] == "cli:v1", (status, record)
     assert record["effective_from"] == "2026-11-20T00:00:00Z", record
     assert "in-memory only" in err and "does not persist between runs" in err, err
+    status, out, err = cli(["decide", "acct-cli", "project.create", "--program", "beta"])
+    assert status == 2 and out == "" and NO_POLICY_CONTEXT in err, (status, out, err)
+    status, out, err = cli(["decide", "acct-cli", "project.create", "--program", ""])
+    assert status == 2 and out == "" and NO_POLICY_CONTEXT in err, (status, out, err)
+    status, out, err = cli(["decide", "acct-cli", "project.create", "--at", "--projects", "1"])
+    assert status == 2 and out == "" and "--at needs a value" in err, (status, out, err)
+    status, out, err = cli(["demo", "--typo"])
+    assert status == 2 and "entitlements.py" in out, (status, out, err)
     status, _, err = cli(["decide", "acct-cli", "project.create", "--project", "1"])
     assert status == 2 and "--project" in err, (status, err)
 
@@ -623,7 +700,7 @@ def demo():
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     try:
-        if args[:1] == ["demo"]:
+        if args == ["demo"]:
             return demo()
         if args[:1] == ["decide"]:
             return _decide(args[1:])

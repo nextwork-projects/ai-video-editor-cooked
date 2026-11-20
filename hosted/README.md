@@ -13,7 +13,9 @@ never rewrites usage, and releasing a project slot never touches master history,
 deletion from resetting the allowance.
 
 `Decision` is the single object for enforcement, future worker authorization, and future quota copy.
-Callers render it; they never re-derive limits or counters from policy and usage themselves.
+Callers render it; they never re-derive limits or counters from policy and usage themselves. A `not_gated`
+decision exempts only this entitlement quota: callers still perform authentication, ownership, admission,
+artifact-availability and any other action-specific checks before granting access.
 
 ## What is deliberately absent
 
@@ -27,10 +29,13 @@ an opaque identifier supplied by the caller, and stories 1.2 and 1.3 create and 
 `PolicyStore` and `UsageLedger` are ports with in-memory adapters. The spike binds durable adapters to
 the chosen database, and the application layer calls `Entitlements.decide` on every gated action:
 
-- Project creation (story 1.4) claims a slot only after a `project.create` decision is allowed.
+- Project creation (story 1.4) claims a slot only after a `project.create` decision is allowed. The decision
+  is not a reservation; the decision and slot claim must share an atomic transaction or equivalent compare-
+  and-set boundary so concurrent creates cannot both consume the same capacity.
 - Deletion (story 1.6) releases a slot and leaves `masters_consumed` untouched.
 - Master publication (Epic 6) appends a consumption only after a successful render, never for a preview,
-  revision, download or failure.
+  revision, download or failure. The append belongs in the authorized publication transaction, not in a
+  worker-success callback that can race or be retried independently.
 - Workers receive the decision or its outcome, never a policy read, and cannot widen or consume on their
   own.
 

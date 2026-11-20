@@ -273,3 +273,31 @@ Usage is append-only consumption plus a current-projects count. Releasing a proj
 - Everything is in-memory; nothing survives a process, so the CLI cannot configure a policy that a later command observes. The README and the `policy set` warning both say so.
 - The module is a domain core with no caller. The evidence that the invariants hold is its own demo, run against objects it constructs.
 - Slot claim atomicity, master-publication idempotency and thread safety are deliberately left to stories 1.4, 1.6 and the durable adapter.
+
+### Review Findings
+
+- [x] [Review][Decision] Account overrides are global: resolved by the user. One account-level policy applies across programs and takes precedence over a program default. The model and resolver already implement this choice. [hosted/entitlements.py:103-129]
+- [x] [Review][Patch] Validate constructor-supplied policy records through `add()` [hosted/entitlements.py:219-221]
+- [x] [Review][Patch] Preserve opaque account identifiers instead of stripping their identity [hosted/entitlements.py:274-278]
+- [x] [Review][Patch] Make over-capacity guidance state how many projects must be released [hosted/entitlements.py:325-328]
+- [x] [Review][Patch] Reject another option token when a separated CLI flag value is missing [hosted/entitlements.py:346-363]
+- [x] [Review][Patch] Reject an explicitly blank `--program` instead of falling back to early access [hosted/entitlements.py:397-398]
+- [x] [Review][Patch] Require the `demo` CLI verb to receive no trailing arguments [hosted/entitlements.py:623-627]
+- [x] [Review][Patch] Add out-of-order effective-date coverage to the policy selection demo [hosted/entitlements.py:332-335]
+- [x] [Review][Patch] Cover master allowance policy changes, account isolation, and no month reset in the usage demo [hosted/entitlements.py:257-258]
+- [x] [Review][Patch] Pin the complete serialized CLI decision contract in the demo [hosted/entitlements.py:173-176]
+- [x] [Review][Patch] Verify CLI `--program` forwarding with an unseeded program [hosted/entitlements.py:388-400]
+- [x] [Review][Patch] Run the hosted demo on the minimum supported Python version in CI [hosted/entitlements.py:31]
+- [x] [Review][Patch] Document transaction boundaries around slot claims and master publication [hosted/README.md:25-35]
+- [x] [Review][Patch] State that `not_gated` only exempts this quota, not ownership or artifact checks [hosted/README.md:15-16]
+- [x] [Review][Patch] Mark Epic 1 in progress when its first story enters review [sprint-status.yaml:38-39]
+- [x] [Review][Defer] Preserve the existing assert-only demo convention: deferred because all current demo entries use bare assertions; changing the shared test convention is outside Story 1.1.
+- [x] [Review][Defer] Add concurrency guarantees to the in-memory ledger snapshot: deferred because thread-safe durable adapter semantics are explicitly deferred to the stack spike; no concurrent adapter contract is promised here.
+
+#### Rejected
+
+- `false`: CLI omission of the account is a command-usage error before resolution, while the resolver and demo cover missing and blank account context directly.
+- `false`: The ungated no-policy behavior is explicitly defined in the design notes and module contract; the apparent conflict is in the acceptance wording, and editing the spec is outside review patch scope.
+- `false`: `policy set` is documented as an in-memory validation probe because each CLI invocation starts a fresh process; persistence would require a durable adapter, which the story explicitly excludes.
+- `low`: Guarding extreme CLI preload counts, offset-date overflow, and unusual `tzinfo` implementations would add defensive complexity without a demonstrated supported caller or user-facing failure.
+- `low`: A missing return-to-default operation for account overrides is future policy-management surface, not required by the current effective-dated record contract.
