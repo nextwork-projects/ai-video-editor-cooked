@@ -276,6 +276,10 @@ class Accounts(ABC):
         """The account for that normalised address, or None."""
 
     @abstractmethod
+    def by_id(self, account):
+        """The account for that opaque account identifier, or None. Story 1.3 resolves events on it."""
+
+    @abstractmethod
     def account_for(self, address, at):
         """The account for that address, created exactly once on first use. Callers never mint an id."""
 
@@ -330,9 +334,13 @@ class InMemoryWaitlist(Waitlist):
 class InMemoryAccounts(Accounts):
     def __init__(self):
         self._accounts = {}
+        self._ids = {}
 
     def by_address(self, address):
         return self._accounts.get(address)
+
+    def by_id(self, account):
+        return self._ids.get(account)
 
     def account_for(self, address, at):
         existing = self._accounts.get(address)
@@ -340,6 +348,7 @@ class InMemoryAccounts(Accounts):
             return existing
         account = Account(id=secrets.token_hex(16), address=address, verified_at=at)
         self._accounts[address] = account
+        self._ids[account.id] = account
         return account
 
 
@@ -597,6 +606,8 @@ def demo():
     assert principal.account and principal.session, principal
     account = access.accounts.by_address(creator_normal)
     assert account is not None and account.id == principal.account, account
+    assert access.accounts.by_id(principal.account) is account, "an opaque account id resolves back to its account"
+    assert access.accounts.by_id("no-such-account") is None, "an unknown account id resolves to nothing"
     assert account.verified_at == verified_at, "the account records its first verification instant"
     assert creator_normal not in principal.account and "@" not in principal.account, "the account id is opaque"
     consumed = access.links.by_digest(_digest(first.token))
@@ -704,6 +715,7 @@ def demo():
     late = access.verify(revived.token, at=now + timedelta(minutes=31))
     assert late.address == late_normal and late.account, late
     assert access.accounts.by_address(late_normal).id == late.account
+    assert access.accounts.by_id(late.account).address == late_normal, "an account id reaches only its own account"
     # A link that is both consumed and past its expiry reports the expiry, because that is the state
     # the contract names for a presentation at or after the expiry instant.
     for dead in (expired.token, first.token):

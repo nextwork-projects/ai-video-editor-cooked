@@ -33,6 +33,33 @@ and its message names no address and no account identifier. One account exists p
 identifier is opaque and independent of the address, and that identifier is what `Entitlements.decide`
 accepts verbatim.
 
+`admission.py` is story 1.3: paid early-access admission. It answers one question for an authenticated
+principal: may this account start hosted editing in this environment, and if not, which pending state
+applies. Three predicates meet here and none is re-implemented: the `Principal` that `access.py`
+authenticated, a read-only re-check of that principal's address against the `Waitlist` port, and one
+`Grant` recorded by this module for that account in that environment and program. The grant is checked
+last, so a blocked creator is never sent to fix a payment while eligibility is what actually failed.
+
+`Admission.accept` is the only way a grant enters. It refuses an event for another environment, refuses
+a test grant in production by name, resolves the account the event names through the account directory
+(`Accounts.by_id`, the lookup story 1.2 deferred), requires that account's address to still be on the
+waitlist, and only then claims the event id with a single store call. A lost claim is the `duplicate`
+outcome and re-applies nothing, including a redelivery that carries a different instant. An event older
+than the grant already recorded is `stale` and cannot regress its source or instant; a tie goes to the
+later delivery. An event dated after its own delivery instant is refused, because it would pin the grant
+into the future. Rejections are outcomes, not exceptions: an account the directory does not hold is
+recorded as `unknown_account` and one whose address left the waitlist as `account_not_eligible`. Every
+accepted or rejected event is in the `EventLog`, so a redelivery is answered from that record instead of
+being applied twice. An address is never identity: a delivery naming a mailbox instead of an account,
+and a principal whose account the directory does not hold or whose address is not that account's, are
+refused.
+
+`AdmissionDecision` exposes state, environment, account and guidance, plus the grant's source and
+instant when active. The states are `active`, `paid_access_pending` and `eligibility_denied` (the same
+string `access.py` uses). `paid_access_pending` exists because the commercial terms are undecided: a
+grant is a record, not a balance, and no price, plan, trial, concession, renewal, refund, cancellation
+or expiry value exists in this module, at the API or in its copy.
+
 ## What is deliberately absent
 
 No HTTP server, no database, no ORM, no queue, and no UI. The architecture defers the web framework,
@@ -46,11 +73,19 @@ Link expiry is the one access term decided so far, and the caller decides it: `r
 and the CLI takes `--ttl-minutes`. Session lifetime and rotation, sign-out, recovery and rate limits
 remain gated, with nothing defaulted here.
 
+`admission.py` stores grants and event records; it is not a billing or checkout system. There is no
+checkout, no payment-provider client, no webhook endpoint and no invoice, and no amount, currency, plan,
+period or expiry field anywhere, because those terms are undecided. A test grant is recordable in
+staging and development only, and a production core refuses one by name, so staging state cannot reach
+a production decision by construction rather than by a filter applied at read time. Revocation, expiry
+and refund transitions are not implemented, and a grant stays monotonic until a policy record and an
+event kind for them exist.
+
 ## How this is meant to be wired later
 
-`PolicyStore`, `UsageLedger`, `Waitlist`, `Accounts`, `Links` and `Sessions` are ports with in-memory
-adapters. The spike binds durable adapters to the chosen database and waitlist, and the application
-layer calls `Entitlements.decide` on every gated action:
+`PolicyStore`, `UsageLedger`, `Waitlist`, `Accounts`, `Links`, `Sessions`, `Grants` and `EventLog` are
+ports with in-memory adapters. The spike binds durable adapters to the chosen database and waitlist, and
+the application layer calls `Entitlements.decide` on every gated action:
 
 - Project creation (story 1.4) claims a slot only after a `project.create` decision is allowed. The decision
   is not a reservation; the decision and slot claim must share an atomic transaction or equivalent compare-
@@ -70,11 +105,29 @@ layer calls `Entitlements.decide` on every gated action:
 - Sessions are issued as proof that verification happened. Their lifetime, rotation, sign-out, recovery
   and rate limiting are decided at the pre-production gate, not here; a caller must not read a default
   from this module.
+- Admission (story 1.3) is evaluated before hosted editing starts: the application calls
+  `Admission.evaluate(principal)` with the principal `Access.verify` returned, and only `active`
+  proceeds. It never accepts an address or an account identifier from a request as identity; the
+  directory and the waitlist stay read-only here.
+- `EventLog.claim` must be unique on the provider's event id in a durable adapter, and `Grants.put` is a
+  conditional upsert that keeps the newer grant. Join the pair where the adapter can; where it cannot,
+  the repair is documented and safe: if a crash leaves a `granted` event record with no grant, delete
+  that stale record and redeliver, because the grant write is idempotent and conditional and the event's
+  own instant is what the grant carries.
+- A grant is monotonic while no revocation term exists, so an address that leaves the waitlist and later
+  rejoins is admitted by the same grant. Provider event ids must be namespaced before they reach the
+  core, so two integrations cannot collide on one id.
+- Payment integration is still gated: the provider and checkout are unselected. When it lands, a
+  verified provider event is translated into `GrantEvent(source=payment, environment=production)` and
+  delivered through `Admission.accept`; charge, admission and expiry policy stay outside this module.
 
 The CLI runs against a freshly seeded in-memory store each time. `--projects` and `--masters` preload
 usage so a denial can be inspected without a durable store; nothing persists between runs. A fresh
 `access.py` CLI run has an empty waitlist, so `request` reports `eligibility_denied` until a caller
-composes a core with a seeded waitlist; a link made by one CLI run cannot be verified by the next.
+composes a core with a seeded waitlist; a link made by one CLI run cannot be verified by the next. A
+fresh `admission.py` CLI run has an empty waitlist and account directory, so `accept` records a
+`rejected` / `unknown_account` outcome with exit 0, and no flag can preload an account or a waitlist
+entry.
 
 ## Check
 
@@ -82,3 +135,4 @@ Run this from the repository root:
 
     python3 hosted/entitlements.py demo
     python3 hosted/access.py demo
+    python3 hosted/admission.py demo
