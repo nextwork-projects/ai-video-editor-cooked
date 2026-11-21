@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import secrets
 from abc import abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from threading import RLock
 
@@ -131,6 +131,13 @@ class ProjectStore(UsageLedger):
     def by_id(self, account, program, project_id):
         """Return a record in this scope by id, or None."""
 
+    @abstractmethod
+    def attach_source_if_empty(self, account, program, project_id, source):
+        """Atomically attach a source in scope, returning the updated record or None on conflict.
+
+        Repeating the same source is safe. Prepare the immutable record before publication.
+        """
+
 
 class InMemoryProjects(ProjectStore):
     def __init__(self, projects=(), *, master_history=None):
@@ -207,6 +214,17 @@ class InMemoryProjects(ProjectStore):
             if project is not None and (project.account, project.program) == (account, program):
                 return project
             return None
+
+    def attach_source_if_empty(self, account, program, project_id, source):
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("source must be a non-empty string")
+        with self._lock:
+            project = self.by_id(account, program, project_id)
+            if project is None or project.source not in (None, source):
+                return None
+            candidate = replace(project, source=source)
+            self._records[project.id] = candidate
+            return candidate
 
 
 class Projects:

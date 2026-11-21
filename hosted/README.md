@@ -82,6 +82,92 @@ the owner's account or program return the same `unknown_project` error from `ope
 instructions, source and results are opaque references that later stories write; this module only
 stores and returns them, and `setup` is the only stage it creates.
 
+`uploads.py` is story 1.5's callable raw-video intake. `Uploads.begin` takes a trusted principal,
+an existing project ID, and the exact declared byte length. Its sole purpose is `raw_footage`,
+with exactly one file. Account and program always come from identity and the composed admission
+service. `receive` reads one binary stream in bounded chunks, allowing exactly 2,000,000,000
+decimal bytes and rejecting extra bytes, incomplete transfers and read failures. Filenames and
+MIME types are not accepted as evidence. Uploading never starts an editing job or changes usage.
+
+Compose the service with the actual project store, an exclusive host-owned private directory,
+an explicit upload expiry, and an explicitly configured validator. For example, this is **fixture
+configuration only**, not the production media policy:
+
+```python
+from datetime import timedelta
+from hosted.uploads import FFmpegValidator, MediaConfig, PrivateLocalObjects, Uploads
+
+fixture_media = MediaConfig(
+    containers=("mov",), video_codecs=("mpeg4",), audio_codecs=("aac",),
+    require_audio=False, probe_timeout=10, decode_timeout=10,
+)
+uploads = Uploads(
+    store, admission, PrivateLocalObjects(private_root), FFmpegValidator(fixture_media),
+    ttl=timedelta(minutes=15), clock=host_clock,
+)
+intent = uploads.begin(principal, project_id, declared_length)
+if intent.outcome == "ready":
+    outcome = uploads.receive(principal, intent.intent_id, binary_stream)
+```
+
+Container entries are FFmpeg demuxer names (`mov` recognizes the MOV/MP4 family); this adapter
+supports configuration of `mov`, `matroska`, `avi`, `flv`, `mpeg`, `mpegts` and `ogg` only.
+This is an adapter capability boundary, not a selected production format list. Indirect manifests,
+playlists and image sequences cannot be configured; external MOV track references remain disabled
+by the demuxer's default. Codecs are FFprobe codec names. All video/audio streams must meet the
+selected codec policy, at least one real video stream with dimensions is required, and attached
+cover art alone is insufficient. Supplemental artwork with a configured codec is allowed.
+Audio is required only when configuration says so, and required audio must produce decoded output,
+not just track metadata. An empty audio-codec list disallows audio. FFprobe reads actual
+metadata, then FFmpeg decodes the entire video and any audio, failing on decode errors and
+requiring decoded frames. Both executions have explicit timeouts, no shell, restricted file
+protocols and configured demuxers. Missing policy, unavailable tools and validation timeouts
+fail closed. No duration limit is applied; validation timeouts bound service execution.
+
+The object adapter creates exclusive opaque staging files under a directory restricted to its
+owner, flushes and fsyncs the bytes, and finalizes a read-only immutable object before attachment.
+Object references are opaque `raw_...` values, never paths or public URLs. The directory must
+not be served by a web server. The host and this adapter own all writes in it; filesystem modes
+are not a sandbox against the host itself. A future download adapter must resolve the reference
+only after checking project ownership.
+
+`ProjectStore.attach_source_if_empty` checks account/program and atomically publishes an immutable
+replacement under the same lock as project reads, preserving every other field. It permits a
+replay of the identical source and refuses replacement. The upload service checks admission and
+ownership before reading, and admission again immediately before attachment. Concurrent intents
+can finish validation, but only one can attach. An authorized completed retry returns the same
+outcome without reading bytes or creating a second object, even after the original intent expiry.
+Admission denial exposes no source, including on completed retries. Projects remain the slot
+authority; this path never writes master history or creates projects.
+
+`status` returns the typed `ready`, `completed`, `rejected` or `denied` outcome with recovery
+guidance. Rejected attempts require a new intent. `cleanup` explicitly cancels an unused intent
+or retries partial removal. Every attempted object's cleanup first reads the project record;
+an already-attached object is retained, including when attachment committed and then raised.
+If that read or removal fails, the outcome retains `cleanup_pending=True`. Host maintenance
+uses `pending_cleanup()` to discover those intents and `reconcile()` to retry them and expire
+abandoned intents without requiring the creator to remain admitted. These two methods are
+trusted maintenance surfaces, not request endpoints. Reconciliation skips an in-flight receive,
+and repeated cleanup is safe. An unreadable attachment outcome retains bytes until a later
+lookup can establish whether they are attached. Existing objects encountered on an opaque-key
+collision are never overwritten or removed. The object adapter records exclusive allocation before
+wrapping a file descriptor, so even a wrapping failure followed by failed removal remains retryable.
+Expiry is checked after every stream read, including EOF, and before media validation/finalization.
+Clock failures return an unavailable status or isolate the affected maintenance item for later retry.
+
+Object finalization and project attachment are separate stores, not a cross-store transaction.
+The guarantee here is immutable-object-first, conditional attachment, and retryable cleanup of
+unattached attempts. Intent state and adapter cleanup ownership are in memory. **Production
+gates AR-1, AR-9, AR-10, DEP-1 and DEP-2 remain open:** trusted HTTP/session and multipart adapters,
+browser controls/progress, durable intent state and reconciliation across crashes/restarts,
+deployed private object storage, deletion generations coordinated with story 1.6, and resource
+qualification of media validation (CPU, memory, disk, concurrent processes, and isolation).
+The eventual transport must count actual file parts and enforce read deadlines; the callable
+service receives one binary stream plus its declared count and checks expiry between reads.
+Timeout values, container/codec/audio acceptance and upload expiry above demonstrate fixtures
+only and require production composition decisions. Local editor auto-start code is not reused.
+These tests verify the callable service; deployed end-to-end upload has not been verified.
+
 ## What is deliberately absent
 
 No HTTP server, no database, no ORM, no queue, and no UI. The architecture defers the web framework,
@@ -180,3 +266,14 @@ Run this from the repository root:
     python3 hosted/access.py demo
     python3 hosted/admission.py demo
     python3 -m unittest -v hosted.test_projects
+    python3 -m unittest -v hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests
+    python3 -m hosted.test_uploads --require-media
+
+The first upload suite uses only the standard library, real admission and project stores, and
+private filesystem staging. Its exact-size tests use sparse filesystem writes to avoid allocating
+2 GB of disk blocks while still streaming and counting every byte through `receive`. The required
+media suite generates MPEG-4/AAC fixtures with FFmpeg and exercises the public service with valid,
+invalid, audio-only, corrupted, rejected-container and rejected-codec media, plus missing tools
+and probe/decode timeouts. `--require-media` fails if either tool is absent rather than skipping;
+CI runs it on every supported media-equipped OS. Ordinary unittest discovery skips only the
+real-media class when tools are unavailable. The minimum Python 3.9 CI job runs the stdlib checks.
