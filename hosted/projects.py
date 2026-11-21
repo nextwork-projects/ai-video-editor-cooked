@@ -26,6 +26,10 @@ def _program(value):
     return value.strip()
 
 
+def _utc_now():
+    return datetime.now(timezone.utc)
+
+
 class ProjectError(Exception):
     """A request that cannot proceed. The reason is stable across callers."""
 
@@ -101,7 +105,13 @@ class SavedWork:
 
 
 class ProjectStore(UsageLedger):
-    """Project records are the source of held slots for the bound resolver."""
+    """Project records are the source of held slots for the bound resolver.
+
+    `create_if_allowed` and `saved` hold the store's lock while the bound resolver reads held slots
+    through the same store, so that lock must be re-entrant. The in-memory adapter uses RLock; a
+    durable adapter must let the same transaction re-enter its lock (or read on the same connection),
+    otherwise the first claim deadlocks.
+    """
 
     def require_resolver(self, resolver, program):
         if resolver.usage is not self:
@@ -151,6 +161,15 @@ class InMemoryProjects(ProjectStore):
     def append_master_consumption(self, account, at=None, reference=""):
         return self._master_history.append_master_consumption(account, at=at, reference=reference)
 
+    def snapshot(self, account, program=PROGRAM):
+        """The same audit view the fixture ledger prints: slots, masters and consumption history."""
+        program = _program(program)
+        consumptions = self._master_history.consumptions(account)
+        return {"account": account,
+                "projects_held": self.projects_held(account, program),
+                "masters_consumed": len(consumptions),
+                "consumptions": [event.to_dict() for event in consumptions]}
+
     def create_if_allowed(self, project: NewProject, resolver: Entitlements, at: datetime) -> ClaimResult:
         account, program, command = project.account, project.program, project.command
         self.require_resolver(resolver, program)
@@ -191,28 +210,33 @@ class InMemoryProjects(ProjectStore):
 
 
 class Projects:
-    """Application service for a trusted Principal resolved by the host's auth boundary."""
+    """Application service for a trusted Principal resolved by the host's auth boundary.
 
-    def __init__(self, store, admission, entitlements):
+    The clock is bound once at composition, so no request chooses the instant that selects policy,
+    stamps `created_at` or bounds the Saved-work allowances. Tests pass a clock that returns a fixed
+    instant; the host passes its own UTC clock, never a value taken from a request.
+    """
+
+    def __init__(self, store, admission, entitlements, *, clock=None):
         store.require_resolver(entitlements, admission.program)
         self._store = store
         self._admission = admission
         self._entitlements = entitlements
+        self._clock = _utc_now if clock is None else clock
 
-    def claim(self, principal, command, at=None):
+    def claim(self, principal, command):
         account = self._authenticated(principal)
-        if not isinstance(command, str) or not command.strip():
-            raise ProjectError(NO_COMMAND_CONTEXT, "a create command identifier is required")
         admission = self._admission.evaluate(principal)
         if not admission.allowed:
             return ClaimResult(DENIED, reason=admission.state, guidance=admission.guidance)
-        at = datetime.now(timezone.utc) if at is None else at
+        if not isinstance(command, str) or not command.strip():
+            raise ProjectError(NO_COMMAND_CONTEXT, "a create command identifier is required")
         project = NewProject(account, self._admission.program, command)
-        return self._store.create_if_allowed(project, self._entitlements, at)
+        return self._store.create_if_allowed(project, self._entitlements, self._clock())
 
-    def saved(self, principal, at=None):
+    def saved(self, principal):
         account = self._authenticated(principal)
-        return self._store.saved(account, self._admission.program, at, self._entitlements)
+        return self._store.saved(account, self._admission.program, self._clock(), self._entitlements)
 
     def open(self, principal, project_id):
         account = self._authenticated(principal)

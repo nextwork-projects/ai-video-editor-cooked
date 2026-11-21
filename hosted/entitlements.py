@@ -19,7 +19,10 @@ Releasing a project slot leaves master history intact. Nothing here deletes work
 
 A gated request with no account, no effective policy, or an unknown action raises EntitlementError with
 the reason code no_account_context, no_policy_context or unknown_action, and no Decision is returned.
-An ungated action needs only the account identifier.
+An ungated action needs only the account identifier. A resolver built with `program=` is bound to that
+program: any other program raises no_policy_context, and that is the second cause of the same reason
+code. `saved_allowances` returns the project and master decisions from one policy read, so Saved work
+shows one consistent version.
 
 No HTTP server, database, ORM, auth, queue or UI lives here. PolicyStore and UsageLedger are ports;
 this story ships in-memory adapters, and the deferred stack spike binds the durable ones. The CLI runs
@@ -57,9 +60,11 @@ NO_POLICY_CONTEXT = "no_policy_context"
 UNKNOWN_ACTION = "unknown_action"
 
 GUIDANCE = {
-    PROJECT_CAPACITY_REACHED: "Delete the existing project to free the slot, then create again.",
     MASTER_ALLOWANCE_EXHAUSTED: "Previews, revisions and downloads stay available; another master needs a new allowance.",
 }
+
+# The project capacity copy is built per decision from the held count, so full, over-limit and
+# zero-capacity accounts each get one sentence here instead of a fixed string.
 
 # Denial copy for a zero-capacity policy: telling the creator to delete a project cannot restore capacity.
 NO_PROJECT_ALLOWED = "The effective policy does not allow a saved project."
@@ -190,7 +195,13 @@ class PolicyStore(ABC):
 
 
 class UsageLedger(ABC):
-    """Read held project usage and access account-wide master history."""
+    """Read held project usage and access account-wide master history.
+
+    Held slots come from whatever actually holds a project: story 1.1's fixture ledger counts them,
+    and the project store derives them from its records. `snapshot` is the audit view both provide.
+    The probe helpers `claim_project` and `release_project` exist only on `InMemoryUsageLedger`, for
+    the CLI and demos; a durable adapter and the project store never implement them.
+    """
 
     @abstractmethod
     def projects_held(self, account, program=PROGRAM):
@@ -203,6 +214,10 @@ class UsageLedger(ABC):
     @abstractmethod
     def append_master_consumption(self, account, at=None, reference=""):
         """Append one successful master consumption and return it."""
+
+    @abstractmethod
+    def snapshot(self, account, program=PROGRAM):
+        """A JSON-serializable view of everything recorded for the account, for probes and audits."""
 
 
 class InMemoryPolicyStore(PolicyStore):
@@ -434,12 +449,16 @@ def _when(text, label="--at"):
     return _utc(value)
 
 
-def _preload(entitlements, account, flags, program=PROGRAM):
-    """Fill a probe's in-memory ledger, so the CLI can show a denial without a durable store."""
+def _preload(ledger, account, flags, program=PROGRAM):
+    """Fill the CLI fixture ledger, so a probe can show a denial without a durable store.
+
+    Only `InMemoryUsageLedger` carries the claim_project and release_project probe helpers; a project
+    store derives held slots from its records and never implements them.
+    """
     for _ in range(_whole(flags.get("projects", 0), "--projects")):
-        entitlements.usage.claim_project(account, program)
+        ledger.claim_project(account, program)
     for n in range(_whole(flags.get("masters", 0), "--masters")):
-        entitlements.usage.append_master_consumption(account, reference=f"cli-master-{n + 1}")
+        ledger.append_master_consumption(account, reference=f"cli-master-{n + 1}")
 
 
 def _decide(argv):
@@ -451,7 +470,7 @@ def _decide(argv):
     account, action = words
     entitlements, _, _ = seeded()
     program = flags.get("program", PROGRAM)
-    _preload(entitlements, account, flags, program if action in GATED else PROGRAM)
+    _preload(entitlements.usage, account, flags, program if action in GATED else PROGRAM)
     decision = entitlements.decide(account, action, program=program, at=_when(flags.get("at")))
     print(json.dumps(decision.to_dict(), indent=1))
     return 0
@@ -464,7 +483,7 @@ def _usage(argv):
         return 2
     account = words[0]
     entitlements, _, _ = seeded()
-    _preload(entitlements, account, flags)
+    _preload(entitlements.usage, account, flags)
     print(json.dumps(entitlements.usage.snapshot(account), indent=1))
     return 0
 

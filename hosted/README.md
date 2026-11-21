@@ -5,11 +5,12 @@ The hosted application's domain core and callable services.
 ## What is here
 
 `entitlements.py` is story 1.1: project capacity and master-render allowance as effective-dated,
-versioned policy records, usage in a separate ledger, and one resolver that returns the decision every
-caller uses. Policy is scoped to the early-access program or to one account, and resolved as of a point
-in time, so a future-dated version takes effect on its date instead of today. Held projects are scoped
-by account and program. Master consumptions are account-wide and append-only. Policy changes preserve
-usage, and deleting a project leaves master history intact.
+versioned policy records, plus one resolver that returns the decision every caller uses. Policy is
+scoped to the early-access program or to one account, and resolved as of a point in time, so a
+future-dated version takes effect on its date instead of today. Held projects are counted per account
+and program from whatever actually holds them: story 1.1's fixture counter, or story 1.4's project
+records. Master consumption is account-wide, append-only history. Policy changes preserve usage, and
+deleting a project leaves master history intact.
 
 `Decision` is the single object for enforcement, future worker authorization, and future quota copy.
 Callers render it; they never re-derive limits or counters from policy and usage themselves. A `not_gated`
@@ -65,13 +66,21 @@ program for access, policy, held slots and command replay. The early-access defa
 The effective policy sets the capacity, and its guidance covers full, over-limit and zero-capacity
 accounts. Each accepted project has an opaque ID, a UTC creation instant, and empty work at `setup`.
 An admitted retry with the exact command key, including whitespace, returns the stored project even
-after capacity changes.
+after capacity changes. The command key is a short, opaque idempotency value the client generates; it
+is not a project id, and it must not carry prompt, transcript or media content.
 
-`Projects.saved` returns `empty` or `occupied`, an owner's project collection, and separate project and
-master allowance decisions from one effective policy record. The client owns loading before the
-response. `Projects.open` returns the stored stage, instructions, source and results. Both calls retain
-owner access when admission lapses. An absent project and a project outside the owner's account or
-program return the same `unknown_project` error from `open`.
+`Projects` binds its clock at composition, so no caller supplies the instant that selects policy,
+stamps `created_at` or bounds the Saved-work allowances. Tests pass a fixed clock. `ClaimResult.reason`
+carries either an admission state (`paid_access_pending`, `eligibility_denied`) or an entitlement
+reason (`project_capacity_reached`, `no_policy_context`), with `guidance` as the copy to render.
+
+`Projects.saved` returns `empty` or `occupied`, an owner's project collection in creation order, and
+separate project and master allowance decisions from one effective policy record. The client owns
+loading before the response. `Projects.open` returns the stored stage, instructions, source and
+results. Both calls retain owner access when admission lapses. An absent project and a project outside
+the owner's account or program return the same `unknown_project` error from `open`. Stage,
+instructions, source and results are opaque references that later stories write; this module only
+stores and returns them, and `setup` is the only stage it creates.
 
 ## What is deliberately absent
 
@@ -100,22 +109,31 @@ event kind for them exist.
 `ProjectStore` are ports with in-memory adapters. The spike binds durable adapters to the chosen
 database and waitlist. The application layer uses entitlement decisions for gated actions.
 
-- Compose `Projects(store, admission, Entitlements(policies, store, program=admission.program))`. The
-  resolver must use that exact store for project holds. A program-bound resolver must match admission.
-  Admission fixes its program at composition. Project storage uses the same trimmed program names while
-  preserving account IDs and command keys exactly.
+- Compose `Projects(store, admission, Entitlements(policies, store), clock=host_clock)`. The resolver
+  must use that exact store for project holds. A resolver built with `program=` must match admission;
+  an unbound resolver is accepted and reads the program each call names, because `Projects` always
+  passes its admission program. Admission fixes its program at composition. Project storage uses the
+  same trimmed program names while preserving account IDs and command keys exactly. The clock is the
+  host's own UTC clock; a request value never reaches it.
   `InMemoryProjects(master_history=history)` delegates master reads and writes to the supplied
   account-wide history. Share that history wherever the same accounts consume master allowance.
+  Project capacity is per program, while the master allowance is measured against that account-wide
+  history, so one consumption reduces the remaining allowance computed from every program's policy.
 - `ProjectStore.create_if_allowed` receives the proposed project's account, program and command with
   the bound resolver and timestamp. It checks for an exact replay, resolves capacity against current
   held records, and publishes one record under the same lock. The record itself holds the slot. Denial
   or failure before publication leaves the records and usage intact. `saved` uses that lock to read the
   project collection and its allowances together. A durable adapter must enforce the same transaction
   contract across workers, including unique project IDs and unique `(account, program, command)` keys.
-- Production readiness depends on AR-1, DEP-1 and AD-6. Bind trusted HTTP sessions, verify durable
-  claim and reopen across service restarts, render Saved work, and define empty-project recovery.
-  Story 1.5 owns upload. Story 1.6 owns explicit deletion or replacement.
-- Deletion (story 1.6) releases a slot and leaves `masters_consumed` untouched.
+  The resolver reads held slots back through the same store while the lock is held, so the lock (or
+  transaction, or connection) must be re-entrant; a plain non-reentrant mutex deadlocks the first claim.
+- Production readiness depends on AR-1, DEP-1, AD-6, AR-10 and NFR-3. Bind trusted HTTP sessions,
+  verify durable claim and reopen across service restarts, render Saved work, and define empty-project
+  recovery. The project record itself is the slot reservation, so no separate reservation or lease
+  expiry exists yet. Story 1.5 owns upload. Story 1.6 owns explicit deletion or replacement.
+- Deletion (story 1.6) releases a slot and leaves `masters_consumed` untouched. It also adds the
+  release surface a durable adapter needs: the project store deliberately has no counter-mutating
+  method, and the fixture ledger's `claim_project` and `release_project` stay CLI probe helpers only.
 - Master publication (Epic 6) appends a consumption only after a successful render, never for a preview,
   revision, download or failure. The append belongs in the authorized publication transaction, not in a
   worker-success callback that can race or be retried independently.

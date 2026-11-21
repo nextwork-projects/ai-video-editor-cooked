@@ -968,7 +968,13 @@ def demo():
         "account": creator.account, "projects_held": 0, "masters_consumed": 0, "consumptions": [],
     }, entitlements.usage.snapshot(creator.account)
     composed = new_admission(PRODUCTION, waitlist, access.accounts)
-    assert set(vars(composed)) == {"environment", "waitlist", "accounts", "grants", "events", "_program"}
+    assert composed.program == PROGRAM and composed.environment == PRODUCTION, vars(composed)
+    try:
+        composed.program = "beta"
+    except AttributeError:
+        pass
+    else:
+        raise AssertionError("the admission program must be fixed at composition")
     assert isinstance(composed.grants, Grants) and isinstance(composed.events, EventLog), vars(composed)
     # Admission never creates an account, adds a waitlist address or mints a session either.
     assert access.accounts.by_address("nobody@example.com") is None

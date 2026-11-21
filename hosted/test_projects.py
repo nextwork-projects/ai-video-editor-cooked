@@ -1,4 +1,7 @@
 """Contract tests for the callable project service and its in-memory adapters."""
+if __name__ == "__main__":
+    raise SystemExit("run this suite with: python3 -m unittest -v hosted.test_projects")
+
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -22,6 +25,16 @@ from .projects import (
 NOW = datetime(2026, 11, 21, 12, tzinfo=timezone.utc)
 
 
+class Clock:
+    """A fixed, mutable instant for the clock a Projects service binds at composition."""
+
+    def __init__(self, at=NOW):
+        self.at = at
+
+    def __call__(self):
+        return self.at
+
+
 class ProjectsTests(unittest.TestCase):
     def setUp(self):
         self.access = new_access(["creator@example.com", "other@example.com"])
@@ -34,7 +47,8 @@ class ProjectsTests(unittest.TestCase):
         self.masters = InMemoryMasterHistory()
         self.store = InMemoryProjects(master_history=self.masters)
         self.entitlements = Entitlements(self.policies, self.store)
-        self.projects = Projects(self.store, self.admission, self.entitlements)
+        self.clock = Clock()
+        self.projects = Projects(self.store, self.admission, self.entitlements, clock=self.clock)
 
     def sign_in(self, address):
         link = self.access.request(address, timedelta(minutes=15), at=NOW)
@@ -55,8 +69,8 @@ class ProjectsTests(unittest.TestCase):
         reason = decision.state if hasattr(decision, "state") else decision.reason
         self.assertEqual(result, ClaimResult(DENIED, reason=reason, guidance=decision.guidance))
 
-    def assert_saved(self, projects, principal, expected, at=NOW):
-        saved = projects.saved(principal, at=at)
+    def assert_saved(self, projects, principal, expected):
+        saved = projects.saved(principal)
         self.assertEqual(saved.state, "occupied" if expected else "empty")
         self.assertEqual(saved.projects, expected)
         self.assertEqual(saved.project_allowance.used, len(expected))
@@ -77,30 +91,27 @@ class ProjectsTests(unittest.TestCase):
         self.assertEqual(empty.master_allowance.limit, 1)
         self.assertEqual(empty.master_allowance.remaining, 1)
 
-        before = datetime.now(timezone.utc)
         first = self.projects.claim(self.creator, "  first\t")
-        after = datetime.now(timezone.utc)
         self.assertEqual(first.outcome, CREATED)
         self.assertIsNone(first.reason)
         self.assertIsNone(first.guidance)
         project = first.project
         self.assertRegex(project.id, r"^[0-9a-f]{32}$")
         self.assertNotEqual(project.id, self.creator.account)
-        self.assertLessEqual(before, project.created_at)
-        self.assertLessEqual(project.created_at, after)
+        self.assertEqual(project.created_at, NOW)
         self.assertIs(project.created_at.tzinfo, timezone.utc)
         self.assertEqual((project.account, project.program, project.command),
                          (self.creator.account, PROGRAM, "  first\t"))
         self.assertEqual((project.stage, project.instructions, project.source, project.results),
                          ("setup", (), None, ()))
-        self.assertEqual(self.projects.claim(self.creator, "  first\t", at=NOW), ClaimResult(REPLAYED, project))
+        self.assertEqual(self.projects.claim(self.creator, "  first\t"), ClaimResult(REPLAYED, project))
 
         saved = self.assert_saved(self.projects, self.creator, (project,))
         self.assertEqual(saved.project_allowance.reason, PROJECT_CAPACITY_REACHED)
         self.assertEqual(saved.master_allowance, empty.master_allowance)
-        self.assert_denial(self.projects.claim(self.creator, "first", at=NOW), saved.project_allowance)
+        self.assert_denial(self.projects.claim(self.creator, "first"), saved.project_allowance)
         self.assertEqual(self.store.projects_held(self.creator.account, PROGRAM), 1)
-        self.assertEqual(self.projects.saved(self.creator, at=NOW), saved)
+        self.assertEqual(self.projects.saved(self.creator), saved)
 
     def test_higher_capacity_downgrade_and_zero_preserve_work_and_master_history(self):
         higher = self.policy("fixture:three", 3, 2)
@@ -113,7 +124,7 @@ class ProjectsTests(unittest.TestCase):
 
         created = []
         for command in ("a", " a ", "b"):
-            result = self.projects.claim(self.creator, command, at=NOW)
+            result = self.projects.claim(self.creator, command)
             self.assertEqual(result.outcome, CREATED)
             self.assertEqual(result.project.created_at, NOW)
             created.append(result.project)
@@ -123,24 +134,26 @@ class ProjectsTests(unittest.TestCase):
         self.assertEqual(saved.project_allowance.limit, 3)
         self.assertEqual(saved.master_allowance.remaining, 1)
         self.assertEqual(saved.project_allowance.policy_version, higher.version)
-        self.assert_denial(self.projects.claim(self.creator, "fourth", at=NOW), saved.project_allowance)
+        self.assert_denial(self.projects.claim(self.creator, "fourth"), saved.project_allowance)
 
+        self.clock.at = downgrade_at
         with patch.object(self.entitlements, "policy", wraps=self.entitlements.policy) as policy:
-            saved = self.assert_saved(self.projects, self.creator, expected, at=downgrade_at)
+            saved = self.assert_saved(self.projects, self.creator, expected)
             policy.assert_called_once()
         self.assertEqual(saved.project_allowance.guidance,
                          "Delete 3 existing projects to free enough capacity, then create again.")
         self.assertEqual(saved.master_allowance.reason, MASTER_ALLOWANCE_EXHAUSTED)
         self.assertEqual(saved.project_allowance.policy_version, lower.version)
         self.assertEqual(saved.master_allowance.policy_version, lower.version)
-        self.assert_denial(self.projects.claim(self.creator, "fourth", at=downgrade_at), saved.project_allowance)
+        self.assert_denial(self.projects.claim(self.creator, "fourth"), saved.project_allowance)
 
-        saved = self.assert_saved(self.projects, self.creator, expected, at=zero_at)
+        self.clock.at = zero_at
+        saved = self.assert_saved(self.projects, self.creator, expected)
         self.assertEqual(saved.project_allowance.policy_version, zero.version)
         self.assertEqual(saved.project_allowance.guidance, NO_PROJECT_ALLOWED)
-        self.assert_denial(self.projects.claim(self.creator, "fourth", at=zero_at), saved.project_allowance)
+        self.assert_denial(self.projects.claim(self.creator, "fourth"), saved.project_allowance)
         for project in expected:
-            self.assertEqual(self.projects.claim(self.creator, project.command, at=zero_at),
+            self.assertEqual(self.projects.claim(self.creator, project.command),
                              ClaimResult(REPLAYED, project))
         self.assertEqual(self.store.projects_held(self.creator.account, PROGRAM), 3)
         self.assertEqual(self.masters.consumptions(self.creator.account), (consumption,))
@@ -156,11 +169,11 @@ class ProjectsTests(unittest.TestCase):
                                grants=self.admission.grants)
         for admission, reason in ((pending, PAID_ACCESS_PENDING), (lapsed, ELIGIBILITY_DENIED)):
             with self.subTest(reason=reason):
-                application = Projects(store, admission, entitlements)
+                application = Projects(store, admission, entitlements, clock=self.clock)
                 denied = admission.evaluate(self.creator)
                 self.assertEqual(denied.state, reason)
-                for command in ("seeded", "new"):
-                    self.assert_denial(application.claim(self.creator, command, at=NOW), denied)
+                for command in ("seeded", "new", "   "):
+                    self.assert_denial(application.claim(self.creator, command), denied)
                 self.assert_saved(application, self.creator, (project,))
                 reopened = application.open(self.creator, project.id)
                 self.assertEqual((reopened.stage, reopened.instructions, reopened.source, reopened.results),
@@ -171,8 +184,8 @@ class ProjectsTests(unittest.TestCase):
         beta = "beta"
         beta_policy = self.policy("beta:fixture", 2, 2, program=beta)
         self.grant(self.admission, self.other)
-        a = self.projects.claim(self.creator, "same", at=NOW)
-        b = self.projects.claim(self.other, "same", at=NOW)
+        a = self.projects.claim(self.creator, "same")
+        b = self.projects.claim(self.other, "same")
         self.assertEqual((a.outcome, b.outcome), (CREATED, CREATED))
         self.assertNotEqual(a.project.id, b.project.id)
         self.assert_saved(self.projects, self.creator, (a.project,))
@@ -183,15 +196,15 @@ class ProjectsTests(unittest.TestCase):
         admission = new_admission(PRODUCTION, self.access.waitlist, self.access.accounts,
                                   grants=self.admission.grants, program=beta)
         beta_resolver = Entitlements(self.policies, self.store, program=beta)
-        projects = Projects(self.store, admission, beta_resolver)
+        projects = Projects(self.store, admission, beta_resolver, clock=self.clock)
         pending = admission.evaluate(self.creator)
         self.assertEqual(pending.state, PAID_ACCESS_PENDING)
-        self.assert_denial(projects.claim(self.creator, "same", at=NOW), pending)
+        self.assert_denial(projects.claim(self.creator, "same"), pending)
         self.assertEqual(self.unavailable(projects, self.creator, a.project.id), absent)
         self.assert_saved(projects, self.creator, ())
 
         self.grant(admission, self.creator)
-        c = projects.claim(self.creator, "same", at=NOW)
+        c = projects.claim(self.creator, "same")
         self.assertEqual(c.outcome, CREATED)
         self.assertEqual(c.project.program, beta)
         self.assertNotEqual(c.project.id, a.project.id)
@@ -228,25 +241,32 @@ class ProjectsTests(unittest.TestCase):
                     self.assertEqual(error.exception.reason, NO_IDENTITY_CONTEXT)
         for command in (None, "", " \t\n", 7):
             with self.assertRaises(ProjectError) as error:
-                self.projects.claim(self.creator, command, at=NOW)
+                self.projects.claim(self.creator, command)
             self.assertEqual(error.exception.reason, NO_COMMAND_CONTEXT)
         self.assert_saved(self.projects, self.creator, ())
 
-        default_zone = self.projects.claim(self.creator, "valid", at=NOW.replace(tzinfo=None)).project
+        self.clock.at = NOW.replace(tzinfo=None)
+        default_zone = self.projects.claim(self.creator, "valid").project
         self.assertIs(default_zone.created_at.tzinfo, timezone.utc)
         self.assertEqual(default_zone.created_at, NOW)
+        self.clock.at = NOW
+
         self.policy("fixture:two", 2, 1)
         offset = timezone(timedelta(hours=2))
-        project = self.projects.claim(self.creator, "offset", at=NOW.astimezone(offset)).project
+        self.clock.at = NOW.astimezone(offset)
+        project = self.projects.claim(self.creator, "offset").project
         self.assertIs(project.created_at.tzinfo, timezone.utc)
         self.assertEqual(project.created_at, NOW)
-        application = Projects(self.store, self.admission, Entitlements(InMemoryPolicyStore(), self.store))
+        self.clock.at = NOW
+
+        application = Projects(self.store, self.admission,
+                               Entitlements(InMemoryPolicyStore(), self.store), clock=self.clock)
         for operation, args in ((application.claim, ("new",)), (application.saved, ())):
             with self.assertRaises(EntitlementError) as error:
-                operation(self.creator, *args, at=NOW)
+                operation(self.creator, *args)
             self.assertEqual(error.exception.reason, NO_POLICY_CONTEXT)
         self.assertEqual(application.open(self.creator, project.id), project)
-        self.assertEqual(application.claim(self.creator, "offset", at=NOW), ClaimResult(REPLAYED, project))
+        self.assertEqual(application.claim(self.creator, "offset"), ClaimResult(REPLAYED, project))
         self.assert_saved(self.projects, self.creator, (default_zone, project))
 
     def test_resolver_requires_storage_identity_and_fixture_counts_are_scoped(self):
@@ -276,28 +296,28 @@ class ProjectsTests(unittest.TestCase):
 
     def test_failure_after_candidate_preparation_publishes_nothing(self):
         self.policy("fixture:two", 2, 1)
-        existing = self.projects.claim(self.creator, "existing", at=NOW).project
+        existing = self.projects.claim(self.creator, "existing").project
         candidate = "unpublished-id"
         with patch("hosted.projects.secrets.token_hex", return_value=candidate), \
                 patch("hosted.projects.ClaimResult", side_effect=RuntimeError("before publication")):
             with self.assertRaisesRegex(RuntimeError, "before publication"):
-                self.projects.claim(self.creator, "retry", at=NOW)
+                self.projects.claim(self.creator, "retry")
         self.unavailable(self.projects, self.creator, candidate)
         self.assert_saved(self.projects, self.creator, (existing,))
         self.assertEqual(self.store.projects_held(self.creator.account), 1)
-        retry = self.projects.claim(self.creator, "retry", at=NOW)
+        retry = self.projects.claim(self.creator, "retry")
         self.assertEqual(retry.outcome, CREATED)
         self.assert_saved(self.projects, self.creator, (existing, retry.project))
 
     def test_project_id_collision_preserves_the_existing_record(self):
         self.policy("fixture:two", 2, 1)
-        existing = self.projects.claim(self.creator, "first", at=NOW).project
+        existing = self.projects.claim(self.creator, "first").project
         with patch("hosted.projects.secrets.token_hex", return_value=existing.id):
             with self.assertRaisesRegex(ValueError, "duplicate project id"):
-                self.projects.claim(self.creator, "next", at=NOW)
+                self.projects.claim(self.creator, "next")
         saved = self.assert_saved(self.projects, self.creator, (existing,))
         self.assertEqual(saved.project_allowance.remaining, 1)
-        self.assertEqual(self.projects.claim(self.creator, "next", at=NOW).outcome, CREATED)
+        self.assertEqual(self.projects.claim(self.creator, "next").outcome, CREATED)
 
     def test_project_records_and_claims_use_canonical_program_names(self):
         with self.assertRaises(AttributeError):
@@ -312,8 +332,8 @@ class ProjectsTests(unittest.TestCase):
         self.assertEqual(self.store.saved(self.creator.account, padded_program, NOW, resolver).projects,
                          (created.project,))
         self.assert_saved(self.projects, self.creator, (created.project,))
-        self.assertEqual(self.projects.claim(self.creator, "same", at=NOW), ClaimResult(REPLAYED, created.project))
-        self.assertEqual(self.projects.claim(self.creator, "second", at=NOW).reason, PROJECT_CAPACITY_REACHED)
+        self.assertEqual(self.projects.claim(self.creator, "same"), ClaimResult(REPLAYED, created.project))
+        self.assertEqual(self.projects.claim(self.creator, "second").reason, PROJECT_CAPACITY_REACHED)
 
         seeded = Project("seeded", self.other.account, padded_program, "same", NOW)
         self.assertEqual(InMemoryProjects([seeded]).by_id(self.other.account, PROGRAM, seeded.id), seeded)
@@ -322,7 +342,8 @@ class ProjectsTests(unittest.TestCase):
         for command in ("shared", "different", None):
             with self.subTest(command=command):
                 store = InMemoryProjects()
-                application = Projects(store, self.admission, Entitlements(self.policies, store))
+                application = Projects(store, self.admission, Entitlements(self.policies, store),
+                                       clock=self.clock)
                 candidate_pending, release, waiting = Event(), Event(), Event()
                 lock = store._lock
 
@@ -345,13 +366,13 @@ class ProjectsTests(unittest.TestCase):
 
                 with patch("hosted.projects.secrets.token_hex", side_effect=prepare_id), \
                         ThreadPoolExecutor(max_workers=2) as pool:
-                    first = pool.submit(application.claim, self.creator, "shared", NOW)
+                    first = pool.submit(application.claim, self.creator, "shared")
                     try:
                         self.assertTrue(candidate_pending.wait(timeout=5))
                         if command is None:
-                            contender = pool.submit(application.saved, self.creator, NOW)
+                            contender = pool.submit(application.saved, self.creator)
                         else:
-                            contender = pool.submit(application.claim, self.creator, command, NOW)
+                            contender = pool.submit(application.claim, self.creator, command)
                         self.assertTrue(waiting.wait(timeout=5))
                     finally:
                         release.set()
@@ -373,21 +394,17 @@ class ProjectsTests(unittest.TestCase):
 
         def claim(index):
             start.wait()
-            return self.projects.claim(self.creator, f"cmd-{index}", at=NOW)
+            return self.projects.claim(self.creator, f"cmd-{index}")
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = tuple(pool.map(claim, range(8), timeout=10))
         created = {result.project for result in results if result.outcome == CREATED}
         self.assertEqual(len(created), 3)
         self.assertEqual(self.store.projects_held(self.creator.account), 3)
-        saved = self.projects.saved(self.creator, at=NOW)
+        saved = self.projects.saved(self.creator)
         self.assertEqual(set(saved.projects), created)
         for result in results:
             if result.outcome == CREATED:
                 self.assertEqual(self.projects.open(self.creator, result.project.id), result.project)
             else:
                 self.assert_denial(result, saved.project_allowance)
-
-
-if __name__ == "__main__":
-    unittest.main()
