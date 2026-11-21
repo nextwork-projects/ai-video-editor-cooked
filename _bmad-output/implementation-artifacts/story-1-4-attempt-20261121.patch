@@ -1,0 +1,1081 @@
+diff --git a/.github/workflows/check.yml b/.github/workflows/check.yml
+index 80ff6ae..8b173d7 100644
+--- a/.github/workflows/check.yml
++++ b/.github/workflows/check.yml
+@@ -22,6 +22,7 @@ jobs:
+           python hosted/entitlements.py demo
+           python hosted/access.py demo
+           python hosted/admission.py demo
++          python hosted/projects.py demo
+ 
+   # Manifests, skill and agent frontmatter, the shared contracts copy. Linux only: nothing OS-specific.
+   plugins:
+diff --git a/_bmad-output/implementation-artifacts/spec-1-4-claim-one-private-saved-project-slot.md b/_bmad-output/implementation-artifacts/spec-1-4-claim-one-private-saved-project-slot.md
+new file mode 100644
+index 0000000..57da66f
+--- /dev/null
++++ b/_bmad-output/implementation-artifacts/spec-1-4-claim-one-private-saved-project-slot.md
+@@ -0,0 +1,130 @@
++---
++title: 'Epic 1.4: Claim one private saved project slot'
++type: 'feature'
++created: '2026-11-20'
++status: 'in-review'
++review_loop_iteration: 0
++followup_review_recommended: false
++context: []
++warnings: ['oversized']
++deferred: []
++baseline_revision: 'e3a39d0cd716ab313f2a32c005c1e56515b7c4a6'
++---
++
++<intent-contract>
++
++## Intent
++
++**Problem:** Story 1.1 says what an account may hold, story 1.2 proves who the creator is, and story 1.3 proves they may start hosted editing, but no project exists to hold the work. Nothing claims the one saved-project slot, nothing can be reopened, and a retried or concurrent create has no way to be told apart from a deliberate second project.
++
++**Approach:** Add `hosted/projects.py`, an account-scoped project core with at most one saved project per account and program. `Projects.claim(principal, command)` gates on identity, active admission and the entitlement decision, then claims the slot in one store call that returns the incumbent instead of inserting a second project; `Projects.saved` and `Projects.open` reopen it for its owner only. Denials are outcomes carrying the state or reason copy stories 1.2, 1.3 and 1.1 already define.
++
++## Boundaries & Constraints
++
++**Always:** a project is created only for a `Principal` whose account and address the directory matches, whose `Admission.evaluate` is `active`, and whose effective `project.create` decision allows the slot. Exactly one project exists per account and program; the store's claim is the linearization point, so two creates cannot both insert. Creation is idempotent on the caller's command id: the same command returns the same project and claims no second slot, and a lost race returns the incumbent. A denial is an outcome, not an exception: it carries `paid_access_pending`, `eligibility_denied` or `project_capacity_reached`, the guidance already written for that reason, no project and no usage change. The slot is recorded in 1.1's usage ledger exactly once per created project, never on replay, so the next `project.create` decision is truthful. Reopening returns the stored stage, instructions, source reference and available results, and answers only the owning account; another account's project id is indistinguishable from one that does not exist. Instants normalise to UTC, identifiers are opaque, and every file stays ASCII.
++
++**Never:** no project deletion or slot release (story 1.6), no footage upload, media reference, validation or purpose (story 1.5), no stage transition, no edit of stored instructions, source or results, and no results created. No second project, no overwrite, no eviction, no lease expiry, no tombstone or generation. No session issuance, no HTTP server, database, ORM, queue or UI, and no policy value, quota number, price or commercial term defined here. Reopening does not re-gate on paid access and does not grant editing: identity and ownership only, because a lapsed grant must not hide the creator's own saved work.
++
++## I/O & Edge-Case Matrix
++
++| Scenario | Input / State | Expected Output / Behavior | Error Handling |
++|----------|--------------|---------------------------|----------------|
++| First create | active creator, empty store, command `cmd_1` | outcome `created`, one project with opaque id, stage `setup`, no instructions, no source, no results; usage holds 1 | No error expected |
++| Retried command | same creator and `cmd_1` again | outcome `replayed`, same project id and fields, one project, usage still 1 | No error expected |
++| Second project | a different command while a project exists | outcome `denied`, reason `project_capacity_reached`, guidance names deleting the existing project; incumbent unchanged, usage unchanged | No error expected |
++| No grant | eligible creator, no admission grant | outcome `denied`, reason `paid_access_pending`, guidance from `admission.py`; no project, usage 0 | No error expected |
++| Lapsed eligibility | grant held, address removed from the waitlist | outcome `denied`, reason `eligibility_denied`; no project | No error expected |
++| Zero capacity | effective policy allows 0 projects | outcome `denied`, reason `project_capacity_reached`, the zero-capacity copy that does not promise deletion helps | No error expected |
++| Lost race | store already holds a project when this claim's insert runs | the incumbent is returned; a different command is denied capacity, the same command is `replayed`, never a second project | No error expected |
++| Reopen by owner | seeded project with stage, instructions, source and results | the same stage, instruction tuple, source reference and results are returned | No error expected |
++| Empty saved work | owner with no project | `saved` returns `None` | No error expected |
++| Another account's id | creator B opens creator A's project id | same answer as an unknown id; no field of A's project is disclosed | raise `ProjectError`, `unknown_project` |
++| Unknown id | id no project holds | no project | raise `ProjectError`, `unknown_project` |
++| Reopen without paid access | project held by an account whose admission is pending | `saved` and `open` still return it | No error expected |
++| Other program | project recorded in another program, same account | `saved` returns `None`, `open` raises `unknown_project` | raise `ProjectError`, `unknown_project` |
++| Blank command | `None`, blank or whitespace command | no project, no usage | raise `ProjectError`, `no_command_context` |
++| No identity | `None` or non-`Principal` subject, unknown account, or an address that is not that account's | no project, no usage | raise `ProjectError`, `no_identity_context` |
++| Naive instant | `at` without a timezone | read as UTC, never local time | No error expected |
++| CLI probe | `create` against the fresh core a CLI run composes | exit 2, `no_identity_context` on stderr, nothing created | No error expected |
++
++</intent-contract>
++
++## Code Map
++
++- `hosted/projects.py` -- new; does not exist yet. All of story 1.4: the project record, the store port, the core, the claim outcome, the command line and the demo.
++- `hosted/entitlements.py` -- read-only reuse, no edit planned:
++  - `PROGRAM` 41, `PROJECT_CAPACITY_REACHED` 52, `GUIDANCE` 59-62 (the delete-first sentence), `NO_PROJECT_ALLOWED` 65.
++  - `EntitlementError` 94-100, `PolicyRecord` 103-136 (the demo cuts capacity to 0 through it), `Decision` 157-177, `Entitlements.decide` 323-347.
++  - `UsageLedger` 192-218 with `claim_project` 199-201 ("story 1.4 calls this") and `InMemoryUsageLedger` 239-274; `seeded()` 356-360.
++  - `_whole` 83-91, `_flags` 364-381, `_when` 384-395, demo `cli()` 650-654, `main` 701-719.
++- `hosted/admission.py` -- `Admission.evaluate` 431-446 and `AdmissionDecision` 228-272 give the active/pending/lapsed answer and its guidance; `PAID_ACCESS_PENDING` 66, `STATES` 65-67; `new_admission` 483-487; `_authenticated` 448-463 is the identity shape to copy; CLI 490-551 and `_flags` 491-515 (bare `--` ends options); demo sign-in composition 565-585.
++- `hosted/access.py` -- `Principal` 243-260, `Accounts.by_id` 278-280, `InMemoryAccounts` 334-352, `new_access` 449-451, `ELIGIBILITY_DENIED` 47 (already the same string `admission.py` reuses).
++- `hosted/README.md:36-61` -- the story 1.3 section; add 1.4 beside it, and extend "How this is meant to be wired later" 84-122 (the 90-92 entry already names story 1.4's atomic claim) plus the Check block 132-138.
++- `tests/demos.sh:24` -- the demo entry list; a demo missing here never runs in CI.
++- `.github/workflows/check.yml:20-23` -- the `hosted-python-min` job that runs the hosted demos on 3.9; add the fourth.
++- `tests/check_plugins.py:246-251` -- repo-wide gate: no em dash (U+2014) in any `.md` or `.py`. It already fails on pre-existing findings in `_bmad`, `.agents`, `.opencode` and `brand`; do not fix those. New and edited files add none.
++- `tests/check_plugins.py:309-313` -- the Windows text-encoding gate globs `plugins/**` and `tests/*.py` only, so `hosted/` is not covered; still write text with `encoding="utf-8"`.
++- `_bmad-output/implementation-artifacts/sprint-status.yaml:40` -- `1-4-claim-one-private-saved-project-slot: backlog` moves to `review` when the work lands.
++- `_bmad-output/implementation-artifacts/spec-1-3-enforce-paid-early-access-admission.md:191-201` -- continuity: the one admission answer to call, and 1.3's own unwired ports.
++- `_bmad-output/planning-artifacts/architecture/architecture-ai-video-editor-cooked-2026-11-19/ARCHITECTURE-SPINE.md:68-70` -- AD-6: an explicit successful create claims the slot, a retry returns the same project, concurrent creates cannot make a second, and empty-project lease expiry stays a production gate.
++- Read-only: `_bmad-output/**` planning docs, `site/**`, `plugins/**`.
++
++## Tasks & Acceptance
++
++**Execution:**
++- `hosted/projects.py` -- new module. Constants `CREATED`/`REPLAYED`/`DENIED`, `STAGE_SETUP`, `ProjectError` reasons `no_identity_context`/`unknown_project`/`no_command_context`, `Project` (id, account, program, command, created_at, stage, instructions, source, results), `ClaimResult` (outcome, project, reason, guidance), `ProjectStore` port with `for_account`/`by_id`/`claim`, `InMemoryProjects`, `Projects.claim`/`saved`/`open`, `new_projects`, CLI `create`, and `demo()`. Rationale: this is the story; later stories set stage, source and results on the record it creates.
++- `hosted/projects.py` -- claim in this order: identity through the directory (account held and address equal, raising `no_identity_context`), command must be non-blank, `admission.evaluate` must be `active` (otherwise `DENIED` with its state and guidance), the same command on the account's project is `REPLAYED`, the denial from `entitlements.decide(account, "project.create")` is returned as-is, an incumbent under a different command is `DENIED` with `PROJECT_CAPACITY_REACHED`, then one `store.claim` call decides the winner. Rationale: the retry must be answered before the quota denial so a replay never depends on the policy, and the decision's own copy keeps 1.1 the only place capacity wording lives.
++- `hosted/projects.py` -- after the store returns this claim's project (the store returns the incumbent when it lost), call `usage.claim_project(account)` once and return `CREATED`. A lost race with a different command returns `DENIED` and claims no slot; a lost race with the same command returns `REPLAYED`. Rationale: the decision is advisory, the unique account key is the real fence, and usage must be written only for the project that actually exists.
++- `hosted/projects.py` -- `saved(principal)` returns the account's project or `None`; `open(principal, project_id)` raises `unknown_project` for an absent or foreign id and compares the record's account before returning it, after the same identity check. Neither calls admission or entitlements. Rationale: AC3 wants the stored work back for its owner whether or not paid access still stands, and one indistinguishable answer stops an id from being an oracle.
++- `hosted/projects.py` -- cover every row of the I/O matrix in `demo()`, composing stories 1.1 to 1.3 the way `hosted/admission.py:565-585` does (real sign-in through `Access.verify`, a production admission core, a seeded entitlements core); the CLI composes a fresh core with no accounts, so `create` proves nothing can self-declare identity. Rationale: the matrix is the test plan, and the CLI must not become the shortcut 1.2 removed.
++- `tests/demos.sh:24` -- add `"hosted/projects.py demo"`. Rationale: otherwise CI never runs it.
++- `.github/workflows/check.yml` -- add `python hosted/projects.py demo` to the `hosted-python-min` step. Rationale: 3.9 stays a supported interpreter and this module uses the same annotations.
++- `hosted/README.md` -- describe the project record, the one-slot rule, the idempotent command and what remains gated, and extend the wiring contract with the store port and its transaction. Rationale: the next reader must not mistake the record for a workflow engine.
++- `_bmad-output/implementation-artifacts/sprint-status.yaml` -- move `1-4-claim-one-private-saved-project-slot` to `review`. Rationale: the story's tracking line is how the epic is followed.
++
++**Acceptance Criteria:**
++- Given an authenticated creator with active access and an available slot, when they create a project, then exactly one project exists with a stable opaque id, its slot is claimed once in the account's usage, and no other project, media or policy record is written.
++- Given the same create command is retried, when it reaches the core, then the same project is returned, no second slot is claimed, and the stored stage, instructions, source and results are unchanged.
++- Given the account already holds a project, when a different create command arrives, then the outcome is a denial whose guidance says the existing project must be deleted first, and the existing project and usage are byte-identical before and after.
++- Given a project was saved, when its owner reopens it, then the stored stage, instructions, source reference and available results come back unchanged, and no other account can reach or infer it from its id.
++- Given any denial, when it returns, then it carries a reason and guidance but no project, and the account's usage and any existing project are unchanged.
++
++## Spec Change Log
++
++## Review Triage Log
++
++## Design Notes
++
++One project is the slot's content; 1.1's usage counter is the quota truth. They are written together because a project without the counter would let the next decision allow another create, and the counter without a project would hold a slot with nothing in it. The durable adapter makes this one transaction with a unique key on account and program, which is also what makes a concurrent create impossible rather than merely unlikely; the in-memory store's single dict insert is the same fence.
++
++The command id is the caller's idempotency key, not a project id. Without it a retried submit and a deliberate second create are indistinguishable, and the epic requires opposite answers. It is stored on the record so a replay needs no second log, and it is not a client-supplied project id: the core mints ids, because an id a caller chooses is a claim on a slot.
++
++One project per account per program is the early-access invariant this story enforces, and it holds whatever the policy number says; the policy still owns the 0-versus-1 gate and every word of the denial. A later product decision that raises capacity above one changes this story's "never a second project" rule, not the claim path.
++
++Reopening is deliberately not an access check. Admission answers whether editing may start; a creator whose grant lapsed must still be able to see the work they paid for, and 1.3 is called on the editing action, not on reading the project.
++
++Golden shape:
++
++```python
++projects = new_projects(InMemoryProjects(), access.accounts, entitlements, admission)
++claim = projects.claim(creator, "cmd_1", at=now)
++# -> ClaimResult(outcome="created", project=Project(id="...", account=..., program="early-access",
++#                    command="cmd_1", stage="setup", instructions=(), source=None, results=()),
++#                 reason=None, guidance=None)
++projects.claim(creator, "cmd_1", at=now)      # -> outcome="replayed", same project
++projects.claim(creator, "cmd_2", at=now)      # -> outcome="denied", reason="project_capacity_reached"
++projects.open(other, claim.project.id)        # -> ProjectError("unknown_project")
++```
++
++## Verification
++
++**Commands:**
++- `python3 hosted/projects.py demo` -- expected: prints `projects demo ok`, exit 0.
++- `/usr/bin/python3 hosted/projects.py demo` -- expected: the same on the 3.9 system interpreter.
++- `python3 hosted/entitlements.py demo`, `python3 hosted/access.py demo` and `python3 hosted/admission.py demo` -- expected: unchanged `... demo ok` lines.
++- `python3 tests/check_plugins.py` -- expected: no finding mentions `hosted/projects.py` or `hosted/README.md`; pre-existing em-dash findings elsewhere stay out of scope.
++
++**Manual checks:**
++- `hosted/projects.py` imports no HTTP, database, media, mail or identity module, and defines no capacity, price or quota constant.
++- `python3 -c "import pathlib; t = pathlib.Path('hosted/projects.py').read_text(encoding='utf-8'); print('ascii' if all(ord(c) < 128 for c in t) else 'non-ascii')"` -- expected: `ascii`.
++- `bash -n tests/demos.sh` is clean and lists `hosted/projects.py demo`; the hosted job in `.github/workflows/check.yml` names all four demos.
+diff --git a/_bmad-output/implementation-artifacts/sprint-status.yaml b/_bmad-output/implementation-artifacts/sprint-status.yaml
+index dfb6930..d41d8c4 100644
+--- a/_bmad-output/implementation-artifacts/sprint-status.yaml
++++ b/_bmad-output/implementation-artifacts/sprint-status.yaml
+@@ -29,7 +29,7 @@
+ # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+ # - Retrospective appends its action items to action_items; the status view surfaces open ones
+ generated: 11-20-2026 17:42
+-last_updated: 11-20-2026 21:41
++last_updated: 11-20-2026 21:42
+ project: ai-video-editor-cooked
+ project_key: NOKEY
+ tracking_system: file-system
+@@ -39,7 +39,7 @@ development_status:
+   1-1-configure-and-resolve-account-entitlements: done
+   1-2-verify-waitlist-email-access: done
+   1-3-enforce-paid-early-access-admission: done
+-  1-4-claim-one-private-saved-project-slot: backlog
++  1-4-claim-one-private-saved-project-slot: review
+   1-5-upload-and-validate-one-raw-footage-file: backlog
+   1-6-delete-a-project-without-resetting-render-usage: backlog
+   epic-1-retrospective: optional
+diff --git a/hosted/README.md b/hosted/README.md
+index 015a914..dbfd28e 100644
+--- a/hosted/README.md
++++ b/hosted/README.md
+@@ -60,6 +60,31 @@ string `access.py` uses). `paid_access_pending` exists because the commercial te
+ grant is a record, not a balance, and no price, plan, trial, concession, renewal, refund, cancellation
+ or expiry value exists in this module, at the API or in its copy.
+ 
++`projects.py` is story 1.4: the one private saved project slot. `Projects.claim` takes the `Principal`
++story 1.2 authenticated, the caller's own command identifier, and the instant, and returns a
++`ClaimResult`: `created` with a new `Project`, `replayed` with the same project, or `denied` with a reason
++and guidance. It fences on the account directory, `Admission.evaluate` being `active`, and a
++`project.create` decision from story 1.1, in that order; a blocked answer carries that module's own state
++and sentence instead of a second copy. A project is one record per account and program, its identifier is
++opaque and minted here, and it starts at stage `setup` with no instructions, no source reference and no
++results. Later stories set those fields; nothing here writes or edits them.
++
++The command identifier is the caller's idempotency key, not a project id: the same command returns the
++same project and claims no second slot, while a different command for an account that already holds one
++is denied with `project_capacity_reached` and story 1.1's delete-first sentence. The policy owns the
++0-versus-1 capacity answer, but one project per account and program holds whatever number the policy
++records, so freeing the slot is story 1.6's explicit deletion (or, later, the lease the production gate
++decides), never a second create. The claim writes the project and the usage counter together:
++`ProjectStore.claim` is the linearization point, and `UsageLedger.claim_project` runs once, only for the
++project that actually exists, never on a replay or a denial.
++
++`saved` and `open` reopen that work for its owner. They check identity through the account directory and
++ownership of the record, and nothing else: reopening does not re-gate on paid access or eligibility,
++because a lapsed grant must not hide the work the creator saved. Another account's project id answers
++exactly as an unknown one, so an id cannot be used to probe, and a project recorded in another program is
++not this program's. Reopening returns the stored stage, instructions, source reference and available
++results unchanged; it is not an editing action.
++
+ ## What is deliberately absent
+ 
+ No HTTP server, no database, no ORM, no queue, and no UI. The architecture defers the web framework,
+@@ -81,15 +106,28 @@ a production decision by construction rather than by a filter applied at read ti
+ and refund transitions are not implemented, and a grant stays monotonic until a policy record and an
+ event kind for them exist.
+ 
+-## How this is meant to be wired later
++`projects.py` creates and reopens one record; it is not a workflow engine. There is no footage upload,
++media reference, purpose or validation (story 1.5), no deletion or slot release (story 1.6), no stage
++transition, no edit of stored instructions, source or results, no result creation, no overwrite, no
++eviction, no lease expiry and no tombstone or generation. Those are separate stories, and the
++empty-project lease is a production gate instead of a timeout hidden here.
+ 
+-`PolicyStore`, `UsageLedger`, `Waitlist`, `Accounts`, `Links`, `Sessions`, `Grants` and `EventLog` are
+-ports with in-memory adapters. The spike binds durable adapters to the chosen database and waitlist, and
+-the application layer calls `Entitlements.decide` on every gated action:
++## How this is meant to be wired later
+ 
+-- Project creation (story 1.4) claims a slot only after a `project.create` decision is allowed. The decision
+-  is not a reservation; the decision and slot claim must share an atomic transaction or equivalent compare-
+-  and-set boundary so concurrent creates cannot both consume the same capacity.
++`PolicyStore`, `UsageLedger`, `Waitlist`, `Accounts`, `Links`, `Sessions`, `Grants`, `EventLog` and
++`ProjectStore` are ports with in-memory adapters. The spike binds durable adapters to the chosen database
++and waitlist, and the application layer calls `Entitlements.decide` on every gated action:
++
++- Project creation (story 1.4) calls `Projects.claim` with the authenticated principal. Compose it with the
++  same `Accounts` adapter the admission core reads, so the identity fence and `Admission.evaluate` resolve
++  one directory. The `project.create` decision is advisory, not a reservation: `ProjectStore.claim` must
++  insert the project, and `UsageLedger.claim_project` must record its slot, in one transaction with a
++  unique key on account and program, so concurrent creates cannot both insert and a retry finds the
++  incumbent instead of making a second project. The decision still owns the 0-versus-1 gate and every
++  word of the denial.
++- `Projects.saved` and `Projects.open` read the project table by account and opaque id. They are not
++  gated on admission, so a lapsed grant never hides saved work; the editing action itself still calls
++  `Admission.evaluate` before it starts.
+ - Deletion (story 1.6) releases a slot and leaves `masters_consumed` untouched.
+ - Master publication (Epic 6) appends a consumption only after a successful render, never for a preview,
+   revision, download or failure. The append belongs in the authorized publication transaction, not in a
+@@ -127,7 +165,9 @@ usage so a denial can be inspected without a durable store; nothing persists bet
+ composes a core with a seeded waitlist; a link made by one CLI run cannot be verified by the next. A
+ fresh `admission.py` CLI run has an empty waitlist and account directory, so `accept` records a
+ `rejected` / `unknown_account` outcome with exit 0, and no flag can preload an account or a waitlist
+-entry.
++entry. A fresh `projects.py` CLI run has an empty account directory and no session, so `create` exits 2
++with `no_identity_context`; there is no flag that names a principal, because an identity the CLI can
++declare for itself is not identity.
+ 
+ ## Check
+ 
+@@ -136,3 +176,4 @@ Run this from the repository root:
+     python3 hosted/entitlements.py demo
+     python3 hosted/access.py demo
+     python3 hosted/admission.py demo
++    python3 hosted/projects.py demo
+diff --git a/hosted/projects.py b/hosted/projects.py
+new file mode 100644
+index 0000000..4c05eb4
+--- /dev/null
++++ b/hosted/projects.py
+@@ -0,0 +1,804 @@
++#!/usr/bin/env python3
++"""The one private saved project slot an account holds per program. Stdlib only.
++
++    python3 projects.py create <command> [--at ISO]
++    python3 projects.py demo          self-check
++
++`create` is the CLI probe, not a second identity boundary: it composes a core with an empty account
++directory and presents no principal, so the identity fence answers `no_identity_context` and nothing is
++created. A caller that already holds a `Principal` calls `Projects.claim` instead.
++
++`Projects.claim` is the only way a project is created. A project exists only for a principal the account
++directory knows, at that account's own address, whose admission is `active`, and whose effective
++`project.create` decision allows the slot. Exactly one project exists per account and program: the
++store's claim is the linearization point, so two creates cannot both insert, and a retry of the same
++command returns the same project without claiming a second slot. The command identifier is the caller's
++idempotency key and the core mints the project identifier, because an id a caller chooses would be a
++claim on the slot.
++
++A denial is a `ClaimResult` outcome, not an exception: `paid_access_pending`, `eligibility_denied` or
++`project_capacity_reached`, each with the guidance the owning story already wrote and no project. Nothing
++is created, no slot is claimed, and no existing project is copied into the answer. Only a created
++project claims the usage counter, once, so the next `project.create` decision is truthful.
++
++`saved` and `open` reopen the stored work for its owner: identity and ownership only, never admission or
++entitlements, because a lapsed grant must not hide what the creator saved. Another account's project id
++answers exactly as an unknown one, so an id cannot be used to probe.
++
++No footage upload, media reference, purpose, validation, deletion, slot release, stage transition, edit
++of stored instructions, source or results, result creation, eviction, lease expiry, tombstone or
++generation lives here. Those are stories 1.5 and 1.6 and the production gates the architecture names.
++Nothing here is an HTTP server, a database, an ORM, a queue or a UI: `ProjectStore` is a port, this story
++ships an in-memory adapter, and the deferred stack spike binds the durable one.
++"""
++from __future__ import annotations
++
++import contextlib
++import io
++import json
++import secrets
++import sys
++from abc import ABC, abstractmethod
++from dataclasses import dataclass
++from datetime import datetime, timedelta, timezone
++
++try:   # `python3 hosted/projects.py` puts hosted/, not the repository root, on sys.path
++    from hosted.access import Principal, new_access
++    from hosted.admission import PRODUCTION, new_admission
++    from hosted.entitlements import GUIDANCE, PROGRAM, PROJECT_CAPACITY_REACHED, seeded
++except ModuleNotFoundError as exc:   # a real failure inside a neighbour must not be retried
++    if exc.name != "hosted":
++        raise
++    from access import Principal, new_access
++    from admission import PRODUCTION, new_admission
++    from entitlements import GUIDANCE, PROGRAM, PROJECT_CAPACITY_REACHED, seeded
++
++CREATED = "created"
++REPLAYED = "replayed"
++DENIED = "denied"
++OUTCOMES = (CREATED, REPLAYED, DENIED)
++
++# The stage a new project starts at. Later stories set later stage labels on the record; this module
++# only stores and restores whatever the workflow wrote, so the vocabulary is not closed here.
++STAGE_SETUP = "setup"
++
++NO_IDENTITY_CONTEXT = "no_identity_context"
++NO_COMMAND_CONTEXT = "no_command_context"
++UNKNOWN_PROJECT = "unknown_project"
++
++IDENTITY_REQUIRED = "an authenticated account is required"
++COMMAND_REQUIRED = "a create command identifier is required"
++
++# One message for a project that is absent, belongs to another account or lives in another program.
++# Naming which of the three it is would turn a project id into an oracle for private work.
++PROJECT_UNAVAILABLE = "this project is not available"
++
++
++def _utc(value):
++    """A timezone-aware datetime in UTC; a naive one is read as UTC, never as local time."""
++    if not isinstance(value, datetime):
++        raise ValueError(f"expected a datetime, got {value!r}")
++    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
++
++
++def _iso(value):
++    return _utc(value).isoformat().replace("+00:00", "Z")
++
++
++def _moment(value):
++    """The instant a call acts at: the caller's, normalised, or now when the caller gave none."""
++    return datetime.now(timezone.utc) if value is None else _utc(value)
++
++
++def _command(value):
++    """The caller's idempotency key for one create, or the reason this call cannot proceed.
++
++    It is not normalised: the command is opaque, and trimming it would let two different keys collapse
++    into one. Only a missing or blank key is refused, before anything is read or written.
++    """
++    if not isinstance(value, str) or not value.strip():
++        raise ProjectError(NO_COMMAND_CONTEXT, COMMAND_REQUIRED)
++    return value
++
++
++class ProjectError(Exception):
++    """A request that cannot proceed; `reason` is the stable, programmatic part."""
++
++    def __init__(self, reason, message):
++        super().__init__(f"{reason}: {message}")
++        self.reason = reason
++        self.message = message
++
++
++@dataclass(frozen=True)
++class Project:
++    """One saved project: the slot's content, not a workflow.
++
++    `id` is opaque and minted here; `command` is the caller's idempotency key that created it; `stage`
++    starts at setup. `instructions`, `source` and `results` are the stored work later stories fill in:
++    they are references on this record, never media, and nothing in this module writes or edits them.
++    """
++    id: str
++    account: str
++    program: str
++    command: str
++    created_at: datetime
++    stage: str = STAGE_SETUP
++    instructions: tuple[str, ...] = ()
++    source: str | None = None
++    results: tuple[str, ...] = ()
++
++    def __post_init__(self):
++        for name in ("id", "account", "program", "command"):
++            value = getattr(self, name)
++            if not isinstance(value, str) or not value.strip():
++                raise ValueError(f"{name} must be a non-empty string")
++        if not isinstance(self.stage, str) or not self.stage.strip():
++            raise ValueError("stage must be a non-empty string")
++        for name in ("instructions", "results"):
++            refs = getattr(self, name)
++            if isinstance(refs, str) or not isinstance(refs, (tuple, list)):
++                raise ValueError(f"{name} must be a sequence of references")
++            refs = tuple(refs)
++            if any(not isinstance(ref, str) or not ref.strip() for ref in refs):
++                raise ValueError(f"{name} must hold non-empty string references")
++            object.__setattr__(self, name, refs)
++        if self.source is not None and (not isinstance(self.source, str) or not self.source.strip()):
++            raise ValueError("source must be a non-empty string or None")
++        object.__setattr__(self, "created_at", _utc(self.created_at))
++
++    def to_dict(self):
++        return {"id": self.id, "account": self.account, "program": self.program, "command": self.command,
++                "created_at": _iso(self.created_at), "stage": self.stage,
++                "instructions": list(self.instructions), "source": self.source,
++                "results": list(self.results)}
++
++
++@dataclass(frozen=True)
++class ClaimResult:
++    """The answer to one create: a project, a replay, or a visible denial.
++
++    `project` is set for created and replayed and is None for a denial. A denial always carries the
++    reason and the guidance sentence the experience shows, and changes nothing in the account's usage.
++    """
++    outcome: str
++    project: Project | None
++    reason: str | None = None
++    guidance: str | None = None
++
++    def __post_init__(self):
++        if self.outcome not in OUTCOMES:
++            raise ValueError(f"outcome must be one of {', '.join(OUTCOMES)}, not {self.outcome!r}")
++        if self.outcome == DENIED:
++            if self.project is not None:
++                raise ValueError("a denied claim carries no project")
++            if not isinstance(self.reason, str) or not self.reason.strip():
++                raise ValueError("a denial carries its reason")
++            if not isinstance(self.guidance, str) or not self.guidance.strip():
++                raise ValueError("a denial carries its guidance")
++            return
++        if not isinstance(self.project, Project):
++            raise ValueError("a created or replayed claim carries its project")
++        if self.reason is not None or self.guidance is not None:
++            raise ValueError("only a denial carries a reason and guidance")
++
++    def to_dict(self):
++        return {"outcome": self.outcome,
++                "project": self.project.to_dict() if self.project is not None else None,
++                "reason": self.reason, "guidance": self.guidance}
++
++
++class ProjectStore(ABC):
++    """Port: saved projects. A durable adapter makes `claim` one insert, unique on account and program."""
++
++    @abstractmethod
++    def for_account(self, account, program):
++        """The project that account holds in that program, or None."""
++
++    @abstractmethod
++    def by_id(self, project_id):
++        """The project with that opaque identifier, or None."""
++
++    @abstractmethod
++    def claim(self, project):
++        """Insert the project when its account holds none in that program.
++
++        Returns (True, project) only for the call that inserted it. When another create already won the
++        slot, inserts nothing and returns (False, incumbent), so a concurrent create can never make a
++        second project with this one's fields.
++        """
++
++
++class InMemoryProjects(ProjectStore):
++    def __init__(self, projects=()):
++        self._by_key = {}
++        self._by_id = {}
++        for project in projects:
++            if not isinstance(project, Project):
++                raise TypeError(f"expected a Project, got {type(project).__name__}")
++            key = (project.account, project.program)
++            if key in self._by_key:
++                raise ValueError(
++                    f"account {project.account!r} already holds a project in program {project.program!r}")
++            if project.id in self._by_id:
++                raise ValueError(f"project id {project.id!r} is already recorded")
++            self._by_key[key] = project
++            self._by_id[project.id] = project
++
++    def for_account(self, account, program):
++        return self._by_key.get((account, program))
++
++    def by_id(self, project_id):
++        return self._by_id.get(project_id) if isinstance(project_id, str) else None
++
++    def claim(self, project):
++        if not isinstance(project, Project):
++            raise TypeError(f"expected a Project, got {type(project).__name__}")
++        incumbent = self._by_key.get((project.account, project.program))
++        if incumbent is not None:
++            return False, incumbent
++        if project.id in self._by_id:
++            raise ValueError(f"project id {project.id!r} is already recorded")
++        # The two inserts stand for one transaction with a unique key on account and program and a
++        # unique project id. The dictionary's single assignment is the fence a durable adapter needs.
++        self._by_key[(project.account, project.program)] = project
++        self._by_id[project.id] = project
++        return True, project
++
++    def snapshot(self):
++        """A JSON-serializable view of every stored project, for probes and audits."""
++        return [project.to_dict() for project in self._by_key.values()]
++
++
++class Projects:
++    """The single entry point: a principal and a command in, one claim outcome out."""
++
++    def __init__(self, store, accounts, entitlements, admission, program=PROGRAM):
++        if not isinstance(program, str) or not program.strip():
++            raise ValueError("program must be a non-empty string")
++        self.store = store
++        self.accounts = accounts
++        self.entitlements = entitlements
++        self.admission = admission
++        self.program = program.strip()
++
++    def claim(self, principal, command, at=None):
++        """Create, replay or deny the account's one saved project. Writes only for a created project.
++
++        The fences run in this order: identity, the caller's command, active admission, the retry, the
++        capacity decision, an incumbent under another command, and finally the store's own claim. The
++        retry is answered before the decision so a replay never depends on policy or usage; a denial is
++        the owning module's own reason and copy, never a second wording.
++        """
++        account = self._authenticated(principal)
++        command = _command(command)
++        at = _moment(at)
++        admitted = self.admission.evaluate(principal)
++        if not admitted.allowed:
++            return ClaimResult(DENIED, None, admitted.state, admitted.guidance)
++        held = self.store.for_account(account.id, self.program)
++        if held is not None and held.command == command:
++            return ClaimResult(REPLAYED, held)
++        decision = self.entitlements.decide(account.id, "project.create", program=self.program, at=at)
++        if not decision.allowed:
++            return ClaimResult(DENIED, None, decision.reason, decision.guidance)
++        if held is not None:
++            # One project per account and program holds whatever the policy number says, so an
++            # incumbent can only be answered with the delete-first sentence story 1.1 owns.
++            return ClaimResult(DENIED, None, PROJECT_CAPACITY_REACHED,
++                               GUIDANCE[PROJECT_CAPACITY_REACHED])
++        project = Project(id=secrets.token_hex(16), account=account.id, program=self.program,
++                          command=command, created_at=at)
++        won, stored = self.store.claim(project)
++        if won:
++            # Only the project that actually exists consumes the slot, so the next decision is truthful.
++            self.entitlements.usage.claim_project(account.id)
++            return ClaimResult(CREATED, stored if stored is not None else project)
++        if stored is None:
++            # A lost claim means an incumbent exists; a re-read answers an adapter that broke the port.
++            stored = self.store.for_account(account.id, self.program)
++        if stored is None:
++            raise ValueError("the project store lost the claim but holds no project")
++        if stored.command == command:
++            return ClaimResult(REPLAYED, stored)
++        return ClaimResult(DENIED, None, PROJECT_CAPACITY_REACHED, GUIDANCE[PROJECT_CAPACITY_REACHED])
++
++    def saved(self, principal):
++        """The account's project in this program, or None. Never re-gates on paid access."""
++        account = self._authenticated(principal)
++        return self.store.for_account(account.id, self.program)
++
++    def open(self, principal, project_id):
++        """The stored project for its owner, or `unknown_project` for an absent, foreign or other-program id.
++
++        Identity and ownership only: a lapsed grant must not hide the work the creator already saved.
++        """
++        account = self._authenticated(principal)
++        record = self.store.by_id(project_id) if isinstance(project_id, str) else None
++        if record is None or record.account != account.id or record.program != self.program:
++            raise ProjectError(UNKNOWN_PROJECT, PROJECT_UNAVAILABLE)
++        return record
++
++    def _authenticated(self, principal):
++        """The directory's account for that principal; the account and its address must both match.
++
++        An address is evidence, never identity: a principal whose account the directory does not hold,
++        or whose address is not that account's, was not authenticated by story 1.2 and is refused.
++        """
++        if not isinstance(principal, Principal):
++            raise ProjectError(NO_IDENTITY_CONTEXT, IDENTITY_REQUIRED)
++        for name in ("account", "address"):
++            field = getattr(principal, name)
++            if not isinstance(field, str) or not field.strip():
++                raise ProjectError(NO_IDENTITY_CONTEXT, IDENTITY_REQUIRED)
++        account = self.accounts.by_id(principal.account)
++        if account is None or account.address != principal.address:
++            raise ProjectError(NO_IDENTITY_CONTEXT, IDENTITY_REQUIRED)
++        return account
++
++
++def new_projects(store, accounts, entitlements, admission, program=PROGRAM):
++    """A core for one program over the caller's ports, so the slot and its ledger are shared."""
++    return Projects(store, accounts, entitlements, admission, program=program)
++
++
++# ---------------------------------------------------------------- command line
++def _flags(argv, allowed):
++    """Positional words and --flag value pairs; an option this verb does not take is rejected by name.
++
++    A bare -- ends option parsing, so a command that itself starts with -- is still a positional word.
++    """
++    words, flags = [], {}
++    items = iter(argv)
++    for item in items:
++        if item == "--":
++            words.extend(items)
++            break
++        if not item.startswith("--"):
++            words.append(item)
++            continue
++        key, sep, value = item[2:].partition("=")
++        key = key.replace("-", "_")
++        if key not in allowed:
++            raise ValueError(f"unknown option {item.split('=', 1)[0]}")
++        if not sep:
++            value = next(items, None)
++            if value is None or value.startswith("--"):
++                raise ValueError(f"--{key.replace('_', '-')} needs a value")
++        flags[key] = value
++    return words, flags
++
++
++def _when(text, label="--at"):
++    """A point in time from ISO 8601 text (a bare date means midnight UTC), or None when not given."""
++    if text is None:
++        return None
++    text = str(text).strip()
++    if text[-1:] in ("Z", "z"):   # fromisoformat only learns the Z suffix in 3.11
++        text = text[:-1] + "+00:00"
++    try:
++        value = datetime.fromisoformat(text)
++    except (TypeError, ValueError):
++        raise ValueError(f"{label} must be an ISO 8601 date or date-time, not {text!r}") from None
++    return _utc(value)
++
++
++def _cli_core():
++    """A core with an empty account directory, the seeded policy and a fresh project store."""
++    access = new_access()
++    entitlements, _, _ = seeded()
++    admission = new_admission(PRODUCTION, access.waitlist, access.accounts)
++    return new_projects(InMemoryProjects(), access.accounts, entitlements, admission)
++
++
++def _create(argv):
++    words, flags = _flags(argv, {"at"})
++    if len(words) != 1:
++        print("usage: projects.py create <command> [--at ISO]", file=sys.stderr)
++        return 2
++    # No session reaches this CLI, so it presents no principal: the identity fence answers, and no flag
++    # can name an account. Composing one here would be the self-declaration story 1.2 removed.
++    print(json.dumps(_cli_core().claim(None, words[0], at=_when(flags.get("at"))).to_dict(), indent=1))
++    return 0
++
++
++# ---------------------------------------------------------------- self-check
++def demo():
++    """Every row of the I/O matrix, the CLI contract, and the cross-story invariants."""
++    # Stories 1.1 to 1.3 compose this core. Imported here, not at module import, so this module stands
++    # alone with hosted/ on sys.path.
++    try:
++        from hosted.access import ELIGIBILITY_DENIED, InMemoryWaitlist
++        from hosted.admission import (GUIDANCE as ADMISSION_GUIDANCE, GRANTED, PAID_ACCESS_PENDING,
++                                      PAYMENT, GrantEvent, InMemoryGrants)
++        from hosted.entitlements import NO_PROJECT_ALLOWED, SCOPE_ACCOUNT, SCOPE_PROGRAM, PolicyRecord
++    except ModuleNotFoundError as exc:
++        if exc.name != "hosted":
++            raise
++        from access import ELIGIBILITY_DENIED, InMemoryWaitlist
++        from admission import (GUIDANCE as ADMISSION_GUIDANCE, GRANTED, PAID_ACCESS_PENDING, PAYMENT,
++                               GrantEvent, InMemoryGrants)
++        from entitlements import NO_PROJECT_ALLOWED, SCOPE_ACCOUNT, SCOPE_PROGRAM, PolicyRecord
++
++    now = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
++    later = now + timedelta(minutes=5)
++    ttl = timedelta(minutes=15)
++    creator_address = "creator@example.com"
++    other_address = "other@example.com"
++    lapsed_address = "lapsed@example.com"
++    zero_address = "zero@example.com"
++
++    access = new_access([creator_address, other_address, lapsed_address, zero_address])
++
++    def sign_in(address):
++        return access.verify(access.request(address, ttl, at=now).token, at=now)
++
++    creator = sign_in(creator_address)
++    other = sign_in(other_address)
++    lapsed = sign_in(lapsed_address)
++    zero = sign_in(zero_address)
++    waitlist = InMemoryWaitlist([creator_address, other_address, zero_address])
++    admission = new_admission(PRODUCTION, waitlist, access.accounts)
++
++    def grant(account, event_id):
++        accepted = admission.accept(GrantEvent(event_id=event_id, source=PAYMENT,
++                                               environment=PRODUCTION, account=account,
++                                               occurred_at=now), at=now)
++        assert accepted.outcome == GRANTED and accepted.reason is None, accepted
++        return accepted
++
++    grant(creator.account, "evt_creator")
++    assert admission.evaluate(creator).allowed, "the creator holds paid access"
++
++    entitlements, policy_store, seeded_policy = seeded()
++    store = InMemoryProjects()
++    projects = new_projects(store, access.accounts, entitlements, admission)
++
++    # 1. First create: one project, opaque id, stage setup, nothing else stored, one slot claimed.
++    first = projects.claim(creator, "cmd_1", at=now)
++    assert first.outcome == CREATED and first.reason is None and first.guidance is None, first
++    project = first.project
++    assert isinstance(project, Project), first
++    assert project.account == creator.account and project.program == PROGRAM, project
++    assert project.command == "cmd_1" and project.stage == STAGE_SETUP, project
++    assert project.created_at == now and project.instructions == (), project
++    assert project.source is None and project.results == (), project
++    assert project.id and creator_address not in project.id and creator.account not in project.id, \
++        "the id is opaque"
++    assert store.for_account(creator.account, PROGRAM) == project and store.by_id(project.id) == project
++    assert store.snapshot() == [project.to_dict()], "exactly one project exists"
++    assert entitlements.usage.projects_held(creator.account) == 1, "the slot is claimed once"
++    assert entitlements.usage.snapshot(creator.account) == {
++        "account": creator.account, "projects_held": 1, "masters_consumed": 0, "consumptions": [],
++    }, entitlements.usage.snapshot(creator.account)
++    assert policy_store.records(SCOPE_PROGRAM, PROGRAM) == [seeded_policy], "no policy record is written"
++    assert entitlements.usage.snapshot(creator.account)["masters_consumed"] == 0
++    assert first.to_dict() == {"outcome": CREATED, "project": project.to_dict(), "reason": None,
++                               "guidance": None}, first.to_dict()
++
++    # 2. Retried command: the same project, no second slot, and the stored record is unchanged.
++    stored = store.snapshot()
++    usage = entitlements.usage.snapshot(creator.account)
++    replay = projects.claim(creator, "cmd_1", at=later)
++    assert replay.outcome == REPLAYED and replay.project == project, replay
++    assert replay.reason is None and replay.guidance is None, replay
++    assert store.snapshot() == stored and entitlements.usage.snapshot(creator.account) == usage
++    assert store.by_id(project.id).created_at == now, "a replay does not rewrite the record"
++
++    # 3. Second project: denied with story 1.1's delete-first sentence; incumbent and usage unchanged.
++    second = projects.claim(creator, "cmd_2", at=later)
++    assert second.outcome == DENIED and second.project is None, second
++    assert second.reason == PROJECT_CAPACITY_REACHED and "delete" in second.guidance.lower(), second
++    assert second.to_dict()["project"] is None and second.to_dict()["reason"] == PROJECT_CAPACITY_REACHED
++    assert store.snapshot() == stored and entitlements.usage.snapshot(creator.account) == usage
++
++    # 4. No grant: the admission core's own pending state and copy, no project, no usage.
++    pending = projects.claim(other, "cmd_other", at=now)
++    assert pending.outcome == DENIED and pending.project is None, pending
++    assert pending.reason == PAID_ACCESS_PENDING, pending
++    assert pending.guidance == ADMISSION_GUIDANCE[PAID_ACCESS_PENDING], pending
++    assert store.for_account(other.account, PROGRAM) is None and projects.saved(other) is None
++    assert entitlements.usage.projects_held(other.account) == 0
++
++    # 5. Lapsed eligibility: a grant held while the address was listed no longer admits, so no project.
++    lapse_grants = InMemoryGrants()
++    listed = new_admission(PRODUCTION, InMemoryWaitlist([lapsed_address]), access.accounts,
++                           grants=lapse_grants)
++    assert listed.accept(GrantEvent(event_id="evt_lapsed", source=PAYMENT, environment=PRODUCTION,
++                                   account=lapsed.account, occurred_at=now), at=now).outcome == GRANTED
++    assert lapse_grants.for_account(PRODUCTION, lapsed.account, PROGRAM) is not None
++
++    after_lapse = new_admission(PRODUCTION, waitlist, access.accounts, grants=lapse_grants)
++    lapse_store = InMemoryProjects()
++    lapse_projects = new_projects(lapse_store, access.accounts, entitlements, after_lapse)
++    denied_lapsed = lapse_projects.claim(lapsed, "cmd_lapsed", at=now)
++    assert denied_lapsed.outcome == DENIED and denied_lapsed.project is None, denied_lapsed
++    assert denied_lapsed.reason == ELIGIBILITY_DENIED, denied_lapsed
++    assert denied_lapsed.guidance == ADMISSION_GUIDANCE[ELIGIBILITY_DENIED], denied_lapsed
++    assert lapse_store.snapshot() == [] and entitlements.usage.projects_held(lapsed.account) == 0
++
++    # 6. Zero capacity: denied by the policy, with copy that does not promise a delete will help.
++    grant(zero.account, "evt_zero")
++    zero_entitlements, zero_policy, _ = seeded()
++    zero_policy.add(PolicyRecord("none", SCOPE_ACCOUNT, zero.account, 0, 1, now - timedelta(days=1)))
++    zero_store = InMemoryProjects()
++    zero_projects = new_projects(zero_store, access.accounts, zero_entitlements, admission)
++    zero_claim = zero_projects.claim(zero, "cmd_zero", at=now)
++    assert zero_claim.outcome == DENIED and zero_claim.project is None, zero_claim
++    assert zero_claim.reason == PROJECT_CAPACITY_REACHED and zero_claim.guidance == NO_PROJECT_ALLOWED, \
++        zero_claim
++    assert "delete" not in zero_claim.guidance.lower(), "zero capacity never promises a delete will help"
++    assert zero_store.snapshot() == [] and zero_projects.saved(zero) is None
++    assert zero_entitlements.usage.projects_held(zero.account) == 0
++
++    # 7. Lost race: the store already holds a project when this claim's insert runs.
++    class LosingProjects(InMemoryProjects):
++        """A store where another create commits between this claim's read and its insert."""
++
++        def __init__(self, incumbent):
++            super().__init__()
++            self._incumbent = incumbent
++            self._committed = False
++
++        def for_account(self, account, program):
++            return super().for_account(account, program) if self._committed else None
++
++        def claim(self, project):
++            self._committed = True
++            super().claim(self._incumbent)   # the concurrent create wins the slot
++            return super().claim(project)    # this one now finds the incumbent and inserts nothing
++
++    grant(other.account, "evt_other")
++    winner = Project(id="proj_winner", account=other.account, program=PROGRAM, command="cmd_winner",
++                     created_at=now)
++    race_entitlements, _, _ = seeded()
++    race_store = LosingProjects(winner)
++    race_projects = new_projects(race_store, access.accounts, race_entitlements, admission)
++    lost = race_projects.claim(other, "cmd_loser", at=now)
++    assert lost.outcome == DENIED and lost.project is None, lost
++    assert lost.reason == PROJECT_CAPACITY_REACHED and "delete" in lost.guidance.lower(), lost
++    assert race_store.snapshot() == [winner.to_dict()], "a lost race never makes a second project"
++    assert race_entitlements.usage.projects_held(other.account) == 0, "a lost race claims no slot"
++
++    same_winner = Project(id="proj_same", account=other.account, program=PROGRAM, command="cmd_same",
++                          created_at=now)
++    same_entitlements, _, _ = seeded()
++    same_store = LosingProjects(same_winner)
++    same_projects = new_projects(same_store, access.accounts, same_entitlements, admission)
++    lost_same = same_projects.claim(other, "cmd_same", at=later)
++    assert lost_same.outcome == REPLAYED and lost_same.project == same_winner, lost_same
++    assert same_store.snapshot() == [same_winner.to_dict()], "a lost same-command race inserts nothing"
++    assert same_entitlements.usage.projects_held(other.account) == 0, "a replay claims no slot"
++
++    # 8. Empty saved work: an owner with no project in this program.
++    empty_projects = new_projects(InMemoryProjects(), access.accounts, seeded()[0], admission)
++    assert empty_projects.saved(creator) is None
++
++    # 9. Reopen by owner: stage, instructions, source reference and results come back unchanged.
++    seeded_project = Project(id="proj_seeded", account=creator.account, program=PROGRAM,
++                             command="cmd_seeded", created_at=now, stage="cut",
++                             instructions=("Keep the intro tight.", "Cut the retake."),
++                             source="src_ref_1", results=("result_ref_1",))
++    seeded_store = InMemoryProjects([seeded_project])
++    seed_entitlements, _, _ = seeded()
++    seed_entitlements.usage.claim_project(creator.account)   # the slot is held, as creation left it
++    seeded_projects = new_projects(seeded_store, access.accounts, seed_entitlements, admission)
++    assert seeded_projects.saved(creator) == seeded_project
++    reopened = seeded_projects.open(creator, seeded_project.id)
++    assert reopened == seeded_project, reopened
++    assert reopened.stage == "cut", reopened
++    assert reopened.stage != STAGE_SETUP, "the stored stage is restored, not re-defaulted"
++    assert reopened.instructions == ("Keep the intro tight.", "Cut the retake."), reopened
++    assert reopened.source == "src_ref_1" and reopened.results == ("result_ref_1",), reopened
++    assert reopened.to_dict()["created_at"] == "2026-11-20T12:00:00Z", reopened.to_dict()
++
++    # 10. Another account's id and an unknown id get the same answer, naming no field of the record.
++    messages = []
++    for project_id in (seeded_project.id, "proj_never_issued", None, 7):
++        try:
++            seeded_projects.open(other, project_id)
++        except ProjectError as e:
++            assert e.reason == UNKNOWN_PROJECT and e.message == PROJECT_UNAVAILABLE, e
++            assert seeded_project.id not in str(e) and creator.account not in str(e), e
++            messages.append(str(e))
++        else:
++            raise AssertionError(f"a foreign or unknown project id was opened: {project_id!r}")
++    assert len(set(messages)) == 1, "a foreign id is indistinguishable from an unknown one"
++
++    # 11. Reopen without paid access: pending and lapsed admission still return the stored work.
++    pending_access = new_admission(PRODUCTION, waitlist, access.accounts)
++    assert not pending_access.evaluate(creator).allowed
++    unadmitted = new_projects(seeded_store, access.accounts, seed_entitlements, pending_access)
++    assert unadmitted.saved(creator) == seeded_project
++    assert unadmitted.open(creator, seeded_project.id) == seeded_project
++    # Active admission comes before the retry: a replay from an account that lost paid access is denied.
++    retried_without_access = unadmitted.claim(creator, "cmd_seeded", at=now)
++    assert retried_without_access.outcome == DENIED, retried_without_access
++    assert retried_without_access.reason == PAID_ACCESS_PENDING, retried_without_access
++    assert seeded_store.snapshot() == [seeded_project.to_dict()], "a denied retry changes no project"
++
++    lapsed_access = new_admission(PRODUCTION, InMemoryWaitlist([other_address]), access.accounts)
++    assert lapsed_access.evaluate(creator).state == ELIGIBILITY_DENIED
++    lapsed_owner = new_projects(seeded_store, access.accounts, seed_entitlements, lapsed_access)
++    assert lapsed_owner.saved(creator) == seeded_project, "a lapsed grant never hides saved work"
++    assert lapsed_owner.open(creator, seeded_project.id) == seeded_project
++
++    # Reopening consults neither admission nor entitlements, so neither can hide stored work.
++    class NoAdmission:
++        def evaluate(self, principal):
++            raise AssertionError("reopening consulted admission")
++
++    class NoEntitlements:
++        def decide(self, *args, **kwargs):
++            raise AssertionError("reopening consulted entitlements")
++
++    reopen_only = new_projects(seeded_store, access.accounts, NoEntitlements(), NoAdmission())
++    assert reopen_only.saved(creator) == seeded_project
++    assert reopen_only.open(creator, seeded_project.id) == seeded_project
++
++    # 12. Other program: the same account's project there is invisible to this program's core.
++    beta_project = Project(id="proj_beta", account=other.account, program="beta", command="cmd_beta",
++                           created_at=now)
++    beta_store = InMemoryProjects([beta_project])
++    beta_entitlements, _, _ = seeded()
++    default_core = new_projects(beta_store, access.accounts, beta_entitlements, admission)
++    beta_core = new_projects(beta_store, access.accounts, beta_entitlements, admission, program="beta")
++    assert default_core.saved(other) is None, "another program's project is not this program's"
++    assert beta_core.saved(other) == beta_project
++    try:
++        default_core.open(other, beta_project.id)
++    except ProjectError as e:
++        assert e.reason == UNKNOWN_PROJECT, e.reason
++    else:
++        raise AssertionError("a project from another program was opened")
++    assert beta_core.open(other, beta_project.id) == beta_project
++
++    # 13. Blank command: refused before any read or write, with its own reason and no usage change.
++    before_projects = store.snapshot()
++    before_usage = entitlements.usage.snapshot(creator.account)
++    for bad in (None, "", "   ", 7):
++        try:
++            projects.claim(creator, bad, at=now)
++        except ProjectError as e:
++            assert e.reason == NO_COMMAND_CONTEXT, (bad, e.reason)
++        else:
++            raise AssertionError(f"a blank command was accepted: {bad!r}")
++    assert store.snapshot() == before_projects
++    assert entitlements.usage.snapshot(creator.account) == before_usage
++    # Identity is the first fence: an absent principal with a blank command is an identity failure.
++    try:
++        projects.claim(None, None, at=now)
++    except ProjectError as e:
++        assert e.reason == NO_IDENTITY_CONTEXT, e.reason
++    else:
++        raise AssertionError("a blank command beat the identity fence")
++
++    # 14. No identity: every verb refuses a subject the directory did not authenticate, and writes nothing.
++    unknown_principal = Principal(account="acct-never-issued", address=creator_address, session="s",
++                                  verified_at=now)
++    forged_principal = Principal(account=creator.account, address=other_address, session="s",
++                                 verified_at=now)
++    for subject in (None, "", "not-a-principal", 42, object(), unknown_principal, forged_principal):
++        for name, call in (("claim", lambda: projects.claim(subject, "cmd_identity", at=now)),
++                           ("saved", lambda: projects.saved(subject)),
++                           ("open", lambda: projects.open(subject, project.id))):
++            try:
++                call()
++            except ProjectError as e:
++                assert e.reason == NO_IDENTITY_CONTEXT, (name, subject, e.reason)
++            else:
++                raise AssertionError(f"{name} accepted an unauthenticated subject: {subject!r}")
++    assert store.snapshot() == before_projects
++    assert entitlements.usage.snapshot(creator.account) == before_usage
++
++    # 15. Naive instant: read as UTC, never as local time.
++    naive_entitlements, _, _ = seeded()
++    naive_core = new_projects(InMemoryProjects(), access.accounts, naive_entitlements, admission)
++    naive = naive_core.claim(other, "cmd_naive", at=datetime(2026, 11, 20, 12, 0))
++    assert naive.outcome == CREATED, naive
++    assert naive.project.created_at == datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
++    assert naive.project.created_at.utcoffset() == timedelta(0), "a naive instant is read as UTC"
++    assert naive.project.to_dict()["created_at"] == "2026-11-20T12:00:00Z"
++
++    # Record and outcome validation: a malformed record is a caller error, never a stored project.
++    for bad in (dict(id="", account=creator.account, program=PROGRAM, command="cmd", created_at=now),
++                dict(id="p", account=creator.account, program=PROGRAM, command="", created_at=now),
++                dict(id="p", account=creator.account, program=PROGRAM, command="cmd", created_at=now,
++                     stage=""),
++                dict(id="p", account=creator.account, program=PROGRAM, command="cmd", created_at=now,
++                     source=""),
++                dict(id="p", account=creator.account, program=PROGRAM, command="cmd", created_at=now,
++                     results=("",))):
++        try:
++            Project(**bad)
++        except ValueError:
++            pass
++        else:
++            raise AssertionError(f"an invalid project record was accepted: {bad}")
++    for bad in (dict(outcome=CREATED, project=None),
++                dict(outcome=DENIED, project=project),
++                dict(outcome=DENIED, project=None, reason=PROJECT_CAPACITY_REACHED),
++                dict(outcome=CREATED, project=project, reason=PROJECT_CAPACITY_REACHED, guidance="x"),
++                dict(outcome="maybe", project=project)):
++        try:
++            ClaimResult(**bad)
++        except ValueError:
++            pass
++        else:
++            raise AssertionError(f"an invalid claim result was accepted: {bad}")
++    try:
++        InMemoryProjects([seeded_project, seeded_project])
++    except ValueError:
++        pass
++    else:
++        raise AssertionError("a second project for one account and program was seeded")
++    try:
++        InMemoryProjects([object()])
++    except TypeError:
++        pass
++    else:
++        raise AssertionError("a non-project was accepted by the store")
++    try:
++        store.claim(object())
++    except TypeError:
++        pass
++    else:
++        raise AssertionError("a non-project was claimed by the store")
++    assert OUTCOMES == (CREATED, REPLAYED, DENIED) and STAGE_SETUP == "setup"
++
++    # The core is composed of its own ports and nothing else: no media, session or event store exists.
++    composed = new_projects(InMemoryProjects(), access.accounts, entitlements, admission)
++    assert set(vars(composed)) == {"store", "accounts", "entitlements", "admission", "program"}, \
++        vars(composed)
++    assert isinstance(composed.store, ProjectStore)
++
++    def cli(argv):
++        out, err = io.StringIO(), io.StringIO()
++        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
++            status = main(argv)
++        return status, out.getvalue(), err.getvalue()
++
++    # 16. CLI probe: a fresh core has no account directory and no flag can name a principal.
++    assert _when("2026-11-20") == datetime(2026, 11, 20, tzinfo=timezone.utc), "a bare date is midnight UTC"
++    assert _when("2026-11-20T00:00:00Z") == _when("2026-11-20"), "a trailing Z parses as UTC"
++    status, out, err = cli(["create", "cmd_cli", "--at", "2026-11-20"])
++    assert status == 2 and out == "" and NO_IDENTITY_CONTEXT in err, (status, out, err)
++    status, out, err = cli(["create", "cmd_cli", "--account", "acct-cli"])
++    assert status == 2 and out == "" and "--account" in err, (status, out, err)
++    status, out, err = cli(["create", "cmd_cli", "--at", "not-a-date"])
++    assert status == 2 and out == "" and "--at" in err, (status, out, err)
++    status, out, err = cli(["create"])
++    assert status == 2 and out == "" and "create <command>" in err, (status, out, err)
++    # -- ends option parsing, so a command that starts with -- is still a positional word.
++    status, out, err = cli(["create", "--", "--cmd-hyphen"])
++    assert status == 2 and out == "" and NO_IDENTITY_CONTEXT in err, (status, out, err)
++    status, out, err = cli([])
++    assert status == 2 and "projects.py" in out, (status, out, err)
++    status, out, err = cli(["demo", "--typo"])
++    assert status == 2 and "projects.py" in out, (status, out, err)
++    fresh = _cli_core()
++    assert fresh.store.snapshot() == [], "the CLI composes an empty project store"
++    assert fresh.entitlements.usage.snapshot(creator.account)["projects_held"] == 0
++
++    print("projects demo ok")
++
++
++def main(argv=None):
++    args = list(sys.argv[1:] if argv is None else argv)
++    try:
++        if args == ["demo"]:
++            return demo()
++        if args[:1] == ["create"]:
++            return _create(args[1:])
++    except ProjectError as e:
++        print(f"error: {e.reason}: {e.message}", file=sys.stderr)
++        return 2
++    except ValueError as e:
++        print(f"error: {e}", file=sys.stderr)
++        return 2
++    print(__doc__)
++    return 2
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tests/demos.sh b/tests/demos.sh
+index b9d29ed..92585b2 100755
+--- a/tests/demos.sh
++++ b/tests/demos.sh
+@@ -21,7 +21,7 @@ for s in "$T/fetch.py demo" "$T/editplan.py demo" "$T/visual.py demo" "$T/graphi
+   "$A/motion/scripts/check_motion.py demo" "$A/motion/scripts/check_composition.py demo" "$A/motion/scripts/measure_ink.py demo" \
+   "$A/motion/scripts/clip_motion.py demo" "$A/style-edit/scripts/style_check.py demo" "$A/product-video/scripts/gates.py demo" "$A/product-video/scripts/product.py demo" \
+   "$A/product-video/scripts/journey.py demo" "$A/product-video/scripts/meter.py demo" "$A/product-video/scripts/sound.py demo" \
+-  "$A/improve/scripts/improve.py demo" "$A/update/scripts/update.py demo" "hosted/entitlements.py demo" "hosted/access.py demo" "hosted/admission.py demo" "$A/style-edit/scripts/preview.py demo" "tests/golden.py demo" "tests/fresh_install.py demo"; do
++  "$A/improve/scripts/improve.py demo" "$A/update/scripts/update.py demo" "hosted/entitlements.py demo" "hosted/access.py demo" "hosted/admission.py demo" "hosted/projects.py demo" "$A/style-edit/scripts/preview.py demo" "tests/golden.py demo" "tests/fresh_install.py demo"; do
+   echo "== $s"
+   # shellcheck disable=SC2086
+   "$PY" $s || failed+=("$s")   # keep going: one CI run lists every failing check, not just the first

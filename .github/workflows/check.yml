@@ -17,11 +17,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.9"
-      - name: Hosted demos on minimum Python
+      - name: Hosted checks on minimum Python
         run: |
           python hosted/entitlements.py demo
           python hosted/access.py demo
           python hosted/admission.py demo
+          python -m unittest -v hosted.test_projects
 
   # Manifests, skill and agent frontmatter, the shared contracts copy. Linux only: nothing OS-specific.
   plugins:

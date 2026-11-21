@@ -13,11 +13,9 @@ allowed with reason not_gated, with no policy read and no quota figures, so prev
 repeat downloads never consume the allowance.
 
 Policy is effective-dated and versioned, scoped to the program or to one account. The most specific
-already-effective account override wins, else the newest already-effective program record. Usage lives
-in its own ledger: projects held is a counter, master consumption is append-only, and only a successful
-master consumption reduces availability. Releasing a project slot never touches master history, so
-deletion cannot reset the allowance. Nothing here deletes a project or rewrites usage to enforce a
-limit.
+already-effective account override wins, else the newest already-effective program record. Held
+projects are counted per account and program. Master consumption is account-wide and append-only.
+Releasing a project slot leaves master history intact. Nothing here deletes work or rewrites usage.
 
 A gated request with no account, no effective policy, or an unknown action raises EntitlementError with
 the reason code no_account_context, no_policy_context or unknown_action, and no Decision is returned.
@@ -37,8 +35,10 @@ import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 
 PROGRAM = "early-access"
+_DEFAULT_PROGRAM = object()
 SCOPE_PROGRAM = "program"
 SCOPE_ACCOUNT = "account"
 SCOPES = (SCOPE_PROGRAM, SCOPE_ACCOUNT)
@@ -190,19 +190,11 @@ class PolicyStore(ABC):
 
 
 class UsageLedger(ABC):
-    """Port: what an account has used, kept apart from policy so a policy change cannot rewrite it."""
+    """Read held project usage and access account-wide master history."""
 
     @abstractmethod
-    def projects_held(self, account):
-        """The number of project slots the account currently holds."""
-
-    @abstractmethod
-    def claim_project(self, account):
-        """Record one held project slot and return the new count (story 1.4 calls this)."""
-
-    @abstractmethod
-    def release_project(self, account):
-        """Free one held project slot and return the new count; raises ValueError when none is held."""
+    def projects_held(self, account, program=PROGRAM):
+        """The number of project slots the account currently holds in the program."""
 
     @abstractmethod
     def masters_consumed(self, account):
@@ -210,11 +202,7 @@ class UsageLedger(ABC):
 
     @abstractmethod
     def append_master_consumption(self, account, at=None, reference=""):
-        """Append one successful master consumption and return it. The only way availability decreases."""
-
-    @abstractmethod
-    def snapshot(self, account):
-        """A JSON-serializable view of everything recorded for the account, for probes and audits."""
+        """Append one successful master consumption and return it."""
 
 
 class InMemoryPolicyStore(PolicyStore):
@@ -236,42 +224,65 @@ class InMemoryPolicyStore(PolicyStore):
         return [r for r in self._records if r.scope == scope and r.subject == subject]
 
 
-class InMemoryUsageLedger(UsageLedger):
+class InMemoryMasterHistory:
+    """Account-wide history shared by project usage and entitlement probes."""
+
     def __init__(self):
-        self._projects = {}
+        self._lock = Lock()
         self._masters = {}
 
-    def projects_held(self, account):
-        return self._projects.get(_account(account), 0)
-
-    def claim_project(self, account):
-        account = _account(account)
-        self._projects[account] = self._projects.get(account, 0) + 1
-        return self._projects[account]
-
-    def release_project(self, account):
-        account = _account(account)
-        held = self._projects.get(account, 0)
-        if held == 0:
-            raise ValueError(f"account {account!r} holds no project to release")
-        self._projects[account] = held - 1
-        return self._projects[account]
-
     def masters_consumed(self, account):
-        return len(self._masters.get(_account(account), ()))
+        with self._lock:
+            return len(self._masters.get(_account(account), ()))
 
     def append_master_consumption(self, account, at=None, reference=""):
+        """Append one successful master consumption and return it."""
         account = _account(account)
         event = MasterConsumption(account=account, at=at if at is not None else datetime.now(timezone.utc), reference=reference)
-        self._masters.setdefault(account, []).append(event)
+        with self._lock:
+            self._masters.setdefault(account, []).append(event)
         return event
 
-    def snapshot(self, account):
-        account = _account(account)
+    def consumptions(self, account):
+        with self._lock:
+            return tuple(self._masters.get(_account(account), ()))
+
+
+class InMemoryUsageLedger(UsageLedger):
+    """Fixture counters for entitlement probes that have no saved project store."""
+
+    def __init__(self):
+        self._projects = {}
+        self._master_history = InMemoryMasterHistory()
+
+    def projects_held(self, account, program=PROGRAM):
+        return self._projects.get((_account(account), _program(program)), 0)
+
+    def claim_project(self, account, program=PROGRAM):
+        key = (_account(account), _program(program))
+        self._projects[key] = self._projects.get(key, 0) + 1
+        return self._projects[key]
+
+    def release_project(self, account, program=PROGRAM):
+        key = (_account(account), _program(program))
+        held = self._projects.get(key, 0)
+        if held == 0:
+            raise ValueError(f"account {account!r} holds no project to release")
+        self._projects[key] = held - 1
+        return self._projects[key]
+
+    def masters_consumed(self, account):
+        return self._master_history.masters_consumed(account)
+
+    def append_master_consumption(self, account, at=None, reference=""):
+        return self._master_history.append_master_consumption(account, at=at, reference=reference)
+
+    def snapshot(self, account, program=PROGRAM):
+        consumptions = self._master_history.consumptions(account)
         return {"account": account,
-                "projects_held": self.projects_held(account),
-                "masters_consumed": self.masters_consumed(account),
-                "consumptions": [e.to_dict() for e in self._masters.get(account, ())]}
+                "projects_held": self.projects_held(account, program),
+                "masters_consumed": len(consumptions),
+                "consumptions": [e.to_dict() for e in consumptions]}
 
 
 def _account(value):
@@ -302,14 +313,32 @@ def seed_early_access_defaults(store):
 class Entitlements:
     """The single resolution entry point: policy plus usage in, one Decision out."""
 
-    def __init__(self, policy_store, usage_ledger):
+    def __init__(self, policy_store, usage_ledger, *, program=None):
         self.policy_store = policy_store
-        self.usage = usage_ledger
+        self._usage = usage_ledger
+        self._program = _program(program) if program is not None else None
 
-    def policy(self, account, program=PROGRAM, at=None):
+    @property
+    def usage(self):
+        return self._usage
+
+    @property
+    def program(self):
+        """The bound program, or None for a resolver that accepts explicit program scopes."""
+        return self._program
+
+    def _resolve_program(self, program):
+        if program is _DEFAULT_PROGRAM:
+            return self.program or PROGRAM
+        program = _program(program)
+        if self.program is not None and program != self.program:
+            raise EntitlementError(NO_POLICY_CONTEXT, f"entitlement resolver serves {self.program!r}")
+        return program
+
+    def policy(self, account, program=_DEFAULT_PROGRAM, at=None):
         """The record in force for the account at that instant, or EntitlementError no_policy_context."""
         account = _account(account)
-        program = _program(program)
+        program = self._resolve_program(program)
         at = _utc(at) if at is not None else datetime.now(timezone.utc)
         override = _newest_effective(self.policy_store.records(SCOPE_ACCOUNT, account), at)
         if override is not None:
@@ -320,7 +349,7 @@ class Entitlements:
                                    f"no effective policy for account {account!r} in program {program!r} at {_iso(at)}")
         return record
 
-    def decide(self, account, action, program=PROGRAM, at=None):
+    def decide(self, account, action, program=_DEFAULT_PROGRAM, at=None):
         """One decision for one action. Raises EntitlementError instead of guessing missing context."""
         if action not in ACTIONS:
             raise EntitlementError(UNKNOWN_ACTION, f"{action!r} is not one of {', '.join(ACTIONS)}")
@@ -329,8 +358,18 @@ class Entitlements:
             # Before the policy read: nothing an account has or has not bought can gate a preview or download.
             return Decision(True, action, NOT_GATED, None, None, None, None)
         record = self.policy(account, program=program, at=at)
+        return self._decide_gated(account, program, action, record)
+
+    def saved_allowances(self, account, program=_DEFAULT_PROGRAM, at=None):
+        """Return the project and master decisions from one effective policy record."""
+        record = self.policy(account, program=program, at=at)
+        return (self._decide_gated(account, program, "project.create", record),
+                self._decide_gated(account, program, "master.render", record))
+
+    def _decide_gated(self, account, program, action, record):
         if action == "project.create":
-            used, limit, reason = self.usage.projects_held(account), record.project_capacity, PROJECT_CAPACITY_REACHED
+            used = self.usage.projects_held(account, self._resolve_program(program))
+            limit, reason = record.project_capacity, PROJECT_CAPACITY_REACHED
         else:
             used, limit, reason = self.usage.masters_consumed(account), record.master_allowance, MASTER_ALLOWANCE_EXHAUSTED
         remaining = max(0, limit - used)
@@ -395,10 +434,10 @@ def _when(text, label="--at"):
     return _utc(value)
 
 
-def _preload(entitlements, account, flags):
+def _preload(entitlements, account, flags, program=PROGRAM):
     """Fill a probe's in-memory ledger, so the CLI can show a denial without a durable store."""
     for _ in range(_whole(flags.get("projects", 0), "--projects")):
-        entitlements.usage.claim_project(account)
+        entitlements.usage.claim_project(account, program)
     for n in range(_whole(flags.get("masters", 0), "--masters")):
         entitlements.usage.append_master_consumption(account, reference=f"cli-master-{n + 1}")
 
@@ -411,9 +450,9 @@ def _decide(argv):
         return 2
     account, action = words
     entitlements, _, _ = seeded()
-    _preload(entitlements, account, flags)
-    decision = entitlements.decide(account, action, program=flags.get("program", PROGRAM),
-                                   at=_when(flags.get("at")))
+    program = flags.get("program", PROGRAM)
+    _preload(entitlements, account, flags, program if action in GATED else PROGRAM)
+    decision = entitlements.decide(account, action, program=program, at=_when(flags.get("at")))
     print(json.dumps(decision.to_dict(), indent=1))
     return 0
 
@@ -676,6 +715,8 @@ def demo():
         "allowed": True, "action": "preview.render", "reason": NOT_GATED, "limit": None,
         "used": None, "remaining": None, "policy_version": None, "guidance": None,
     }, (status, payload)
+    status, out, _ = cli(["decide", "acct-cli", "preview.render", "--program", "", "--projects", "1"])
+    assert status == 0 and json.loads(out) == payload, (status, out)
     status, out, _ = cli(["usage", "acct-cli", "--projects", "1", "--masters", "1"])
     snapshot = json.loads(out)
     assert status == 0 and snapshot["projects_held"] == 1 and snapshot["masters_consumed"] == 1, (status, snapshot)

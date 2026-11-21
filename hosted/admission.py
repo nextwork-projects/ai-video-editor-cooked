@@ -393,7 +393,12 @@ class Admission:
         self.accounts = accounts
         self.grants = grants
         self.events = events
-        self.program = program.strip()
+        self._program = program.strip()
+
+    @property
+    def program(self):
+        """The program selected when this admission core was composed."""
+        return self._program
 
     def accept(self, event, at=None):
         """Take one delivery and record what happened to it. The only way a grant enters this core.
@@ -963,7 +968,7 @@ def demo():
         "account": creator.account, "projects_held": 0, "masters_consumed": 0, "consumptions": [],
     }, entitlements.usage.snapshot(creator.account)
     composed = new_admission(PRODUCTION, waitlist, access.accounts)
-    assert set(vars(composed)) == {"environment", "waitlist", "accounts", "grants", "events", "program"}
+    assert set(vars(composed)) == {"environment", "waitlist", "accounts", "grants", "events", "_program"}
     assert isinstance(composed.grants, Grants) and isinstance(composed.events, EventLog), vars(composed)
     # Admission never creates an account, adds a waitlist address or mints a session either.
     assert access.accounts.by_address("nobody@example.com") is None
