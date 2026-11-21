@@ -23,7 +23,7 @@ from unittest.mock import patch
 from .access import InMemoryWaitlist, Principal
 from .admission import PRODUCTION, new_admission
 from .entitlements import PROGRAM, Entitlements
-from .projects import InMemoryProjects, Projects
+from .projects import DELETED, DeleteResult, InMemoryProjects, Projects, STALE_CONFIRMATION
 from . import test_projects as project_contract
 from .uploads import (
     MAX_BYTES, FFmpegValidator, MediaConfig, PrivateLocalObjects, UploadError, UploadResult, Uploads,
@@ -514,6 +514,289 @@ class UploadTests(Fixture, unittest.TestCase):
         for key in ("../escape", "bad", "A" * 64):
             with self.assertRaises(ValueError):
                 self.objects.staged_path(key)
+
+    def test_upload_on_a_deleted_project_is_rejected_and_its_candidate_cleans(self):
+        intent = self.begin()
+        confirmation = self.projects.delete_confirmation(self.creator, self.project.id)
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+        self.assertEqual(tuple(self.root.iterdir()), ())
+
+        result = self.uploads.receive(self.creator, intent, io.BytesIO(b"video"))
+        self.assertEqual(result.reason, "unknown_project")
+        self.assertFalse(result.cleanup_pending)
+        self.assertEqual(tuple(self.root.iterdir()), ())
+        self.assertEqual(self.uploads.pending_cleanup(), ())
+        self.assertEqual(self.uploads.status(self.creator, intent).reason, "unknown_project")
+        self.assertEqual(self.uploads.cleanup(self.creator, intent).reason, "unknown_project")
+        self.assertEqual(self.uploads.begin(self.creator, self.project.id, 5).reason, "unknown_project")
+        self.assertIsNone(self.store.by_id(self.creator.account, PROGRAM, self.project.id))
+        self.assertEqual(self.projects.saved(self.creator).state, "empty")
+        self.assertEqual(self.store.snapshot(self.creator.account)["projects_held"], 0)
+
+    def test_attachment_before_deletion_stales_the_confirmation_and_keeps_the_source(self):
+        intent = self.begin()
+        confirmation = self.projects.delete_confirmation(self.creator, self.project.id)
+        completed = self.uploads.receive(self.creator, intent, io.BytesIO(b"video"))
+        self.assertEqual(completed.outcome, "completed")
+        attached = self.store.snapshot(self.creator.account)
+        self.assertEqual([path.suffix for path in self.root.iterdir()], [".blob"])
+
+        result = self.projects.delete_project(self.creator, confirmation)
+        self.assertEqual(result.outcome, STALE_CONFIRMATION)
+        self.assertIsNotNone(result.guidance)
+        # The attached source survives the refusal: the project and usage are unchanged.
+        self.assertEqual(self.store.snapshot(self.creator.account), attached)
+        self.assertEqual(self.projects.open(self.creator, self.project.id).source, completed.source)
+        self.assertEqual([path.suffix for path in self.root.iterdir()], [".blob"])
+        self.assertEqual(self.uploads.status(self.creator, intent), completed)
+
+        # Recovery: a fresh confirmation of the changed project commits the deletion.
+        fresh = self.projects.delete_confirmation(self.creator, self.project.id)
+        self.assertEqual(self.projects.delete_project(self.creator, fresh), DeleteResult(DELETED))
+        self.assertEqual(self.projects.saved(self.creator).state, "empty")
+        # Logical deletion does not choose a retention/erasure policy for attached bytes.
+        self.assertEqual(next(self.root.iterdir()).read_bytes(), b"video")
+        self.assertEqual(self.uploads.cleanup(self.creator, intent).reason, "unknown_project")
+        self.clock.at += timedelta(days=1)
+        self.assertEqual(self.uploads.reconcile(), ())
+        self.assertEqual(next(self.root.iterdir()).read_bytes(), b"video")
+
+    def test_delete_during_validation_fences_attachment_and_cleans_only_the_loser(self):
+        entered, release = Event(), Event()
+        intent = self.begin()
+        confirmation = self.projects.delete_confirmation(self.creator, self.project.id)
+        events = self.masters.consumptions(self.creator.account)
+
+        def validate(path):
+            self.assertTrue(Path(path).is_file())
+            entered.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("test did not release validation")
+
+        with patch.object(self.validator, "validate", side_effect=validate), \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            upload = pool.submit(self.uploads.receive, self.creator, intent, io.BytesIO(b"video"))
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+                replacement = self.projects.claim(self.creator, "replacement").project
+                self.assertIsNotNone(replacement)
+                self.assertNotEqual(replacement.id, self.project.id)
+            finally:
+                release.set()
+            result = upload.result(timeout=5)
+        self.assertEqual(result.reason, "unknown_project")
+        self.assertIsNone(result.source)
+        self.assertEqual(tuple(self.root.iterdir()), ())
+        self.assertEqual(self.uploads.pending_cleanup(), ())
+        self.assertEqual(self.projects.open(self.creator, replacement.id), replacement)
+        self.assertEqual(self.masters.consumptions(self.creator.account), events)
+        self.assertEqual(self.projects.saved(self.creator).project_allowance.used, 1)
+
+    def test_deleted_losing_upload_partial_cleanup_is_retryable_by_maintenance(self):
+        intent = self.begin()
+        confirmation = self.projects.delete_confirmation(self.creator, self.project.id)
+
+        def delete_while_validating(path):
+            self.assertTrue(Path(path).is_file())
+            self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+
+        with patch.object(self.validator, "validate", side_effect=delete_while_validating), \
+                patch.object(self.objects, "remove", side_effect=OSError("retry removal")):
+            result = self.uploads.receive(self.creator, intent, io.BytesIO(b"video"))
+        self.assertEqual(result.reason, "unknown_project")
+        self.assertIsNone(result.source)
+        self.assertTrue(result.cleanup_pending)
+        self.assertEqual(self.uploads.pending_cleanup(), (intent,))
+        self.assertEqual(len(tuple(self.root.iterdir())), 1)
+        self.assertEqual(self.uploads.cleanup(self.creator, intent).reason, "unknown_project")
+        self.grant(self.admission, self.other)
+        foreign = self.uploads.receive(self.other, intent, Unreadable())
+        self.assertEqual(foreign.reason, "unknown_upload")
+        self.assertIsNone(foreign.source)
+        self.assertIsNone(foreign.intent_id)
+        self.assertFalse(foreign.cleanup_pending)
+        repaired = self.uploads.reconcile()
+        self.assertEqual(len(repaired), 1)
+        self.assertFalse(repaired[0].cleanup_pending)
+        self.assertEqual(self.uploads.pending_cleanup(), ())
+        self.assertEqual(tuple(self.root.iterdir()), ())
+        self.assertEqual(self.store.snapshot(self.creator.account)["consumptions"], self.before["consumptions"])
+
+    def test_committed_attachment_then_delete_and_lost_reply_never_erases_source(self):
+        intent = self.begin()
+        attached, release = Event(), Event()
+        attach = self.store.attach_source_if_empty
+
+        def commit_then_lose_reply(*args):
+            project = attach(*args)
+            self.assertIsNotNone(project)
+            attached.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("test did not release attachment reply")
+            raise OSError("attachment committed; reply lost")
+
+        with patch.object(self.store, "attach_source_if_empty", side_effect=commit_then_lose_reply), \
+                patch.object(self.objects, "remove", side_effect=AssertionError("must retain attached bytes")), \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            upload = pool.submit(self.uploads.receive, self.creator, intent, io.BytesIO(b"video"))
+            try:
+                self.assertTrue(attached.wait(timeout=5))
+                confirmation = self.projects.delete_confirmation(self.creator, self.project.id)
+                self.assertIsNotNone(confirmation.project.source)
+                self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+                replacement = self.projects.claim(self.creator, "replacement").project
+            finally:
+                release.set()
+            result = upload.result(timeout=5)
+            self.assertEqual(result.reason, "unknown_project")
+            self.assertIsNone(result.source)
+            self.assertEqual(self.uploads.pending_cleanup(), (intent,))
+            repaired = self.uploads.reconcile()[0]
+            self.assertTrue(repaired.cleanup_pending)
+        self.assertEqual(next(self.root.iterdir()).read_bytes(), b"video")
+        self.assertEqual(self.projects.open(self.creator, replacement.id), replacement)
+        self.assertEqual(self.store.snapshot(self.creator.account), self.before)
+        self.assertEqual(self.uploads.status(self.creator, intent).reason, "unknown_project")
+
+    def test_successful_attachment_reply_after_deletion_does_not_disclose_or_erase_source(self):
+        intent = self.begin()
+        attached, release = Event(), Event()
+        attach = self.store.attach_source_if_empty
+
+        def delayed_success(*args):
+            project = attach(*args)
+            self.assertIsNotNone(project)
+            attached.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("test did not release successful attachment reply")
+            return project
+
+        with patch.object(self.store, "attach_source_if_empty", side_effect=delayed_success), \
+                patch.object(self.objects, "remove", wraps=self.objects.remove) as remove, \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            upload = pool.submit(self.uploads.receive, self.creator, intent, io.BytesIO(b"video"))
+            try:
+                self.assertTrue(attached.wait(timeout=5))
+                confirmation = self.projects.delete_confirmation(self.creator, self.project.id)
+                self.assertIsNotNone(confirmation.project.source)
+                self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+                replacement = self.projects.claim(self.creator, "replacement").project
+            finally:
+                release.set()
+            result = upload.result(timeout=5)
+            self.assertEqual(result.reason, "unknown_project")
+            self.assertIsNone(result.source)
+            self.assertIsNone(result.intent_id)
+            self.assertFalse(result.cleanup_pending)
+            self.assertEqual(self.uploads.status(self.creator, intent).reason, "unknown_project")
+            self.assertEqual(self.uploads.reconcile(), ())
+            remove.assert_not_called()
+        self.assertEqual(next(self.root.iterdir()).read_bytes(), b"video")
+        self.assertEqual(self.projects.open(self.creator, replacement.id), replacement)
+        self.assertEqual(self.store.snapshot(self.creator.account), self.before)
+
+    def test_admission_loss_before_successful_attachment_reply_hides_source_and_retains_bytes(self):
+        attach = self.store.attach_source_if_empty
+
+        def lose_admission(*args):
+            project = attach(*args)
+            self.admission.waitlist = InMemoryWaitlist([])
+            return project
+
+        with patch.object(self.store, "attach_source_if_empty", side_effect=lose_admission), \
+                patch.object(self.objects, "remove", wraps=self.objects.remove) as remove:
+            result = self.send()
+            self.assertEqual(result.reason, "eligibility_denied")
+            self.assertIsNone(result.source)
+            remove.assert_not_called()
+        self.assertIsNotNone(self.projects.open(self.creator, self.project.id).source)
+        self.assertEqual(next(self.root.iterdir()).read_bytes(), b"video")
+        self.assertEqual(self.store.snapshot(self.creator.account), self.before)
+
+    def test_conditional_attachment_holds_lock_from_live_lookup_through_replacement(self):
+        intent = self.begin()
+        confirmation = self.projects.delete_confirmation(self.creator, self.project.id)
+        prepared, release = Event(), Event()
+        waiting = project_contract.observe_contention(self.store)
+
+        def prepare(record, **changes):
+            if isinstance(record, project_contract.Project) and "source" in changes:
+                # attach_source_if_empty already read a live record; deletion must still
+                # contend while this immutable replacement is prepared and published.
+                prepared.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test did not release conditional attachment")
+            return replace(record, **changes)
+
+        with patch("hosted.projects.replace", side_effect=prepare), ThreadPoolExecutor(max_workers=2) as pool:
+            upload = pool.submit(self.uploads.receive, self.creator, intent, io.BytesIO(b"video"))
+            try:
+                self.assertTrue(prepared.wait(timeout=5))
+                deletion = pool.submit(self.projects.delete_project, self.creator, confirmation)
+                self.assertTrue(waiting.wait(timeout=5))
+            finally:
+                release.set()
+            completed = upload.result(timeout=5)
+            self.assertEqual(completed.outcome, "completed")
+            self.assertEqual(deletion.result(timeout=5).reason, STALE_CONFIRMATION)
+        self.assertEqual(self.projects.open(self.creator, self.project.id).source, completed.source)
+        self.assertEqual(self.store.snapshot(self.creator.account), self.before)
+        fresh = self.projects.delete_confirmation(self.creator, self.project.id)
+        self.assertEqual(self.projects.delete_project(self.creator, fresh), DeleteResult(DELETED))
+        replacement = self.projects.claim(self.creator, "replacement").project
+        self.assertEqual(self.uploads.receive(self.creator, intent, Unreadable()).reason, "unknown_project")
+        self.assertIsNone(self.store.by_id(self.creator.account, PROGRAM, self.project.id))
+        self.assertEqual(self.projects.open(self.creator, replacement.id), replacement)
+        self.assertEqual(self.uploads.reconcile(), ())
+        self.assertEqual(next(self.root.iterdir()).read_bytes(), b"video")
+        self.assertEqual(self.store.snapshot(self.creator.account), self.before)
+
+    def test_deletion_holds_lock_against_a_waiting_conditional_attachment(self):
+        intent = self.begin()
+        confirmation = self.projects.delete_confirmation(self.creator, self.project.id)
+        ready_to_attach, attempt_attachment, deleting, release_deletion = (Event() for _ in range(4))
+        waiting = project_contract.observe_contention(self.store)
+        attach = self.store.attach_source_if_empty
+
+        def pending_attachment(*args):
+            ready_to_attach.set()
+            if not attempt_attachment.wait(timeout=5):
+                raise RuntimeError("test did not start conditional attachment")
+            return attach(*args)
+
+        def deletion_clock():
+            deleting.set()
+            if not release_deletion.wait(timeout=5):
+                raise RuntimeError("test did not release deletion")
+            return NOW
+
+        with patch.object(self.store, "attach_source_if_empty", side_effect=pending_attachment), \
+                patch.object(self.projects, "_clock", side_effect=deletion_clock), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            upload = pool.submit(self.uploads.receive, self.creator, intent, io.BytesIO(b"video"))
+            try:
+                self.assertTrue(ready_to_attach.wait(timeout=5))
+                self.assertEqual([path.suffix for path in self.root.iterdir()], [".blob"])
+                deletion = pool.submit(self.projects.delete_project, self.creator, confirmation)
+                self.assertTrue(deleting.wait(timeout=5))
+                attempt_attachment.set()
+                self.assertTrue(waiting.wait(timeout=5))
+            finally:
+                attempt_attachment.set()
+                release_deletion.set()
+            self.assertEqual(deletion.result(timeout=5), DeleteResult(DELETED))
+            result = upload.result(timeout=5)
+            self.assertEqual(result.reason, "unknown_project")
+            self.assertIsNone(result.source)
+            self.assertFalse(result.cleanup_pending)
+        replacement = self.projects.claim(self.creator, "replacement").project
+        self.assertIsNone(self.store.by_id(self.creator.account, PROGRAM, self.project.id))
+        self.assertEqual(self.projects.open(self.creator, replacement.id), replacement)
+        self.assertEqual(self.projects.claim(self.creator, self.project.command).outcome, DELETED)
+        self.assertEqual(tuple(self.root.iterdir()), ())
+        self.assertEqual(self.uploads.pending_cleanup(), ())
+        self.assertEqual(self.store.snapshot(self.creator.account), self.before)
 
 
 def media_config(**overrides):

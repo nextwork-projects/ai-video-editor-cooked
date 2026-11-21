@@ -202,6 +202,7 @@ class _Intent:
     length: int
     expires_at: datetime
     result: UploadResult
+    attachment_uncertain: bool = False
     lock: object = field(default_factory=RLock)
 
     @property
@@ -238,8 +239,9 @@ class Uploads:
         return account.id
 
     @staticmethod
-    def _denied(error):
-        return UploadResult("denied", reason=error.reason, guidance=error.guidance)
+    def _denied(error, *, cleanup_pending=False):
+        return UploadResult("denied", reason=error.reason, guidance=error.guidance,
+                            cleanup_pending=cleanup_pending)
 
     @staticmethod
     def _unavailable():
@@ -295,8 +297,15 @@ class Uploads:
         try:
             project = self._store.by_id(intent.account, intent.program, intent.project_id)
             if project is not None and project.source == intent.source:
+                intent.attachment_uncertain = False
                 intent.result = UploadResult("completed", intent.id, intent.source)
                 return intent.result
+            if project is None and intent.attachment_uncertain:
+                # Attachment may have committed before deletion retired the record. A missing
+                # live record cannot prove this candidate never attached; retain these bytes
+                # for the unresolved retention decision, with maintenance still retryable.
+                return intent.result
+            intent.attachment_uncertain = False
             # The adapter records exclusive allocation before wrapping the descriptor,
             # and removes only objects it owns, including failed create() attempts.
             self._objects.remove(intent.key)
@@ -368,11 +377,17 @@ class Uploads:
                     raise UploadError("upload_expired", "Start a new upload and send the complete file.")
                 # Prepare the outcome before the single project-store publication.
                 completed = UploadResult("completed", intent.id, intent.source)
+                intent.attachment_uncertain = True
                 attached = self._store.attach_source_if_empty(account, intent.program,
-                                                               intent.project_id, intent.source)
+                                                                intent.project_id, intent.source)
+                intent.attachment_uncertain = False
                 if attached is None:
                     raise UploadError("source_occupied", "This project is unavailable or already has footage.")
                 intent.result = completed
+                # Retain the committed source even if deletion or admission loss won before
+                # the adapter delivered its successful reply; that reply grants no access.
+                self._authorize(principal)
+                self._project(account, intent.project_id)
                 return completed
             except UploadError as error:
                 result = self._reject(intent, error.reason, error.guidance)
@@ -381,7 +396,7 @@ class Uploads:
                     self._authorize(principal)
                     self._project(account, intent.project_id)
                 except UploadError as denied:
-                    return self._denied(denied)
+                    return self._denied(denied, cleanup_pending=result.cleanup_pending)
                 except Exception:
                     return self._unavailable()
                 return result
@@ -391,7 +406,7 @@ class Uploads:
                     self._authorize(principal)
                     self._project(account, intent.project_id)
                 except UploadError as denied:
-                    return self._denied(denied)
+                    return self._denied(denied, cleanup_pending=result.cleanup_pending)
                 except Exception:
                     return self._unavailable()
                 return result

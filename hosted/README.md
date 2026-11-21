@@ -61,7 +61,7 @@ grant is a record, not a balance, and no price, plan, trial, concession, renewal
 or expiry value exists in this module, at the API or in its copy.
 
 `projects.py` is story 1.4. `Projects.claim` takes a trusted `Principal` and command key, verifies the
-account and active admission, then returns `created`, `replayed` or `denied`. It uses the admission
+account and active admission, then returns `created`, `replayed`, `deleted` or `denied`. It uses the admission
 program for access, policy, held slots and command replay. The early-access default is one project.
 The effective policy sets the capacity, and its guidance covers full, over-limit and zero-capacity
 accounts. Each accepted project has an opaque ID, a UTC creation instant, and empty work at `setup`.
@@ -81,6 +81,50 @@ results. Both calls retain owner access when admission lapses. An absent project
 the owner's account or program return the same `unknown_project` error from `open`. Stage,
 instructions, source and results are opaque references that later stories write; this module only
 stores and returns them, and `setup` is the only stage it creates.
+
+`projects.py` is also story 1.6. `Projects.delete_confirmation` takes a trusted principal and a
+project ID, previews the deletion and returns a `DeleteConfirmation`: it identifies the project,
+includes its immutable `project` snapshot, digests the displayed contents into `contents`, and
+explains the effects: you lose access to the
+project's footage and results through the project, your account render usage is unchanged, and
+styles saved separately from the project are unchanged. It changes nothing, and a foreign or missing
+project returns the same `unknown_project` error as `open`.
+The caller displays `project_id`, the snapshot and `message`, and passes that confirmation to
+`Projects.delete_project(principal, confirmation)` only after an explicit owner confirmation.
+Dismissing it makes no call and changes no records, capacity or usage. Preview and deletion use
+the authenticated owner and composed program, and remain available after editing admission lapses.
+The store signs the owner/program/project/content binding with a composition-local secret, so a
+caller cannot retarget a preview or substitute newer contents without requesting confirmation again.
+The preview keeps no pending approval state; its signed token and snapshot are process-local contracts.
+
+`Projects.delete_project` commits one confirmed deletion under the same store lock that reads claim,
+open, attachment and trusted publication: replacing the live record with a `Tombstone` releases
+the slot in one write. The tombstone keeps only identity and replay metadata (id, account, program,
+command, deletion time and the opaque confirmation token)
+and no saved working content, so the dead record cannot revive the footage or results that were
+there, and an upload intent or idempotency key that names the retired id cannot bind to a
+replacement. `by_id` returns `None` for a deleted project: `open` hides it, a retried `claim` with the
+retired command returns the `deleted` outcome and never creates a replacement, and a fresh `claim`
+with a new command resolves the effective capacity. If the displayed contents changed after the
+preview, the result is `stale_confirmation` with guidance to preview and confirm again; denials leave
+the saved record, slot and usage unchanged, and the owner recovers by previewing the current project
+again. `saved` no longer counts the deleted project, and master history and the account allowance are
+untouched by deletion.
+Retired IDs cannot be reused, including an ID-generator collision, and an exact confirmed retry
+returns `DeleteResult("deleted")` without affecting a replacement or reading the clock. A different confirmation cannot
+replay the committed token. Missing explicit confirmation returns `denied` / `confirmation_required`
+with guidance to preview and confirm. Unexpected clock or store errors return `delete_unavailable`
+with guidance to check Saved work and retry the same confirmation; a lost reply can follow a commit,
+so this outcome does not assert that the slot is still held. All candidate/outcome preparation precedes
+the store's single commit. The store evaluates the composition-bound clock only when a live,
+confirmed deletion needs a timestamp. A precommit error preserves the original project, capacity and usage.
+
+This is logical removal from this callable, process-local store. Previously attached bytes are retained;
+it promises neither physical erasure nor access to a master elsewhere. **DEP-4 remains unresolved:**
+production source/master retention, physical erasure and backup handling require an explicit policy.
+Trusted HTTP/session boundaries, accessible browser confirmation, pending/retry controls, durable
+transactions/tombstones across restarts, and integration with real workers/master publication are
+deployment gates, not capabilities implemented by these callable tests.
 
 `uploads.py` is story 1.5's callable raw-video intake. `Uploads.begin` takes a trusted principal,
 an existing project ID, and the exact declared byte length. Its sole purpose is `raw_footage`,
@@ -133,7 +177,8 @@ only after checking project ownership.
 
 `ProjectStore.attach_source_if_empty` checks account/program and atomically publishes an immutable
 replacement under the same lock as project reads, preserving every other field. It permits a
-replay of the identical source and refuses replacement. The upload service checks admission and
+replay of the identical source and refuses replacement. A deleted project returns `None` here as
+well: the live/tombstone decision is authoritative for attachment. The upload service checks admission and
 ownership before reading, and admission again immediately before attachment. Concurrent intents
 can finish validation, but only one can attach. An authorized completed retry returns the same
 outcome without reading bytes or creating a second object, even after the original intent expiry.
@@ -144,6 +189,12 @@ authority; this path never writes master history or creates projects.
 guidance. Rejected attempts require a new intent. `cleanup` explicitly cancels an unused intent
 or retries partial removal. Every attempted object's cleanup first reads the project record;
 an already-attached object is retained, including when attachment committed and then raised.
+If deletion wins before conditional attachment, only that losing, unattached candidate is cleaned.
+If attachment may have committed and deletion then hides its record before the reply is recovered,
+the intent retains its bytes and a retryable `cleanup_pending` state. A tombstone is not evidence
+that a source never attached. This unresolved state must not become a request-accessible erasure path;
+it remains for trusted reconciliation and the production retention decision. Completed intents also
+retain their bytes after deletion, while status/receive/cleanup for the deleted project disclose no source.
 If that read or removal fails, the outcome retains `cleanup_pending=True`. Host maintenance
 uses `pending_cleanup()` to discover those intents and `reconcile()` to retry them and expire
 abandoned intents without requiring the creator to remain admitted. These two methods are
@@ -160,7 +211,8 @@ The guarantee here is immutable-object-first, conditional attachment, and retrya
 unattached attempts. Intent state and adapter cleanup ownership are in memory. **Production
 gates AR-1, AR-9, AR-10, DEP-1 and DEP-2 remain open:** trusted HTTP/session and multipart adapters,
 browser controls/progress, durable intent state and reconciliation across crashes/restarts,
-deployed private object storage, deletion generations coordinated with story 1.6, and resource
+deployed private object storage, and deletion retention generations and physical-erasure policy
+(story 1.6 implements logical deletion; retention and physical erasure stay open), and resource
 qualification of media validation (CPU, memory, disk, concurrent processes, and isolation).
 The eventual transport must count actual file parts and enforce read deadlines; the callable
 service receives one binary stream plus its declared count and checks expiry between reads.
@@ -216,10 +268,23 @@ database and waitlist. The application layer uses entitlement decisions for gate
 - Production readiness depends on AR-1, DEP-1, AD-6, AR-10 and NFR-3. Bind trusted HTTP sessions,
   verify durable claim and reopen across service restarts, render Saved work, and define empty-project
   recovery. The project record itself is the slot reservation, so no separate reservation or lease
-  expiry exists yet. Story 1.5 owns upload. Story 1.6 owns explicit deletion or replacement.
-- Deletion (story 1.6) releases a slot and leaves `masters_consumed` untouched. It also adds the
-  release surface a durable adapter needs: the project store deliberately has no counter-mutating
-  method, and the fixture ledger's `claim_project` and `release_project` stay CLI probe helpers only.
+  expiry exists yet. Story 1.5 owns upload. Story 1.6 owns explicit deletion; creating a replacement
+  is a fresh `claim` with a new command.
+- Deletion (story 1.6) commits the owner-confirmed tombstone and the slot release together under the
+  store's lock and leaves `masters_consumed` untouched. The project store deliberately has no separate
+  counter-mutating method; the fence surfaces (`by_id`, `attach_source_if_empty`, the command replay
+  in `create_if_allowed`) must keep the live/tombstone decision authoritative, and production
+  retention and physical erasure of retained bytes stay unresolved. The fixture ledger's
+  `claim_project` and `release_project` stay CLI probe helpers only.
+- `ProjectStore.publication_fence(account, program, project_id)` is a trusted context manager for
+  later project writers. It holds the deletion/claim/attachment lock through the live-record check,
+  project publication and any consumption append. It yields the current immutable project or `None`
+  for a missing, foreign or retired identity; writers check this and their expected inputs before
+  publishing. A writer that commits first can stale a deletion preview and keeps its recorded usage;
+  deletion that commits first prevents a later writer from publishing or consuming. Never split the
+  check from the append or append in a later callback. This in-memory fence does not implement a
+  render pipeline or make multiple durable stores transactional; real workers and the selected
+  database/history adapter must supply that publication transaction before deployment.
 - Master publication (Epic 6) appends a consumption only after a successful render, never for a preview,
   revision, download or failure. The append belongs in the authorized publication transaction, not in a
   worker-success callback that can race or be retried independently.

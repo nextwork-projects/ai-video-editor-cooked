@@ -4,6 +4,7 @@ if __name__ == "__main__":
 
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from threading import Barrier, Event
 from unittest.mock import patch
@@ -17,8 +18,11 @@ from .entitlements import (
     seed_early_access_defaults,
 )
 from .projects import (
-    CREATED, DENIED, NO_COMMAND_CONTEXT, NO_IDENTITY_CONTEXT, REPLAYED, UNKNOWN_PROJECT,
-    ClaimResult, InMemoryProjects, NewProject, Project, ProjectError, Projects,
+    CONFIRMATION_REQUIRED, CREATED, DELETED, DELETE_UNAVAILABLE, DENIED,
+    NO_COMMAND_CONTEXT, NO_IDENTITY_CONTEXT, REPLAYED,
+    STALE_CONFIRMATION, UNKNOWN_PROJECT,
+    ClaimResult, DeleteConfirmation, DeleteResult, InMemoryProjects, NewProject, Project,
+    ProjectError, Projects, Tombstone,
 )
 
 
@@ -33,6 +37,45 @@ class Clock:
 
     def __call__(self):
         return self.at
+
+
+class UsagePublisher:
+    """A trusted publication stand-in: appends a master consumption only while its project publishes.
+
+    The fence spans the live-record check and the append, so deletion cannot slip between them.
+    This is a test publisher, not the render pipeline or its eventual publication transaction.
+    """
+
+    def __init__(self, store, account, program, project_id):
+        self.store, self.account, self.program, self.project_id = store, account, program, project_id
+
+    def publish(self, at, before_commit=None):
+        with self.store.publication_fence(self.account, self.program, self.project_id) as project:
+            if project is None:
+                return False
+            if before_commit is not None:
+                before_commit(project)
+                if self.store.by_id(self.account, self.program, self.project_id) is None:
+                    return False
+            self.store.append_master_consumption(self.account, at=at, reference="published")
+            return True
+
+
+def observe_contention(store):
+    """Signal a real contending acquisition while preserving the store's re-entrant lock."""
+    lock, waiting = store._lock, Event()
+
+    class ObservedLock:
+        def __enter__(self):
+            if not lock.acquire(blocking=False):
+                waiting.set()
+                lock.acquire()
+
+        def __exit__(self, *exc):
+            lock.release()
+
+    store._lock = ObservedLock()
+    return waiting
 
 
 class ProjectsTests(unittest.TestCase):
@@ -234,7 +277,9 @@ class ProjectsTests(unittest.TestCase):
                    Principal(self.creator.account, self.other.address, "session", NOW))
         for principal in invalid:
             for operation, args in ((self.projects.claim, ("new",)), (self.projects.saved, ()),
-                                    (self.projects.open, ("missing",))):
+                                    (self.projects.open, ("missing",)),
+                                    (self.projects.delete_confirmation, ("missing",)),
+                                    (self.projects.delete_project, ("missing",))):
                 with self.subTest(principal=principal, operation=operation.__name__):
                     with self.assertRaises(ProjectError) as error:
                         operation(principal, *args)
@@ -408,3 +453,515 @@ class ProjectsTests(unittest.TestCase):
                 self.assertEqual(self.projects.open(self.creator, result.project.id), result.project)
             else:
                 self.assert_denial(result, saved.project_allowance)
+
+    def test_delete_confirmation_previews_effects_and_dismissal_changes_nothing(self):
+        project = self.projects.claim(self.creator, "preview").project
+        before = self.assert_saved(self.projects, self.creator, (project,))
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        self.assertEqual((confirmation.account, confirmation.program, confirmation.project_id),
+                         (self.creator.account, PROGRAM, project.id))
+        self.assertTrue(confirmation.contents)
+        self.assertEqual(confirmation.project, project)
+        self.assertEqual(confirmation.project.id, confirmation.project_id)
+        self.assertTrue(confirmation.token)
+        for effect in ("footage", "results", "usage", "styles", "unchanged"):
+            self.assertIn(effect, confirmation.message)
+        # Dismissal changes nothing: the same saved records and capacity come back.
+        self.assertEqual(self.assert_saved(self.projects, self.creator, (project,)), before)
+        self.assertEqual(self.projects.open(self.creator, project.id), project)
+        for caller, project_id in ((self.other, project.id), (self.creator, "missing")):
+            with self.assertRaises(ProjectError) as error:
+                self.projects.delete_confirmation(caller, project_id)
+            self.assertEqual(error.exception.reason, UNKNOWN_PROJECT)
+
+    def test_confirmed_deletion_releases_capacity_and_preserves_usage_and_history(self):
+        project = self.projects.claim(self.creator, "gone").project
+        consumption = self.masters.append_master_consumption(self.creator.account, at=NOW,
+                                                             reference="master-1")
+        before = self.assert_saved(self.projects, self.creator, (project,))
+        self.assertEqual(before.project_allowance.remaining, 0)
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+
+        result = self.projects.delete_project(self.creator, confirmation)
+        self.assertEqual(result, DeleteResult(DELETED))
+        self.assertIsNone(result.reason)
+        self.assertIsNone(result.guidance)
+
+        saved = self.assert_saved(self.projects, self.creator, ())
+        self.assertEqual(saved.project_allowance.used, 0)
+        self.assertEqual(saved.master_allowance, before.master_allowance)
+        self.assertEqual(self.masters.consumptions(self.creator.account), (consumption,))
+        self.assertEqual(self.store.projects_held(self.creator.account), 0)
+        self.unavailable(self.projects, self.creator, project.id)
+
+        # The same confirmed retry has a stable outcome.
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+        tombstone = self.store._records[project.id]
+        self.assertIsInstance(tombstone, Tombstone)
+        self.assertEqual(set(vars(tombstone)),
+                         {"id", "account", "program", "command", "deleted_at", "confirmation_token"})
+
+        # The freed capacity resolves for a fresh create; the retired command never replaces.
+        replacement = self.projects.claim(self.creator, "replacement")
+        self.assertEqual(replacement.outcome, CREATED)
+        self.assertNotEqual(replacement.project.id, project.id)
+        self.assertEqual(self.projects.claim(self.creator, "replacement"),
+                         ClaimResult(REPLAYED, replacement.project))
+        retired = self.projects.claim(self.creator, "gone")
+        self.assertEqual(retired.outcome, DELETED)
+        self.assertIsNone(retired.project)
+        self.assertIsNotNone(retired.guidance)
+
+    def test_retired_commands_never_silently_replace(self):
+        project = self.projects.claim(self.creator, "retired").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+        self.assert_saved(self.projects, self.creator, ())
+
+        # A retried create for the retired record is refused; it never creates a replacement.
+        result = self.projects.claim(self.creator, "retired")
+        self.assertEqual(result.outcome, DELETED)
+        self.assertIsNone(result.project)
+        self.assertIsNotNone(result.guidance)
+        self.assertEqual(self.store.projects_held(self.creator.account), 0)
+
+        # A retired id is never reused: minting it over the tombstone is a hard collision.
+        with patch("hosted.projects.secrets.token_hex", return_value=project.id):
+            with self.assertRaisesRegex(ValueError, "duplicate project id"):
+                self.projects.claim(self.creator, "new-command")
+
+        # A fresh command still creates new work with the freed capacity.
+        created = self.projects.claim(self.creator, "new-command")
+        self.assertEqual(created.outcome, CREATED)
+        self.assertNotEqual(created.project.id, project.id)
+
+    def test_retired_command_is_isolated_from_other_accounts_and_programs(self):
+        command = "shared-command"
+        project = self.projects.claim(self.creator, command).project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+        self.grant(self.admission, self.other)
+        self.policy("beta:one", 1, 1, program="beta")
+        beta_admission = new_admission(PRODUCTION, self.access.waitlist, self.access.accounts,
+                                       grants=self.admission.grants, program="beta")
+        self.grant(beta_admission, self.creator)
+        beta = Projects(self.store, beta_admission, Entitlements(self.policies, self.store, program="beta"),
+                        clock=self.clock)
+        for service, principal in ((self.projects, self.other), (beta, self.creator)):
+            with self.subTest(account=principal.account, program=service._admission.program):
+                created = service.claim(principal, command)
+                self.assertEqual(created.outcome, CREATED)
+                self.assertNotEqual(created.project.id, project.id)
+                self.assertEqual(service.claim(principal, command), ClaimResult(REPLAYED, created.project))
+                self.assert_saved(service, principal, (created.project,))
+                self.assertEqual(self.projects.claim(self.creator, command).outcome, DELETED)
+        self.assert_saved(self.projects, self.creator, ())
+        self.assertEqual(self.masters.consumptions(self.creator.account), ())
+        self.assertEqual(self.masters.consumptions(self.other.account), ())
+
+    def test_deletion_refusals_preserve_state_and_allow_recovery(self):
+        project = self.projects.claim(self.creator, "stale").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        saved = self.assert_saved(self.projects, self.creator, (project,))
+
+        # A confirmation goes stale when the displayed contents change after the preview.
+        self.assertIsNotNone(self.store.attach_source_if_empty(self.creator.account, PROGRAM,
+                                                               project.id, "raw_attached"))
+        attached = self.projects.saved(self.creator)
+        self.assertEqual(attached.projects[0].source, "raw_attached")
+        result = self.projects.delete_project(self.creator, confirmation)
+        self.assertEqual(result.outcome, STALE_CONFIRMATION)
+        self.assertEqual(result.reason, STALE_CONFIRMATION)
+        self.assertIsNotNone(result.guidance)
+        self.assertEqual(self.projects.saved(self.creator), attached)
+        self.assertEqual(self.store.projects_held(self.creator.account), 1)
+
+        # Recovery: a fresh confirmation of the changed project commits the deletion.
+        fresh = self.projects.delete_confirmation(self.creator, project.id)
+        self.assertEqual(self.projects.delete_project(self.creator, fresh), DeleteResult(DELETED))
+        self.assert_saved(self.projects, self.creator, ())
+
+        # Foreign, missing and wrong-scope deletions are generically unavailable and preserve state.
+        project2 = self.projects.claim(self.creator, "second").project
+        confirmation2 = self.projects.delete_confirmation(self.creator, project2.id)
+        with self.assertRaises(ProjectError) as foreign:
+            self.projects.delete_project(self.other, confirmation2)
+        self.assertEqual(foreign.exception.reason, UNKNOWN_PROJECT)
+        with self.assertRaises(ProjectError) as missing:
+            self.projects.delete_project(self.creator, DeleteConfirmation(
+                self.creator.account, PROGRAM, "missing", "digest", "message"))
+        self.assertEqual(missing.exception.reason, UNKNOWN_PROJECT)
+        with self.assertRaises(ProjectError) as wrong_scope:
+            self.projects.delete_project(self.creator, DeleteConfirmation(
+                self.creator.account, "beta", project2.id, "digest", "message"))
+        self.assertEqual(wrong_scope.exception.reason, UNKNOWN_PROJECT)
+        required = self.projects.delete_project(self.creator, project2.id)
+        self.assertEqual(required.reason, CONFIRMATION_REQUIRED)
+        self.assertTrue(required.guidance)
+        # A hand-built confirmation that digests nothing live is stale, not a deletion.
+        stale = self.projects.delete_project(self.creator, DeleteConfirmation(
+            self.creator.account, PROGRAM, project2.id, "wrong-digest", "message"))
+        self.assertEqual(stale.outcome, STALE_CONFIRMATION)
+        self.assert_saved(self.projects, self.creator, (project2,))
+
+    def test_clock_failure_before_commit_preserves_the_record(self):
+        project = self.projects.claim(self.creator, "fault").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        saved = self.assert_saved(self.projects, self.creator, (project,))
+        with patch.object(self.projects, "_clock", side_effect=OSError("clock failed")):
+            result = self.projects.delete_project(self.creator, confirmation)
+            self.assertEqual(result.reason, DELETE_UNAVAILABLE)
+            self.assertIn("retry", result.guidance)
+        self.assertEqual(self.assert_saved(self.projects, self.creator, (project,)), saved)
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+
+    def test_exact_committed_delete_retry_does_not_need_a_clock(self):
+        project = self.projects.claim(self.creator, "clockless-retry").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+        tombstone = self.store._records[project.id]
+        replacement = self.projects.claim(self.creator, "replacement").project
+        before = self.store.snapshot(self.creator.account)
+        with patch.object(self.projects, "_clock", side_effect=OSError("clock failed")) as clock:
+            self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+            clock.assert_not_called()
+        self.assertIs(self.store._records[project.id], tombstone)
+        self.assert_saved(self.projects, self.creator, (replacement,))
+        self.assertEqual(self.store.snapshot(self.creator.account), before)
+
+    def test_concurrent_delete_retries_have_one_stable_outcome(self):
+        project = self.projects.claim(self.creator, "concurrent").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        pending, release = Event(), Event()
+        waiting = observe_contention(self.store)
+        publications = []
+
+        class ObservedRecords(dict):
+            def __setitem__(self, key, value):
+                if isinstance(value, Tombstone):
+                    pending.set()
+                    if not release.wait(timeout=5):
+                        raise RuntimeError("test did not release deletion publication")
+                    publications.append(key)
+                super().__setitem__(key, value)
+
+        self.store._records = ObservedRecords(self.store._records)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(self.projects.delete_project, self.creator, confirmation)
+            try:
+                self.assertTrue(pending.wait(timeout=5))
+                second = pool.submit(self.projects.delete_project, self.creator, confirmation)
+                self.assertTrue(waiting.wait(timeout=5))
+            finally:
+                release.set()
+            self.assertEqual((first.result(timeout=5), second.result(timeout=5)),
+                             (DeleteResult(DELETED), DeleteResult(DELETED)))
+        self.assertEqual(publications, [project.id])
+        self.assertIsInstance(self.store._records[project.id], Tombstone)
+        self.assert_saved(self.projects, self.creator, ())
+
+    def test_publication_fence_and_committed_usage_survive_deletion(self):
+        project = self.projects.claim(self.creator, "fenced").project
+        publisher = UsagePublisher(self.store, self.creator.account, PROGRAM, project.id)
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+
+        # A publication that commits before deletion keeps its recorded consumption.
+        self.assertTrue(publisher.publish(NOW))
+        self.assertEqual(self.masters.masters_consumed(self.creator.account), 1)
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+        self.assertEqual(self.masters.masters_consumed(self.creator.account), 1)
+
+        # A later publication attempt cannot publish or consume after deletion.
+        self.assertFalse(publisher.publish(NOW + timedelta(days=1)))
+        self.assertEqual(self.masters.masters_consumed(self.creator.account), 1)
+        self.assertIsNone(self.store.by_id(self.creator.account, PROGRAM, project.id))
+        self.assertIsNone(self.store.attach_source_if_empty(self.creator.account, PROGRAM, project.id,
+                                                            "raw_late"))
+
+        # A deletion of another project also fences publication while leaving usage intact.
+        other = self.projects.claim(self.creator, "fenced-2").project
+        other_confirmation = self.projects.delete_confirmation(self.creator, other.id)
+        self.assertEqual(self.projects.delete_project(self.creator, other_confirmation), DeleteResult(DELETED))
+        consumed = self.masters.masters_consumed(self.creator.account)
+        self.assertFalse(UsagePublisher(self.store, self.creator.account, PROGRAM, other.id).publish(NOW))
+        self.assertEqual(self.masters.masters_consumed(self.creator.account), consumed)
+
+    def test_live_publication_fence_refuses_wrong_account_and_program(self):
+        project = self.projects.claim(self.creator, "live-scoped-publication").project
+        accounts = (self.creator.account, self.other.account)
+        for account in accounts:
+            self.masters.append_master_consumption(account, at=NOW, reference="existing")
+        histories = {account: self.masters.consumptions(account) for account in accounts}
+        with patch.object(self.store, "append_master_consumption", wraps=self.store.append_master_consumption) as append:
+            for account, program in ((self.other.account, PROGRAM), (self.creator.account, "beta")):
+                with self.subTest(account=account, program=program):
+                    self.assertFalse(UsagePublisher(self.store, account, program, project.id).publish(NOW))
+            append.assert_not_called()
+        self.assertEqual({account: self.masters.consumptions(account) for account in accounts}, histories)
+        self.assert_saved(self.projects, self.creator, (project,))
+
+    def test_reentrant_delete_during_publisher_callback_cannot_consume(self):
+        project = self.projects.claim(self.creator, "reentrant-publication").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        publisher = UsagePublisher(self.store, self.creator.account, PROGRAM, project.id)
+        before = self.masters.consumptions(self.creator.account)
+        replacement = []
+
+        def retire(current):
+            self.assertEqual(current, project)
+            self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+            replacement.append(self.projects.claim(self.creator, "replacement").project)
+
+        self.assertFalse(publisher.publish(NOW, retire))
+        self.assertIsNotNone(replacement[0])
+        self.assert_saved(self.projects, self.creator, tuple(replacement))
+        self.unavailable(self.projects, self.creator, project.id)
+        self.assertEqual(self.masters.consumptions(self.creator.account), before)
+
+    def test_owner_can_confirm_and_delete_after_admission_lapses(self):
+        project = self.projects.claim(self.creator, "owner-control").project
+        pending = new_admission(PRODUCTION, self.access.waitlist, self.access.accounts)
+        lapsed = new_admission(PRODUCTION, InMemoryWaitlist([]), self.access.accounts,
+                               grants=self.admission.grants)
+        for admission in (pending, lapsed):
+            with self.subTest(state=admission.evaluate(self.creator).state):
+                store = InMemoryProjects([project], master_history=self.masters)
+                service = Projects(store, admission, Entitlements(self.policies, store), clock=self.clock)
+                self.assert_saved(service, self.creator, (project,))
+                confirmation = service.delete_confirmation(self.creator, project.id)
+                self.assertEqual(service.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+                self.assertEqual(service.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+                self.assert_saved(service, self.creator, ())
+                self.assertEqual(service.claim(self.creator, "replacement").outcome, DENIED)
+
+    def test_confirmation_displays_work_and_binds_all_displayed_fields(self):
+        original = Project("working", self.creator.account, PROGRAM, "seeded", NOW,
+                           stage="cut", instructions=("instruction",), source="source", results=("result",))
+        store = InMemoryProjects([original], master_history=self.masters)
+        service = Projects(store, self.admission, Entitlements(self.policies, store), clock=self.clock)
+        confirmation = service.delete_confirmation(self.creator, original.id)
+        self.assertEqual(confirmation.project, original)
+        for changes in ({"stage": "preview"}, {"instructions": ("changed",)}, {"source": "changed"},
+                        {"results": ("changed",)}):
+            with self.subTest(changes=changes):
+                current = replace(original, **changes)
+                # Fixture writer stands in for later stories' metadata publication.
+                with store.publication_fence(original.account, PROGRAM, original.id):
+                    store._records[original.id] = current
+                result = service.delete_project(self.creator, confirmation)
+                self.assertEqual(result.reason, STALE_CONFIRMATION)
+                self.assert_saved(service, self.creator, (current,))
+        self.assertEqual(self.masters.consumptions(self.creator.account), ())
+
+    def test_confirmation_cannot_be_rebound_to_another_project_or_updated_contents(self):
+        self.policy("two-projects", 2, 1)
+        first = self.projects.claim(self.creator, "first").project
+        second = self.projects.claim(self.creator, "second").project
+        first_confirmation = self.projects.delete_confirmation(self.creator, first.id)
+        second_confirmation = self.projects.delete_confirmation(self.creator, second.id)
+        rebound = replace(first_confirmation, project_id=second.id, project=second,
+                          contents=second_confirmation.contents)
+        self.assertEqual(self.projects.delete_project(self.creator, rebound).reason, STALE_CONFIRMATION)
+        self.assert_saved(self.projects, self.creator, (first, second))
+
+        updated = self.store.attach_source_if_empty(self.creator.account, PROGRAM, first.id, "new-source")
+        fresh = self.projects.delete_confirmation(self.creator, first.id)
+        forged_update = replace(first_confirmation, project=updated, contents=fresh.contents)
+        for forged in (forged_update, replace(fresh, token="unsigned"),
+                       replace(fresh, token="nonce.\u2603"), replace(fresh, message="no effects")):
+            self.assertEqual(self.projects.delete_project(self.creator, forged).reason, STALE_CONFIRMATION)
+            self.assert_saved(self.projects, self.creator, (updated, second))
+        self.assertEqual(self.projects.delete_project(self.creator, fresh), DeleteResult(DELETED))
+        self.assert_saved(self.projects, self.creator, (second,))
+
+    def test_only_the_committed_confirmation_replays_against_a_tombstone(self):
+        project = self.projects.claim(self.creator, "confirmation-replay").project
+        first = self.projects.delete_confirmation(self.creator, project.id)
+        second = self.projects.delete_confirmation(self.creator, project.id)
+        self.assertNotEqual(first.token, second.token)
+        self.assertEqual(self.projects.delete_project(self.creator, first), DeleteResult(DELETED))
+        self.assertEqual(self.projects.delete_project(self.creator, first), DeleteResult(DELETED))
+        for principal, confirmation in ((self.creator, second), (self.other, first),
+                                        (self.creator, replace(first, program="beta"))):
+            with self.assertRaises(ProjectError) as error:
+                self.projects.delete_project(principal, confirmation)
+            self.assertEqual(error.exception.reason, UNKNOWN_PROJECT)
+        self.assert_saved(self.projects, self.creator, ())
+
+    def test_delete_faults_before_publication_preserve_work_usage_and_retry(self):
+        project = self.projects.claim(self.creator, "faults").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        event = self.masters.append_master_consumption(self.creator.account, at=NOW, reference="kept")
+        saved = self.assert_saved(self.projects, self.creator, (project,))
+        with patch.object(self.store, "delete_confirmation", side_effect=OSError("private store detail")):
+            with self.assertRaises(ProjectError) as error:
+                self.projects.delete_confirmation(self.creator, project.id)
+            self.assertEqual(error.exception.reason, DELETE_UNAVAILABLE)
+            self.assertIn("retry", error.exception.message)
+            self.assertNotIn("private store detail", error.exception.message)
+        self.assertEqual(self.assert_saved(self.projects, self.creator, (project,)), saved)
+
+        def fail_success_result(outcome, **kwargs):
+            if outcome == DELETED:
+                raise OSError("result preparation failed")
+            return DeleteResult(outcome, **kwargs)
+
+        class FailingRecords(dict):
+            def __setitem__(self, key, value):
+                raise OSError("store failed before publication")
+
+        faults = (patch.object(Tombstone, "__post_init__", side_effect=OSError("prepare failed")),
+                  patch("hosted.projects.DeleteResult", side_effect=fail_success_result),
+                  patch.object(self.store, "_records", FailingRecords(self.store._records)))
+        for fault in faults:
+            with fault:
+                result = self.projects.delete_project(self.creator, confirmation)
+                self.assertEqual(result.reason, DELETE_UNAVAILABLE)
+                self.assertIn("Saved work", result.guidance)
+                self.assertEqual(self.assert_saved(self.projects, self.creator, (project,)), saved)
+                self.assertEqual(self.masters.consumptions(self.creator.account), (event,))
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+
+    def test_identity_store_failure_has_delete_recovery_without_mutation(self):
+        project = self.projects.claim(self.creator, "identity-failure").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        self.masters.append_master_consumption(self.creator.account, at=NOW, reference="kept")
+        saved = self.projects.saved(self.creator)
+        before = self.store.snapshot(self.creator.account)
+        with patch.object(self.admission.accounts, "by_id", side_effect=OSError("private identity detail")), \
+                patch.object(self.projects, "_clock") as clock:
+            with self.assertRaises(ProjectError) as error:
+                self.projects.delete_confirmation(self.creator, project.id)
+            self.assertEqual(error.exception.reason, DELETE_UNAVAILABLE)
+            self.assertIn("retry", error.exception.message)
+            self.assertNotIn("private identity detail", error.exception.message)
+            result = self.projects.delete_project(self.creator, confirmation)
+            self.assertEqual(result.reason, DELETE_UNAVAILABLE)
+            self.assertIn("retry", result.guidance)
+            self.assertNotIn("private identity detail", result.guidance)
+            clock.assert_not_called()
+        self.assertEqual(self.projects.saved(self.creator), saved)
+        self.assertEqual(self.projects.open(self.creator, project.id), project)
+        self.assertEqual(self.store.snapshot(self.creator.account), before)
+
+    def test_lost_postcommit_reply_does_not_report_preserved_capacity_and_retries_stably(self):
+        project = self.projects.claim(self.creator, "lost-reply").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        delete = self.store.delete_project
+
+        def commit_then_fail(*args):
+            delete(*args)
+            raise OSError("reply lost after commit")
+
+        with patch.object(self.store, "delete_project", side_effect=commit_then_fail):
+            result = self.projects.delete_project(self.creator, confirmation)
+        self.assertEqual(result.outcome, DELETE_UNAVAILABLE)
+        self.assertIn("check the project", result.guidance)
+        self.assert_saved(self.projects, self.creator, ())
+        replacement = self.projects.claim(self.creator, "replacement").project
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+        self.assert_saved(self.projects, self.creator, (replacement,))
+
+    def test_fresh_claim_after_delete_resolves_the_effective_capacity(self):
+        project = self.projects.claim(self.creator, "policy").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        self.policy("zero-now", 0, 3)
+        before = self.projects.saved(self.creator)
+        self.assertEqual(self.projects.delete_project(self.creator, confirmation), DeleteResult(DELETED))
+        saved = self.assert_saved(self.projects, self.creator, ())
+        self.assertEqual(saved.master_allowance, before.master_allowance)
+        self.assert_denial(self.projects.claim(self.creator, "fresh"), saved.project_allowance)
+
+    def test_delete_and_replacement_claim_serialize_tombstone_and_slot_release(self):
+        project = self.projects.claim(self.creator, "old-command").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        pending, release = Event(), Event()
+        waiting = observe_contention(self.store)
+
+        result_type = DeleteResult
+
+        def prepare_result(outcome, **kwargs):
+            if outcome == DELETED:
+                pending.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test did not release deletion")
+            return result_type(outcome, **kwargs)
+
+        with patch("hosted.projects.DeleteResult", side_effect=prepare_result), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            deletion = pool.submit(self.projects.delete_project, self.creator, confirmation)
+            try:
+                self.assertTrue(pending.wait(timeout=5))
+                claim = pool.submit(self.projects.claim, self.creator, "fresh-command")
+                self.assertTrue(waiting.wait(timeout=5))
+            finally:
+                release.set()
+            self.assertEqual(deletion.result(timeout=5), DeleteResult(DELETED))
+            replacement = claim.result(timeout=5)
+        self.assertEqual(replacement.outcome, CREATED)
+        self.assert_saved(self.projects, self.creator, (replacement.project,))
+        self.assertEqual(self.projects.claim(self.creator, "old-command").outcome, DELETED)
+
+    def test_publication_winning_fence_stales_confirmation_and_preserves_committed_usage(self):
+        project = self.projects.claim(self.creator, "publish-first").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        entered, release = Event(), Event()
+        waiting = observe_contention(self.store)
+        publisher = UsagePublisher(self.store, self.creator.account, PROGRAM, project.id)
+
+        def pending(current):
+            self.assertIsNotNone(self.store.attach_source_if_empty(current.account, current.program,
+                                                                    current.id, "committed-source"))
+            entered.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("test did not release publication")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            publication = pool.submit(publisher.publish, NOW, pending)
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                deletion = pool.submit(self.projects.delete_project, self.creator, confirmation)
+                self.assertTrue(waiting.wait(timeout=5))
+            finally:
+                release.set()
+            self.assertTrue(publication.result(timeout=5))
+            self.assertEqual(deletion.result(timeout=5).reason, STALE_CONFIRMATION)
+        events = self.masters.consumptions(self.creator.account)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(self.projects.open(self.creator, project.id).source, "committed-source")
+        fresh = self.projects.delete_confirmation(self.creator, project.id)
+        self.assertEqual(self.projects.delete_project(self.creator, fresh), DeleteResult(DELETED))
+        replacement = self.projects.claim(self.creator, "replacement").project
+        self.assertFalse(publisher.publish(NOW))
+        self.assert_saved(self.projects, self.creator, (replacement,))
+        self.assertEqual(self.masters.consumptions(self.creator.account), events)
+
+    def test_deletion_winning_fence_refuses_waiting_publication_without_consumption(self):
+        project = self.projects.claim(self.creator, "delete-first").project
+        confirmation = self.projects.delete_confirmation(self.creator, project.id)
+        pending, release = Event(), Event()
+        waiting = observe_contention(self.store)
+        publisher = UsagePublisher(self.store, self.creator.account, PROGRAM, project.id)
+
+        def prepare_result(outcome, **kwargs):
+            if outcome == DELETED:
+                pending.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("test did not release deletion")
+            return DeleteResult(outcome, **kwargs)
+
+        with patch("hosted.projects.DeleteResult", side_effect=prepare_result), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            deletion = pool.submit(self.projects.delete_project, self.creator, confirmation)
+            try:
+                self.assertTrue(pending.wait(timeout=5))
+                publication = pool.submit(publisher.publish, NOW)
+                self.assertTrue(waiting.wait(timeout=5))
+            finally:
+                release.set()
+            self.assertEqual(deletion.result(timeout=5), DeleteResult(DELETED))
+            self.assertFalse(publication.result(timeout=5))
+        self.assert_saved(self.projects, self.creator, ())
+        self.assertEqual(self.masters.consumptions(self.creator.account), ())
+        for account, program in ((self.other.account, PROGRAM), (self.creator.account, "beta")):
+            self.assertFalse(UsagePublisher(self.store, account, program, project.id).publish(NOW))

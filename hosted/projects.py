@@ -1,9 +1,13 @@
-"""Claim and reopen private saved projects through the callable application service."""
+"""Claim, reopen and delete private saved projects through the callable application service."""
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import secrets
 from abc import abstractmethod
-from dataclasses import dataclass, replace
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from threading import RLock
 
@@ -13,11 +17,29 @@ from .entitlements import PROGRAM, Decision, Entitlements, InMemoryMasterHistory
 CREATED = "created"
 REPLAYED = "replayed"
 DENIED = "denied"
+DELETED = "deleted"
 STAGE_SETUP = "setup"
 
 NO_IDENTITY_CONTEXT = "no_identity_context"
 NO_COMMAND_CONTEXT = "no_command_context"
 UNKNOWN_PROJECT = "unknown_project"
+STALE_CONFIRMATION = "stale_confirmation"
+CONFIRMATION_REQUIRED = "confirmation_required"
+DELETE_UNAVAILABLE = "delete_unavailable"
+
+# What a deletion confirmation explains, and the recovery sentences the failures name.
+DELETE_CONFIRMATION_MESSAGE = (
+    "You lose access to this project's footage and results through it. Your account render usage is "
+    "unchanged, and styles saved separately from the project are unchanged."
+)
+DELETE_STALE_GUIDANCE = (
+    "The project changed since the confirmation; preview the deletion again and confirm it."
+)
+DELETE_REPLAYED_GUIDANCE = "This project was deleted; use a new command to start new work."
+DELETE_UNAVAILABLE_GUIDANCE = (
+    "Deletion could not be confirmed. Return to Saved work to check the project, then retry the same "
+    "confirmation; preview and confirm again if the project changed."
+)
 
 
 def _program(value):
@@ -104,6 +126,93 @@ class SavedWork:
         return "occupied" if self.projects else "empty"
 
 
+def _contents_digest(project):
+    """A digest of the project's displayed content, so a confirmation stale-detects later changes."""
+    content = {
+        "id": project.id,
+        "account": project.account,
+        "program": project.program,
+        "command": project.command,
+        "created_at": project.created_at.isoformat(),
+        "stage": project.stage,
+        "instructions": list(project.instructions),
+        "source": project.source,
+        "results": list(project.results),
+    }
+    return hashlib.sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class DeleteConfirmation:
+    """The owner-confirmed deletion preview: identity, bound contents, and the effects to explain.
+
+    `account`, `program` and `project_id` are what the confirmation binds; the store requires them to
+    match the authenticated owner, the admission program and the project when the deletion commits.
+    `contents` digests the displayed project contents at preview time, so a changed project is stale.
+    `project` is that immutable displayed snapshot; `token` identifies this particular confirmation
+    for a stable committed retry without retaining working content in the tombstone.
+    `message` explains the effects: losing access to the project's footage and results through the
+    project, unchanged account render usage, and unchanged styles saved separately.
+    """
+
+    account: str
+    program: str
+    project_id: str
+    contents: str
+    message: str
+    project: Project | None = None
+    token: str = field(default_factory=lambda: secrets.token_hex(32))
+
+    def __post_init__(self):
+        object.__setattr__(self, "program", _program(self.program))
+        for name in ("account", "project_id", "contents", "message", "token"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+
+
+@dataclass(frozen=True)
+class DeleteResult:
+    """The answer to one confirmed deletion: what happened, and recovery guidance when it did not."""
+
+    outcome: str
+    reason: str | None = None
+    guidance: str | None = None
+
+
+@dataclass(frozen=True)
+class Tombstone:
+    """The permanent identity fence left where a deleted project's record was.
+
+    A tombstone keeps only identity, deletion time and confirmation/create replay metadata. It
+    deliberately carries no saved working content, so the dead record cannot revive the footage or
+    results that were there. `by_id` returns None for a tombstone: the live record is the authority
+    for claim, open and attachment, so an upload intent or idempotency key that names the retired id
+    cannot bind to a replacement, and a retried create for the retired command returns the `deleted`
+    outcome instead of creating one.
+    """
+
+    id: str
+    account: str
+    program: str
+    command: str
+    deleted_at: datetime
+    confirmation_token: str
+
+    def __post_init__(self):
+        for name in ("id", "account", "command", "confirmation_token"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        object.__setattr__(self, "program", _program(self.program))
+        if not isinstance(self.deleted_at, datetime):
+            raise ValueError("deleted_at must be a datetime")
+        instant = self.deleted_at
+        if instant.utcoffset() is None:
+            instant = instant.replace(tzinfo=timezone.utc)
+        object.__setattr__(self, "deleted_at", instant.astimezone(timezone.utc))
+
+
 class ProjectStore(UsageLedger):
     """Project records are the source of held slots for the bound resolver.
 
@@ -129,19 +238,44 @@ class ProjectStore(UsageLedger):
 
     @abstractmethod
     def by_id(self, account, program, project_id):
-        """Return a record in this scope by id, or None."""
+        """Return a live record in this scope by id, or None; a deleted project reads as None."""
+
+    @abstractmethod
+    def delete_confirmation(self, account, program, project_id):
+        """Preview and bind the current owned snapshot without changing records or capacity."""
+
+    @abstractmethod
+    def delete_project(self, account, program, confirmation, clock):
+        """Commit the owner-confirmed deletion of one live project in scope.
+
+        The tombstone and the slot release happen together under the same lock that reads claim,
+        open and attachment. Refusals return a typed result before any publication and preserve the
+        record; a confirmed retry is stable. Evaluate the composition-bound clock only when a
+        current live confirmation needs a deletion timestamp, after checking committed retries.
+        """
+
+    @abstractmethod
+    def publication_fence(self, account, program, project_id):
+        """Trusted writer context manager yielding a live project, or None after retirement.
+
+        Hold the same lock as deletion for the entire publication and any consumption append.
+        Writers must check the yielded record (and their expected inputs) before effects. This is
+        a composition port for future workers, not a callable request or render implementation.
+        """
 
     @abstractmethod
     def attach_source_if_empty(self, account, program, project_id, source):
         """Atomically attach a source in scope, returning the updated record or None on conflict.
 
-        Repeating the same source is safe. Prepare the immutable record before publication.
+        Repeating the same source is safe. Prepare the immutable record before publication. A
+        deleted project also returns None: the live/tombstone decision is authoritative here.
         """
 
 
 class InMemoryProjects(ProjectStore):
     def __init__(self, projects=(), *, master_history=None):
         self._lock = RLock()
+        self._confirmation_key = secrets.token_bytes(32)
         self._master_history = InMemoryMasterHistory() if master_history is None else master_history
         self._records = {}
         commands = set()
@@ -156,7 +290,13 @@ class InMemoryProjects(ProjectStore):
 
     def _for_scope(self, account, program):
         return tuple(project for project in self._records.values()
-                      if (project.account, project.program) == (account, program))
+                      if isinstance(project, Project)
+                      and (project.account, project.program) == (account, program))
+
+    def _tombstones_for_scope(self, account, program):
+        return tuple(tombstone for tombstone in self._records.values()
+                     if isinstance(tombstone, Tombstone)
+                     and (tombstone.account, tombstone.program) == (account, program))
 
     def projects_held(self, account, program=PROGRAM):
         with self._lock:
@@ -184,6 +324,10 @@ class InMemoryProjects(ProjectStore):
             for existing in self._for_scope(account, program):
                 if existing.command == command:
                     return ClaimResult(REPLAYED, existing)
+            # A retired command never creates a replacement: its tombstone answers the replay.
+            for tombstone in self._tombstones_for_scope(account, program):
+                if tombstone.command == command:
+                    return ClaimResult(DELETED, guidance=DELETE_REPLAYED_GUIDANCE)
 
             decision = resolver.decide(account, "project.create", program=program, at=at)
             if not decision.allowed:
@@ -206,14 +350,73 @@ class InMemoryProjects(ProjectStore):
             return SavedWork(projects, project_allowance, master_allowance)
 
     def by_id(self, account, program, project_id):
+        """A live record in this scope by id, or None; a deleted project reads as None."""
         if not isinstance(project_id, str):
             return None
         program = _program(program)
         with self._lock:
             project = self._records.get(project_id)
-            if project is not None and (project.account, project.program) == (account, program):
+            if isinstance(project, Project) and (project.account, project.program) == (account, program):
                 return project
             return None
+
+    def _confirmation_signature(self, confirmation, nonce):
+        payload = json.dumps((confirmation.account, confirmation.program, confirmation.project_id,
+                              confirmation.contents, confirmation.message, nonce)).encode("utf-8")
+        return hmac.new(self._confirmation_key, payload, hashlib.sha256).hexdigest()
+
+    def _valid_confirmation(self, confirmation):
+        nonce, separator, signature = confirmation.token.partition(".")
+        return bool(separator) and hmac.compare_digest(
+            self._confirmation_signature(confirmation, nonce).encode("ascii"), signature.encode("utf-8"))
+
+    def delete_confirmation(self, account, program, project_id):
+        program = _program(program)
+        with self._lock:
+            project = self.by_id(account, program, project_id)
+            if project is None:
+                raise ProjectError(UNKNOWN_PROJECT, "this project is not available; return to Saved work")
+            preview = DeleteConfirmation(account, program, project.id, _contents_digest(project),
+                                         DELETE_CONFIRMATION_MESSAGE, project)
+            # Stateless binding: preview stores neither working content nor a pending approval.
+            nonce = preview.token
+            return replace(preview, token=nonce + "." + self._confirmation_signature(preview, nonce))
+
+    def delete_project(self, account, program, confirmation, clock):
+        if not isinstance(confirmation, DeleteConfirmation):
+            raise ValueError("a DeleteConfirmation is required")
+        program = _program(program)
+        if confirmation.account != account or confirmation.program != program:
+            raise ProjectError(UNKNOWN_PROJECT, "this project is not available; return to Saved work")
+        with self._lock:
+            record = self._records.get(confirmation.project_id)
+            if isinstance(record, Tombstone):
+                if ((record.account, record.program) == (account, program)
+                        and record.confirmation_token == confirmation.token
+                        and self._valid_confirmation(confirmation)):
+                    # The same confirmed retry: the committed deletion is the stable outcome.
+                    return DeleteResult(DELETED)
+                raise ProjectError(UNKNOWN_PROJECT, "this project is not available; return to Saved work")
+            if not isinstance(record, Project):
+                raise ProjectError(UNKNOWN_PROJECT, "this project is not available; return to Saved work")
+            if (record.account, record.program) != (confirmation.account, confirmation.program):
+                raise ProjectError(UNKNOWN_PROJECT, "this project is not available; return to Saved work")
+            if (not self._valid_confirmation(confirmation)
+                    or _contents_digest(record) != confirmation.contents or confirmation.project != record
+                    or confirmation.message != DELETE_CONFIRMATION_MESSAGE):
+                return DeleteResult(STALE_CONFIRMATION, reason=STALE_CONFIRMATION,
+                                     guidance=DELETE_STALE_GUIDANCE)
+            # Prepare the outcome before the single publication: the tombstone is the record.
+            tombstone = Tombstone(record.id, record.account, record.program,
+                                  record.command, clock(), confirmation.token)
+            result = DeleteResult(DELETED)
+            self._records[record.id] = tombstone
+            return result
+
+    @contextmanager
+    def publication_fence(self, account, program, project_id):
+        with self._lock:
+            yield self.by_id(account, program, project_id)
 
     def attach_source_if_empty(self, account, program, project_id, source):
         if not isinstance(source, str) or not source.strip():
@@ -262,6 +465,35 @@ class Projects:
         if project is None:
             raise ProjectError(UNKNOWN_PROJECT, "this project is not available")
         return project
+
+    def delete_confirmation(self, principal, project_id):
+        """Preview one confirmed deletion: identify the project and explain its effects, without mutation."""
+        try:
+            account = self._authenticated(principal)
+            program = self._admission.program
+            return self._store.delete_confirmation(account, program, project_id)
+        except ProjectError:
+            raise
+        except Exception:
+            raise ProjectError(DELETE_UNAVAILABLE,
+                               "Deletion preview is unavailable. Return to Saved work and retry the preview.") from None
+
+    def delete_project(self, principal, confirmation):
+        """Commit one confirmed deletion of an owned project."""
+        try:
+            account = self._authenticated(principal)
+            program = self._admission.program
+            if not isinstance(confirmation, DeleteConfirmation):
+                return DeleteResult(DENIED, reason=CONFIRMATION_REQUIRED,
+                                    guidance="Preview the project deletion and explicitly confirm it.")
+            return self._store.delete_project(account, program, confirmation, self._clock)
+        except ProjectError:
+            raise
+        except Exception:
+            # A lost adapter reply may follow a commit. Do not claim failure released no slot;
+            # the same confirmation retry resolves against the live record or its tombstone.
+            return DeleteResult(DELETE_UNAVAILABLE, reason=DELETE_UNAVAILABLE,
+                                guidance=DELETE_UNAVAILABLE_GUIDANCE)
 
     def _authenticated(self, principal):
         if isinstance(principal, Principal):
