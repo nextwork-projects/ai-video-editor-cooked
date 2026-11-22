@@ -220,6 +220,67 @@ Timeout values, container/codec/audio acceptance and upload expiry above demonst
 only and require production composition decisions. Local editor auto-start code is not reused.
 These tests verify the callable service; deployed end-to-end upload has not been verified.
 
+### Private style drafts
+
+`style_drafts.py` is story 2.1. `StyleDrafts.submit` takes a trusted `Principal`, a nonempty list
+of distinct traits (`captions`, `pacing`), a nonblank instructions string, and exactly one source:
+`instagram_handle` (a handle, not a URL) or `reference_ids` (3–6 distinct opaque IDs). It rechecks
+paid admission and returns `pending` with an opaque draft ID. Submission never lists, opens or
+analyzes media. The private fixture route only checks already-validated catalog metadata at intake.
+`status(principal, draft_id)` checks identity and owner, environment and program; an authenticated
+non-owner sees the same response as for a missing draft. An owner can still read a draft after
+paid admission lapses. No project, approved style, render permission or usage is created or changed.
+
+Compose a separate `StyleDraftWorker(store, admission, analyzer, instagram=provider)` with the
+same `InMemoryStyleDrafts` instance and admission environment/program. Only a trusted host
+dispatcher calls `worker.pending_ids()` and `worker.run(draft_id)`. A store claim atomically
+moves pending to running; duplicate deliveries do no work. Completed analyses report `complete`,
+`partial` or `failed`, with target, selected and analyzed counts. `analyzed` counts clips that yielded
+at least one requested measurement. Per-reference positions show which measurements succeeded or
+which media could not be opened or validated, without exposing the source identifiers.
+Complete requires a complete listing and all selected traits measured on all target clips. A measured finding that no
+captions were detected counts; missing OCR, unreadable media, and absent measurements do not.
+The API never publishes source IDs, paths, filenames, bytes, raw OCR/transcripts, the brief, or
+provider errors. Public output is measured caption placement, size, line/word count and case, or
+cuts per minute when selected. These draft suggestions never authorize copying footage, audio,
+voice, identity or branding.
+
+- The injected `InstagramProvider` lists normalized records with an opaque string `id`,
+  `media_type` of `VIDEO` or `REEL` for eligible media, and a publication `timestamp` in Unix
+  seconds. The adapter must list enough candidates to cover the latest dated videos, not already
+  choose by engagement. The worker picks up to 12 distinct dated videos newest first, omitting
+  photos, carousels and undated entries. The provider opens media for an ID from that listing
+  using the same scope and handle. No live provider is selected; a missing or unavailable provider
+  fails with safe coverage and suggests the private-reference route where enabled. A listing
+  interrupted after yielding candidates can produce partial coverage, never a complete draft.
+- Private references are a **non-production fixture only**. Inject the same `PrivateReferences`
+  catalog into the API and worker. The catalog must resolve IDs only under the supplied
+  environment/program/account, return validated immutable `style_reference` records with
+  non-rebinding IDs, and enforce
+  that binding again when it opens their bytes. The worker checks the metadata again before
+  requesting each stream. Both API and worker ignore the catalog in production. This is not an
+  upload endpoint and cannot use raw footage or its project/size policy.
+- Both media ports open private, bounded context-managed binary streams. `TeardownAnalysis`
+  requires host configuration for `max_bytes`, a callable `validate_media(path)` that returns
+  `None` only for validated, self-contained video (otherwise raises), and optionally a private
+  `workspace_root`.
+  It stages to a per-job temporary directory, deletes each clip after measurement, and removes
+  the directory on exit. It calls teardown's OCR/look and cut measurement functions without CLI,
+  browser login, editor caches or frame-sheet exports. Caption detection uses OCR without a speech
+  transcript; cuts per minute measure cuts, not speech tempo. This analyzer measures the explicitly
+  selected traits only; it does not interpret or apply the free-text brief. A future creator-facing
+  form must make that distinction clear and confirm the selected traits before submission.
+
+**Production gates:** approve and integrate a hosted provider with explicit authorization, timeouts
+and bounded listing/reads; bind trusted HTTP/session and worker dispatch separately; and use
+durable private draft/job state with atomic claims, recovery for interrupted workers and retention
+and cleanup policy. Approve byte/media policy (including container, codec, duration, frame rate and
+dimensions) and qualify validation and cleanup for each provider. Run analysis in bounded,
+isolated workers with no access to editor credentials or unrelated storage, and enforce CPU,
+memory, disk, runtime and subprocess limits outside these callable fixtures. In-memory claims do not
+recover a process crash, and temporary-directory cleanup alone does not guarantee crash cleanup.
+Live hosted provider access and production reference upload are not verified or enabled here.
+
 ## What is deliberately absent
 
 No HTTP server, no database, no ORM, no queue, and no UI. The architecture defers the web framework,
@@ -331,8 +392,10 @@ Run this from the repository root:
     python3 hosted/access.py demo
     python3 hosted/admission.py demo
     python3 -m unittest -v hosted.test_projects
-    python3 -m unittest -v hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests
-    python3 -m hosted.test_uploads --require-media
+     python3 -m unittest -v hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests
+     python3 -m hosted.test_uploads --require-media
+     python3 -m unittest -v hosted.test_style_drafts
+     python3 -m unittest discover -s hosted -p 'test_*.py'
 
 The first upload suite uses only the standard library, real admission and project stores, and
 private filesystem staging. Its exact-size tests use sparse filesystem writes to avoid allocating
@@ -342,3 +405,5 @@ invalid, audio-only, corrupted, rejected-container and rejected-codec media, plu
 and probe/decode timeouts. `--require-media` fails if either tool is absent rather than skipping;
 CI runs it on every supported media-equipped OS. Ordinary unittest discovery skips only the
 real-media class when tools are unavailable. The minimum Python 3.9 CI job runs the stdlib checks.
+The style-draft suite exercises the callable API and worker with private fixture providers and
+isolates optional OCR and video tools while verifying calls to the existing teardown functions.
