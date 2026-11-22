@@ -281,6 +281,27 @@ memory, disk, runtime and subprocess limits outside these callable fixtures. In-
 recover a process crash, and temporary-directory cleanup alone does not guarantee crash cleanup.
 Live hosted provider access and production reference upload are not verified or enabled here.
 
+### Style analysis review
+
+Story 2.2 extends the same callable service; it does not add a new transport or style catalog.
+`status` identifies a reviewable result as `kind="style_proposal"` and returns the typed guidance,
+coverage, per-reference measurement flags and an opaque `version`.
+
+- `correct(principal, draft_id, version=version, captions=..., pacing=...)` accepts one or both
+  of `CaptionGuidance` and `PacingGuidance` for already measured traits. Omitted values stay
+  unchanged. A change publishes a new, unapproved version and lists the modified traits in
+  `corrected_traits`. These are creator overrides, not new measurements. Coverage is unchanged
+  and the worker does not reopen references or select a new set of videos.
+- `approve(principal, draft_id, version=version)` explicitly approves that result against its
+  privately recorded reference set. Repeating approval of the current version is idempotent.
+  Both commands are owner-scoped and reject a stale version; the client must reload the current
+  proposal before trying again.
+
+`saved` and `selectable` remain false even after approval. Story 2.3 owns the named save and selection
+flow. Partial results with measured guidance are reviewable in these fixtures; production policy
+for incomplete coverage is still open. A production adapter must preserve the atomic version check
+and approval binding in durable, account-scoped storage and only expose the public projection.
+
 ## What is deliberately absent
 
 No HTTP server, no database, no ORM, no queue, and no UI. The architecture defers the web framework,
@@ -392,10 +413,9 @@ Run this from the repository root:
     python3 hosted/access.py demo
     python3 hosted/admission.py demo
     python3 -m unittest -v hosted.test_projects
-     python3 -m unittest -v hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests
-     python3 -m hosted.test_uploads --require-media
-     python3 -m unittest -v hosted.test_style_drafts
-     python3 -m unittest discover -s hosted -p 'test_*.py'
+    python3 -m unittest -v hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests
+    python3 -m hosted.test_uploads --require-media
+    python3 -m unittest -v hosted.test_style_drafts hosted.test_style_review
 
 The first upload suite uses only the standard library, real admission and project stores, and
 private filesystem staging. Its exact-size tests use sparse filesystem writes to avoid allocating

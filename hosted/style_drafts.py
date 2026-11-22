@@ -1,8 +1,8 @@
-"""Callable private style-draft intake/status and a separately composed host worker."""
+"""Callable private style-draft intake/review and a separately composed host worker."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from importlib import import_module
 import re
@@ -21,7 +21,7 @@ STYLE_REFERENCE = "style_reference"
 INSTAGRAM_TARGET = 12
 _HANDLE = re.compile(r"[a-zA-Z0-9_](?:[a-zA-Z0-9_.]{0,28}[a-zA-Z0-9_])?")
 _REFERENCE_ID = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}")
-_DRAFT_ID = re.compile(r"[0-9a-f]{32}")
+_TOKEN = re.compile(r"[0-9a-f]{32}")
 
 
 @dataclass(frozen=True)
@@ -96,10 +96,22 @@ class DraftStatus:
     reason: str | None = None
     guidance: str | None = None
     references: tuple[ReferenceCoverage, ...] = ()
+    version: str | None = None
+    approved: bool = False
+    corrected_traits: tuple[str, ...] = ()
+    saved: bool = field(default=False, init=False)
+    selectable: bool = field(default=False, init=False)
+
+    @property
+    def kind(self):
+        if self.draft is not None:
+            return "style_proposal"
+        return "style_draft" if self.draft_id is not None else None
 
     def to_dict(self):
         """The public status, omitting guidance for unmeasured or unrequested traits."""
         payload = asdict(self)
+        payload["kind"] = self.kind
         if payload["draft"] is not None:
             payload["draft"] = {trait: value for trait, value in payload["draft"].items() if value is not None}
         return payload
@@ -123,7 +135,8 @@ class _Job:
         coverage = kwargs.pop("coverage", None)
         if coverage is None:
             coverage = self.coverage()
-        return DraftStatus(outcome, self.id, self.kind, coverage, **kwargs)
+        version = secrets.token_hex(16) if kwargs.get("draft") is not None else None
+        return DraftStatus(outcome, self.id, self.kind, coverage, version=version, **kwargs)
 
     def coverage(self, selected=0, captions=(), pacing=()):
         return Coverage(self.target, selected, len(set(captions) | set(pacing)),
@@ -138,53 +151,132 @@ class _Job:
                      for index in range(selected))
 
 
+@dataclass(frozen=True)
+class _ReferenceSet:
+    """The exact ordered selection used for analysis, never part of the public status."""
+    kind: str
+    ids: tuple[str, ...]
+    handle: str | None = None
+
+
+@dataclass(frozen=True)
+class _DraftRecord:
+    scope: DraftScope
+    view: DraftStatus
+    reference_set: _ReferenceSet | None = None
+
+
 class InMemoryStyleDrafts:
-    """Process-local queue/store. Only the host exposes inventory, claim or completion."""
+    """Process-local queue/store. Review and worker transitions share one lock."""
 
     def __init__(self):
         self._jobs = {}
-        self._statuses = {}
+        self._records = {}
         self._lock = Lock()
 
     def add(self, job):
         with self._lock:
-            if job.id in self._statuses:
+            if job.id in self._records:
                 raise ValueError("draft id already exists")
             pending = job.status("pending")
             self._jobs[job.id] = job
-            self._statuses[job.id] = (job.scope, pending)
+            self._records[job.id] = _DraftRecord(job.scope, pending)
             return pending
 
     def status(self, scope, draft_id):
         with self._lock:
-            found = self._statuses.get(draft_id)
-            return found[1] if found is not None and found[0] == scope else None
+            found = self._records.get(draft_id)
+            return found.view if found is not None and found.scope == scope else None
 
     def pending_ids(self, environment, program):
         with self._lock:
-            return tuple(id_ for id_, (scope, view) in self._statuses.items()
-                         if (scope.environment, scope.program) == (environment, program) and view.outcome == "pending")
+            return tuple(id_ for id_, record in self._records.items()
+                         if (record.scope.environment, record.scope.program) == (environment, program)
+                         and record.view.outcome == "pending")
 
     def claim(self, environment, program, draft_id):
         with self._lock:
-            found = self._statuses.get(draft_id)
-            if (found is None or (found[0].environment, found[0].program) != (environment, program)
-                    or found[1].outcome != "pending"):
+            found = self._records.get(draft_id)
+            if (found is None or (found.scope.environment, found.scope.program) != (environment, program)
+                    or found.view.outcome != "pending"):
                 return None
             job = self._jobs[draft_id]
-            self._statuses[draft_id] = (job.scope, replace(found[1], outcome="running"))
+            self._records[draft_id] = replace(found, view=replace(found.view, outcome="running"))
             return job
 
-    def finish(self, job, result):
+    def finish(self, job, result, reference_set):
         with self._lock:
-            if self._jobs.get(job.id) is not job or self._statuses[job.id][1].outcome != "running":
+            found = self._records.get(job.id)
+            if found is None or self._jobs.get(job.id) is not job or found.view.outcome != "running":
                 raise ValueError("only the current claim can finish a draft")
-            self._statuses[job.id] = (job.scope, result)
-            del self._jobs[job.id]  # terminal status does not need briefs or source identifiers
+            if result.draft is not None:
+                if reference_set is None or reference_set.kind != job.kind or not reference_set.ids:
+                    raise ValueError("a proposal must be bound to its selected references")
+            else:
+                reference_set = None
+            self._records[job.id] = replace(found, view=result, reference_set=reference_set)
+            del self._jobs[job.id]  # only the selected reference binding survives, not the brief
+
+    def review(self, scope, draft_id, version, *, correction=None):
+        """Compare and mutate the scoped current result atomically, preserving its reference binding."""
+        with self._lock:
+            found = self._records.get(draft_id)
+            if found is None or found.scope != scope:
+                return _unknown_draft()
+            view = found.view
+            if view.outcome not in ("complete", "partial") or view.draft is None or found.reference_set is None:
+                return _denied("not_reviewable", "There is no measured style proposal to review yet.")
+            if type(version) is not str or not _TOKEN.fullmatch(version):
+                return _denied("invalid_version", "Provide the version of the style proposal you reviewed.")
+            if version != view.version:
+                return _denied("stale_version", "Review the current style proposal before taking this action.")
+            if correction is None:
+                updated = replace(view, approved=True)
+            else:
+                try:
+                    correction = _copy_correction(correction)
+                except (ValueError, TypeError, OverflowError, AttributeError):
+                    return _denied("invalid_correction", "Provide adjusted caption or pacing settings.")
+                changes = {}
+                for trait in TRAITS:
+                    requested = getattr(correction, trait)
+                    if requested is None:
+                        continue
+                    current = getattr(view.draft, trait)
+                    if current is None:
+                        return _denied("unmeasured_trait", "Only measured traits can be corrected.")
+                    if requested != current:
+                        changes[trait] = requested
+                if not changes:
+                    return _denied("unchanged_correction", "Change at least one measured setting to revise the proposal.")
+                corrected = tuple(trait for trait in TRAITS if trait in changes or trait in view.corrected_traits)
+                updated = replace(view, version=secrets.token_hex(16), approved=False, corrected_traits=corrected,
+                                  draft=replace(view.draft, **changes))
+            self._records[draft_id] = replace(found, view=updated)
+            return updated
 
 
 def _denied(reason, guidance):
     return DraftStatus("denied", reason=reason, guidance=guidance)
+
+
+def _unknown_draft():
+    return _denied("unknown_draft", "This draft is not available.")
+
+
+def _copy_correction(correction):
+    captions, pacing = correction.captions, correction.pacing
+    if (captions is None and pacing is None
+            or captions is not None and type(captions) is not CaptionGuidance
+            or pacing is not None and type(pacing) is not PacingGuidance):
+        raise ValueError("expected a typed guidance correction")
+    # Copy and revalidate values before retaining them in the store.
+    captions = replace(captions) if captions is not None else None
+    pacing = replace(pacing) if pacing is not None else None
+    if captions is not None and captions.present and (
+            captions.words_per_caption.bit_length() > 53 or captions.lines.bit_length() > 53):
+        raise ValueError("caption counts must fit in a JSON safe integer")
+    return DraftGuidance(captions, pacing)
 
 
 def _reference(port, scope, reference_id):
@@ -205,6 +297,13 @@ class StyleDrafts:
 
     def _scope(self, account):
         return DraftScope(self._environment, self._program, account)
+
+    def _account_scope(self, principal):
+        if (not isinstance(principal, Principal) or type(principal.account) is not str
+                or type(principal.address) is not str):
+            return None
+        account = self._admission.accounts.by_id(principal.account)
+        return self._scope(account.id) if account is not None and account.address == principal.address else None
 
     def submit(self, principal, *, traits, instructions, instagram_handle=None, reference_ids=None):
         try:
@@ -256,14 +355,34 @@ class StyleDrafts:
 
     def status(self, principal, draft_id):
         try:
-            account = self._admission.accounts.by_id(principal.account) if isinstance(principal, Principal) else None
-            if account is None or account.address != principal.address:
+            scope = self._account_scope(principal)
+            if scope is None:
                 return _denied("no_identity_context", "Sign in to see a style draft.")
-            status = (self._store.status(self._scope(account.id), draft_id)
-                      if type(draft_id) is str and _DRAFT_ID.fullmatch(draft_id) else None)
-            return status if status is not None else _denied("unknown_draft", "This draft is not available.")
+            status = (self._store.status(scope, draft_id)
+                      if type(draft_id) is str and _TOKEN.fullmatch(draft_id) else None)
+            return status if status is not None else _unknown_draft()
         except Exception:
             return _denied("draft_unavailable", "Retry when the draft service is available.")
+
+    def _review(self, principal, draft_id, version, *, correction=None):
+        try:
+            scope = self._account_scope(principal)
+            if scope is None:
+                return _denied("no_identity_context", "Sign in to review your style proposal.")
+            if type(draft_id) is not str or not _TOKEN.fullmatch(draft_id):
+                return _unknown_draft()
+            return self._store.review(scope, draft_id, version, correction=correction)
+        except Exception:
+            return _denied("draft_unavailable", "Retry when the draft service is available.")
+
+    def approve(self, principal, draft_id, *, version):
+        """Approve only the exact current proposal. Approval does not save a named style."""
+        return self._review(principal, draft_id, version)
+
+    def correct(self, principal, draft_id, *, version, captions: CaptionGuidance | None = None,
+                pacing: PacingGuidance | None = None):
+        """Apply typed creator overrides without re-analyzing references or changing measured coverage."""
+        return self._review(principal, draft_id, version, correction=DraftGuidance(captions, pacing))
 
 
 class StyleDraftWorker:
@@ -281,12 +400,16 @@ class StyleDraftWorker:
 
     def run(self, draft_id):
         """Claim once and process; return False if somebody else owns it or it isn't pending."""
-        if type(draft_id) is not str or not _DRAFT_ID.fullmatch(draft_id):
+        if type(draft_id) is not str or not _TOKEN.fullmatch(draft_id):
             return False
         job = self._store.claim(self._environment, self._program, draft_id)
         if job is None:
             return False
-        self._store.finish(job, self._process(job))
+        try:
+            sources, listing_complete, reference_set = self._sources(job)
+        except (Exception, SystemExit):
+            sources, listing_complete, reference_set = None, False, None
+        self._store.finish(job, self._process(job, sources, listing_complete), reference_set)
         return True
 
     def _open_reference(self, scope, ref_id):
@@ -295,7 +418,8 @@ class StyleDraftWorker:
     def _sources(self, job):
         if job.kind == STYLE_REFERENCE and self._references is not None:
             # Resolve again at read time; stale grants to private media never authorize opening it.
-            return tuple(partial(self._open_reference, job.scope, id_) for id_ in job.reference_ids), True
+            sources = tuple(partial(self._open_reference, job.scope, id_) for id_ in job.reference_ids)
+            return sources, True, _ReferenceSet(job.kind, job.reference_ids)
         if job.kind == INSTAGRAM and self._instagram is not None:
             videos, listing_complete = [], True
             cutoff = time()
@@ -308,10 +432,11 @@ class StyleDraftWorker:
             except Exception:
                 listing_complete = False
             select = import_module(f"{TEARDOWN}.fetch").recent_ig_videos
-            sources = tuple(partial(self._instagram.open_media, job.scope, job.handle, row["id"])
-                            for row in select(videos, job.target))
-            return (sources if sources or listing_complete else None), listing_complete
-        return None, False
+            ids = tuple(row["id"] for row in select(videos, job.target))
+            sources = tuple(partial(self._instagram.open_media, job.scope, job.handle, id_) for id_ in ids)
+            return (sources if sources or listing_complete else None), listing_complete, _ReferenceSet(
+                job.kind, ids, job.handle)
+        return None, False, None
 
     def _next_step(self, job):
         if job.kind == INSTAGRAM:
@@ -328,11 +453,7 @@ class StyleDraftWorker:
             return None, ()
         return guide, tuple(set(indices))
 
-    def _process(self, job):
-        try:
-            sources, listing_complete = self._sources(job)
-        except (Exception, SystemExit):
-            sources, listing_complete = None, False
+    def _process(self, job, sources, listing_complete):
         if sources is None:
             return job.status("failed", reason="source_unavailable", guidance=self._next_step(job))
         if not sources:
