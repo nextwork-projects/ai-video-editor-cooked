@@ -1,0 +1,67 @@
+{
+  "date": "2026-11-21",
+  "scope": "current local-client source observations only; no rendered/hosted acceptance",
+  "files": [
+    {
+      "path": "plugins/ai-editor/lib/ai_editor/home.html",
+      "sha256": "e2a701d36e49c6ce279d5a2f0eaedbbfae7e72e00f8674692ba19972b05ffdde",
+      "matches": {
+        "identity": [
+          6,
+          2523,
+          2732,
+          2741,
+          2883
+        ],
+        "local_setup": [
+          1209,
+          2275,
+          2287,
+          2355,
+          2889
+        ],
+        "local_agent": [
+          1744,
+          2155,
+          2163
+        ],
+        "self_update": [
+          2697,
+          2700
+        ],
+        "donation": [
+          2731,
+          2732,
+          2733,
+          2739
+        ]
+      }
+    },
+    {
+      "path": "plugins/ai-editor/lib/ai_editor/review.html",
+      "sha256": "c5cf14042d3eca5f470feca8b7a3f8faf040293e359eaf8e08cc4cf3c407f8c4",
+      "matches": {
+        "identity": [
+          2,
+          1291
+        ],
+        "local_setup": [
+          1062
+        ],
+        "local_agent": [
+          94,
+          1097,
+          1108,
+          1114,
+          1170,
+          1954
+        ],
+        "self_update": [
+          1086,
+          1090
+        ],
+        "donation": []
+      }
+    }
+  ]
+}

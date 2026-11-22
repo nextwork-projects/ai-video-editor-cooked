@@ -1,0 +1,30 @@
+{
+  "image_id": "sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df",
+  "user": "65534:65534",
+  "host_config": {
+    "ReadonlyRootfs": true,
+    "NetworkMode": "none",
+    "Memory": 1073741824,
+    "MemorySwap": 1073741824,
+    "NanoCpus": 2000000000,
+    "PidsLimit": 128,
+    "CapDrop": [
+      "ALL"
+    ],
+    "SecurityOpt": [
+      "no-new-privileges:true"
+    ],
+    "Privileged": false,
+    "Tmpfs": {
+      "/tmp": "rw,nosuid,nodev,noexec,size=128m,mode=1777"
+    }
+  },
+  "mounts": [
+    {
+      "Type": "bind",
+      "Source": "/private/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/opencode/kembar-launch-01-3ee7317f1b07-st32ollz/snapshot",
+      "Destination": "/workspace",
+      "RW": false
+    }
+  ]
+}

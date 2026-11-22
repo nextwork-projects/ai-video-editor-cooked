@@ -1,0 +1,106 @@
+"""The shell's source inventory: Kembar identity and no inherited creator-facing controls.
+
+These are source assertions, not rendered acceptance. `evidence/launch-02` records the browser check;
+this suite prevents a future change from quietly reintroducing the removed surfaces.
+"""
+if __name__ == "__main__":
+    raise SystemExit("run this suite with: python3 -m unittest -v hosted.test_web")
+
+import re
+import unittest
+
+from .web import PAGE_TITLES, ROOT, STATIC, render
+
+BANNED = {
+    "upstream brand": ("cooked",),
+    "donation": ("donate", "donation", "stripe", "support us", "buy me"),
+    "install or update": ("install", "self-update", "check for updates", "upgrade"),
+    "terminal or agent": ("terminal", "claude", "nextwork", "command line"),
+    "provider keys": ("api key", "api-key", "apikey", "provider key", "two free keys"),
+    "local setup": ("setup guide", "local machine", "desktop app", "download the app"),
+    "social and extras": ("zernio", "trial reel", "trial-reel", "auto-post", "product video"),
+    "upstream waitlist": ("buttondown",),
+}
+
+
+def sources():
+    for path in sorted(ROOT.rglob("*")):
+        if path.suffix in (".html", ".css", ".js") and path.is_file():
+            yield path
+
+
+class SourceInventoryTests(unittest.TestCase):
+    def test_no_inherited_creator_facing_controls(self):
+        for path in sources():
+            text = path.read_text(encoding="utf-8").lower()
+            for category, words in BANNED.items():
+                for word in words:
+                    self.assertNotIn(word, text, f"{category}: {word!r} in {path.name}")
+
+    def test_titles_never_rewrite_the_brand(self):
+        script = (STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("document.title", script)
+        self.assertNotIn("cooked", script.lower())
+        for title in PAGE_TITLES.values():
+            self.assertTrue(title.endswith("· kembar."), title)
+
+    def test_no_inline_script_or_style(self):
+        for name in ("layout.html",):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertNotIn("<script>", text)
+            self.assertNotIn("<style", text)
+        for path in (ROOT / "pages").glob("*.html"):
+            text = path.read_text(encoding="utf-8")
+            self.assertNotIn("<script", text)
+            self.assertNotIn("<style", text)
+
+    def test_no_external_urls_in_served_pages(self):
+        for page in PAGE_TITLES:
+            text = render(page, signed_in=True)
+            self.assertIsNone(re.search(r"(?:src|href)=\"https?://", text), page)
+
+    def test_every_rendered_page_has_the_identity_and_a_single_h1(self):
+        for page in PAGE_TITLES:
+            for signed_in in (False, True):
+                text = render(page, signed_in=signed_in)
+                self.assertIn('<html lang="en">', text)
+                self.assertEqual(text.count("<h1"), 1, page)
+                self.assertIn('href="/brand/favicon.svg"', text)
+                self.assertIn('src="/brand/lockup-dark.svg"', text)
+                self.assertIn('alt="kembar"', text)
+                self.assertEqual(text.count('id="sign-out"'), 1 if signed_in else 0)
+
+    def test_form_controls_are_labelled_and_announced(self):
+        for name in ("access.html", "work.html", "project.html", "references.html"):
+            text = (ROOT / "pages" / name).read_text(encoding="utf-8")
+            for field in re.finditer(r"<(input|textarea)[^>]*id=\"([^\"]+)\"", text):
+                identifier = field.group(2)
+                self.assertIn(f'for="{identifier}"', text, f"{name}: {identifier}")
+            for live in ("access-status", "selection-status", "traits-status"):
+                match = re.search(rf'<[^>]*id="{live}"[^>]*>', text)
+                if match:
+                    self.assertIn("aria-live", match.group(0), f"{name}: {live}")
+            self.assertIn("aria-live", text, name)
+
+    def test_brand_assets_are_the_supplied_files(self):
+        brand = ROOT.parents[1] / "brand"
+        for name in ("lockup-dark.svg", "lockup-light.svg", "favicon.svg"):
+            path = brand / name
+            self.assertTrue(path.is_file(), name)
+            self.assertIn("<svg", path.read_text(encoding="utf-8").lower())
+
+    def test_reference_page_does_not_promise_analysis(self):
+        page = (ROOT / "pages" / "references.html").read_text(encoding="utf-8")
+        script = (STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn("Analysis is not connected", page)
+        self.assertNotIn("Run analysis", page + script)
+        self.assertNotIn("<button", page)
+        self.assertIn("Nothing was uploaded", script)
+        self.assertIn("not saved in this build", script)
+
+    def test_work_page_has_real_loading_and_dialog_states(self):
+        page = (ROOT / "pages" / "work.html").read_text(encoding="utf-8")
+        self.assertIn("Checking your access", page)
+        self.assertIn('aria-live="polite"', page)
+        self.assertIn("<dialog", page)
+        self.assertIn("Delete project", page)

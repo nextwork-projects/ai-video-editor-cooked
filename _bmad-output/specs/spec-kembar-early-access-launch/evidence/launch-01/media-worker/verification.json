@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-22",
+  "head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "candidate_sources": {
+    "Dockerfile": {
+      "sha256": "88301234950fdcff67a7d415c469d9791763b4381bfddb1900c98f0ce283bdd6",
+      "bytes": 1937
+    },
+    "README.md": {
+      "sha256": "d62a4234ae91208bb71d04790c5781c4d45eecb0b56be30fa62454eada11a0a4",
+      "bytes": 6005
+    },
+    "common.py": {
+      "sha256": "0a86d9d8c13b47ad3e9e8a851466d2207f2c5515a509d05e2494713449331d69",
+      "bytes": 9764
+    },
+    "prepare_context.py": {
+      "sha256": "b15232e54779d8b8feb54bd01b5aec75b1c356113fa5e61add00263b36932eed",
+      "bytes": 3245
+    },
+    "provision.py": {
+      "sha256": "bfc0f0a4ffd008365d9c6c32ce69c855fcde0e803121c12d1eca823bb88cc30a",
+      "bytes": 9710
+    },
+    "render-smoke.mjs": {
+      "sha256": "a9b149f2fe204b76654ac0b8a66ed0ab94909591712a75c90279d19ba2a85859",
+      "bytes": 1063
+    },
+    "synthetic.jsx": {
+      "sha256": "4d53b8c5cd0697d2346399ee3318246bc26df46b60a8b8d7ebf39819d5fce524",
+      "bytes": 538
+    },
+    "test_media_worker.py": {
+      "sha256": "96aef50477346b39061f0b525ba7209f09f794cb5a16cf9e553538fcef5bcce4",
+      "bytes": 15120
+    },
+    "transcribe_task.py": {
+      "sha256": "bc78ba9a2852b63763c130a441f7f5e0b93af581ab824dd9bae4e4a360b82145",
+      "bytes": 1569
+    },
+    "worker.py": {
+      "sha256": "4807c19d37d88148308889b7271ee767860cb88f02a1291d386fbdb376ed40ca",
+      "bytes": 11424
+    }
+  },
+  "checks": {
+    "spike_tests": 24,
+    "fixture_tests": 24,
+    "hosted_contracts": 70,
+    "real_media_tests": 10,
+    "cut": "ok",
+    "plugin_findings": 217,
+    "image_id": "sha256:54e013fa249e2b4a8f66a40e47ff7c148ac804973fe5bbde7e21c2bbd6fe3739",
+    "image_size_bytes": 3715596145,
+    "worker_sources_match_worktree": true,
+    "runs_ok": true,
+    "negatives_closed": true,
+    "source_unchanged": true,
+    "containers_all_removed": true,
+    "single_json_line_everywhere": true,
+    "transcript_dirs_removed": true,
+    "fixture_digest_committed": false
+  },
+  "not_qualified": [
+    "hosted cut/style/master flow",
+    "browser 2 GB upload",
+    "durability",
+    "commercial terms",
+    "production sizing/cost",
+    "owner editorial acceptance",
+    "reference/style analysis"
+  ]
+}

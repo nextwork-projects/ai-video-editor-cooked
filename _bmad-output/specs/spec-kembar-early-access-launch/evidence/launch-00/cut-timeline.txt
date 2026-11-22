@@ -1,0 +1,4 @@
+1 place(s) where one word held more speech: 1 heard again
+1 place(s) where one word held more speech: 0 heard again, 1 marked in transcript.txt
+1 place(s) where one word held more speech: 0 heard again
+all ok

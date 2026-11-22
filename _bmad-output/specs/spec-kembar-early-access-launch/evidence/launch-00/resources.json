@@ -1,0 +1,69 @@
+{
+  "date": "2026-11-21",
+  "scope": "local read-only inventory; no cached models or credentials consumed",
+  "python": {
+    "system": "3.15.0",
+    "editor": "3.12.15",
+    "executable": "/Users/bryyzxm/.ai-video-editor/venv/bin/python"
+  },
+  "installed_modules": {
+    "faster-whisper": "1.2.1",
+    "ctranslate2": "4.8.2",
+    "numpy": "2.5.3",
+    "Pillow": "12.3.0",
+    "opencv-python": null,
+    "torch": null
+  },
+  "tools": {
+    "ffmpeg": {
+      "available": true,
+      "version": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
+    },
+    "ffprobe": {
+      "available": true,
+      "version": "ffprobe version 9.0.2 Copyright (c) 2007-2026 the FFmpeg developers"
+    },
+    "node": {
+      "available": true,
+      "version": "v24.20.0"
+    },
+    "npm": {
+      "available": true,
+      "version": "11.19.0"
+    },
+    "docker": {
+      "available": true,
+      "version": "Docker version 29.8.2, build 7fc2dff"
+    },
+    "uv": {
+      "available": true,
+      "version": "uv 0.12.15 (d35f1f270 2026-09-15 aarch64-apple-darwin)"
+    }
+  },
+  "resources": {
+    "docker_engine": {
+      "reachable": false,
+      "exit_code": 1,
+      "reason": "local Docker socket unavailable"
+    },
+    "checkout_renderer_dependencies": {
+      "present": false,
+      "fresh_worker_evidence": false
+    },
+    "local_editor_renderer_dependencies": {
+      "present": true,
+      "fresh_worker_evidence": false
+    },
+    "local_speech_tool": {
+      "present": true,
+      "fresh_worker_evidence": false
+    },
+    "free_disk_bytes": 242656985088
+  },
+  "unqualified": [
+    "deployed browser-to-private-storage path",
+    "fresh Linux worker image",
+    "production model/runtime terms",
+    "provider region, budget and resource authorization"
+  ]
+}

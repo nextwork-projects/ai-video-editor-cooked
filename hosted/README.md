@@ -2,6 +2,15 @@
 
 The hosted application's domain core and callable services.
 
+## Local hosted foundation (LAUNCH-02)
+
+`config.py`, `persistence/`, `api/` and `web/` compose these cores behind a local Kembar shell:
+SQLite adapters for the ports, an explicit fail-closed configuration, a documented JSON API and four
+pages (access, saved work, one project, reference coverage). It is a development/staging foundation,
+not production readiness: production startup is refused until LAUNCH-03 adds the real waitlist and
+mail adapters. See [api/README.md](api/README.md) for configuration, routes, operator commands and
+the checks.
+
 ## What is here
 
 `entitlements.py` is story 1.1: project capacity and master-render allowance as effective-dated,
@@ -222,12 +231,13 @@ These tests verify the callable service; deployed end-to-end upload has not been
 
 ## What is deliberately absent
 
-No HTTP server, no database, no ORM, no queue, and no UI. The architecture defers the web framework,
-database, queue, storage, identity, mail provider and worker host to an end-to-end spike, so choosing
-any of them here would pre-empt that decision with no evidence. `access.py` creates the account entity
-and issues sessions, but it is not a sign-in service: there is no HTTP endpoint, no mail client, no
-waitlist provider client and no session policy. Account identifiers are opaque values this core mints;
-stories 1.3 to 1.6 resolve every project, media and ownership check from them.
+There is no ORM, no queue, no production object store, no mail provider, no waitlist provider client,
+no payment provider client, no session policy and no worker host. The local foundation added in
+LAUNCH-02 (`api/`, `persistence/`, `web/`) is a single-process SQLite server for development and
+staging; it is not a deployed SaaS and refuses to start in production. `access.py` creates the account
+entity and issues sessions, but it is not a production sign-in service: the local adapter has no mail
+provider, no waitlist provider client and no agreed session policy. Account identifiers are opaque
+values this core mints; stories 1.3 to 1.6 resolve every project, media and ownership check from them.
 
 Link expiry is the one access term decided so far, and the caller decides it: `request` takes a `ttl`
 and the CLI takes `--ttl-minutes`. Session lifetime and rotation, sign-out, recovery and rate limits

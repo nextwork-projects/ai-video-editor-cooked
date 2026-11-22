@@ -1,0 +1,389 @@
+"""Stdlib HTTP adapter for the hosted application. Loopback development/staging only.
+
+    python3 -m hosted.api.http serve --host 127.0.0.1 --port 8787
+
+The adapter does four things and nothing else: it maps a documented route to an `Application`
+operation, resolves the session cookie to a trusted `Principal`, enforces same-origin JSON requests,
+and sets conservative response headers. It does not evaluate entitlements, admission or ownership;
+those stay in the callable cores.
+
+Security boundaries are explicit and narrow:
+
+* Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` when the configured origin is https.
+* A POST must carry an `Origin` equal to this server's origin and a JSON content type. There is no
+  token in a URL except the one-time sign-in link fragment, which the browser never sends to the
+  server.
+* Request logging records the method and path only: no query string, header, body, token or address.
+* Unexpected exceptions return a generic error and record nothing but the exception type.
+
+This is not production infrastructure: TLS, a reverse proxy, rate limits, durable multi-process
+locking, and real mail delivery remain open (LAUNCH-03/D-04, D-02).
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import re
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+from ..config import Config, ConfigError
+from ..web import PAGES, asset, render
+from .app import Application, ApiError, BRAND_ASSETS, Composition, SESSION_COOKIE
+
+JSON_LIMIT = 16 * 1024
+MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+}
+CSP = ("default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; "
+       "img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+ASSET_NAMES = ("app.css", "app.js")
+PROJECT_ROUTE = re.compile(r"^/work/([0-9a-f]{32})$")
+DELETE_PREVIEW = re.compile(r"^/api/work/([0-9a-f]{32})/delete-preview$")
+DELETE_PROJECT = re.compile(r"^/api/work/([0-9a-f]{32})/delete$")
+
+
+class Refused(Exception):
+    def __init__(self, status, code, message="", *, headers=None):
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.message = message
+        self.headers = headers or {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "kembar-hosted-shell"
+    sys_version = ""
+
+    @property
+    def app(self):
+        return self.server.app
+
+    def log_message(self, fmt, *args):
+        # Method and path only: never query strings, headers, tokens, addresses or bodies.
+        path = urlsplit(self.path).path if isinstance(self.path, str) else "-"
+        print(f"kembar {self.command} {path}", file=sys.stderr)
+
+    # ------------------------------------------------------------------ helpers
+    def _send(self, status, body=b"", *, content_type="application/octet-stream", headers=None,
+              length=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body) if length is None else length))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", CSP)
+        for name, value in (headers or {}).items():
+            self.send_header(name, str(value))
+        self.end_headers()
+        if body and self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, status, payload, headers=None):
+        body = json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("utf-8") + b"\n"
+        self._send(status, body, content_type="application/json; charset=utf-8", headers=headers)
+
+    def _html(self, page, *, status=200):
+        body = render(page, signed_in=self._principal() is not None).encode("utf-8")
+        self._send(status, body, content_type="text/html; charset=utf-8")
+
+    def _redirect(self, location, headers=None):
+        self._send(303, b"", headers={"Location": location, **(headers or {})})
+
+    def _error(self, error):
+        payload = {"error": error.code}
+        if error.message:
+            payload["message"] = error.message
+        self._json(error.status, payload, headers=error.headers)
+
+    def _host_allowed(self):
+        host = self.headers.get("Host", "")
+        return host in self.server.allowed_hosts
+
+    def _origin_ok(self):
+        expected = self.app.origin
+        if not expected:
+            return False
+        return self.headers.get("Origin") == expected
+
+    def _cookie(self):
+        header = self.headers.get("Cookie")
+        if not header:
+            return None
+        for part in header.split(";"):
+            name, separator, value = part.strip().partition("=")
+            if separator and name == SESSION_COOKIE:
+                return value
+        return None
+
+    def _principal(self):
+        return self.app.principal_for(self._cookie())
+
+    def _read_json(self):
+        content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if content_type != "application/json":
+            raise Refused(415, "invalid_request", "A JSON request is required.")
+        length = self.headers.get("Content-Length")
+        if length is None or not length.isdigit():
+            raise Refused(411, "invalid_request", "A request length is required.")
+        try:
+            length = int(length)
+        except ValueError:
+            raise Refused(400, "invalid_request", "A valid request length is required.") from None
+        if length > JSON_LIMIT:
+            raise Refused(413, "invalid_request", "That request is too large.")
+        raw = self.rfile.read(length)
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise Refused(400, "invalid_request", "A JSON object is required.") from None
+        if not isinstance(payload, dict):
+            raise Refused(400, "invalid_request", "A JSON object is required.")
+        return payload
+
+    def _session_cookie(self, session_id):
+        tail = "; Path=/; HttpOnly; SameSite=Lax" + ("; Secure" if self.app.config.secure_cookies else "")
+        return f"{SESSION_COOKIE}={session_id}{tail}"
+
+    def _expired_cookie(self):
+        tail = "; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" + (
+            "; Secure" if self.app.config.secure_cookies else "")
+        return f"{SESSION_COOKIE}={tail}"
+
+    def _require_principal(self):
+        principal = self._principal()
+        if principal is None:
+            raise Refused(401, "not_signed_in", "Sign in to continue.")
+        return principal
+
+    def _readiness_allowed(self):
+        token = self.app.config.readiness_token
+        if token is None:
+            return True
+        header = self.headers.get("Authorization", "")
+        scheme, _, presented = header.partition(" ")
+        return (scheme.lower() == "bearer"
+                and hmac.compare_digest(presented.strip().encode("utf-8"), token.encode("utf-8")))
+
+    # --------------------------------------------------------------------- GET
+    def do_GET(self):
+        if not self._host_allowed():
+            self._error(Refused(403, "request_forbidden", "This host is not allowed."))
+            return
+        path = urlsplit(self.path).path
+        try:
+            if path == "/":
+                self._redirect("/work" if self._principal() is not None else "/access")
+                return
+            if path in ("/access", "/work", "/references"):
+                page = {"/access": "access", "/work": "work", "/references": "references"}[path]
+                if page != "access" and self._principal() is None:
+                    self._redirect("/access")
+                    return
+                self._html(page)
+                return
+            if PROJECT_ROUTE.match(path):
+                if self._principal() is None:
+                    self._redirect("/access")
+                    return
+                self._html("project")
+                return
+            if path.startswith("/assets/"):
+                name = path[len("/assets/"):]
+                if name not in ASSET_NAMES:
+                    raise Refused(404, "not_found")
+                suffix = "." + name.rsplit(".", 1)[-1]
+                self._send(200, asset(name), content_type=MIME[suffix])
+                return
+            if path.startswith("/brand/"):
+                name = path[len("/brand/"):]
+                if name not in BRAND_ASSETS:
+                    raise Refused(404, "not_found")
+                brand = self.server.brand_root / name
+                if not brand.is_file():
+                    raise Refused(404, "not_found")
+                self._send(200, brand.read_bytes(), content_type=MIME[".svg"])
+                return
+            if path == "/api/health":
+                self._json(200, {"status": "ok", "service": "kembar-hosted-shell"})
+                return
+            if path == "/api/readiness":
+                if not self._readiness_allowed():
+                    raise Refused(401, "not_authorized")
+                self._json(200, self.app.readiness())
+                return
+            if path == "/api/session":
+                self._json(200, self.app.session_state(self._principal()))
+                return
+            if path in ("/api/work", "/api/references"):
+                if path == "/api/references":
+                    self._require_principal()
+                    self._json(200, self.app.references())
+                    return
+                principal = self._require_principal()
+                self._json(200, self.app.saved_work(principal))
+                return
+            match = re.match(r"^/api/work/([0-9a-f]{32})$", path)
+            if match:
+                principal = self._require_principal()
+                self._json(200, self.app.open_project(principal, match.group(1)))
+                return
+            raise Refused(404, "not_found")
+        except ApiError as error:
+            self._json(error.status, error.to_dict())
+        except Refused as refused:
+            self._error(refused)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as error:  # noqa: BLE001 - never leak request data or a traceback
+            print(f"kembar error {type(error).__name__}", file=sys.stderr)
+            self._json(500, {"error": "server_error", "message": "The request could not be completed."})
+
+    # -------------------------------------------------------------------- POST
+    def do_POST(self):
+        if not self._host_allowed():
+            self._error(Refused(403, "request_forbidden", "This host is not allowed."))
+            return
+        path = urlsplit(self.path).path
+        try:
+            if not self._origin_ok():
+                raise Refused(403, "request_forbidden", "This request is not from the application.")
+            payload = self._read_json()
+            if path == "/api/access/request":
+                self._json(200, self.app.request_link(payload.get("email")))
+                return
+            if path == "/api/access/verify":
+                principal = self.app.verify(payload.get("token"))
+                self._json(200, {"authenticated": True},
+                           headers={"Set-Cookie": self._session_cookie(principal.session)})
+                return
+            if path == "/api/access/signout":
+                self.app.sign_out(self._cookie())
+                self._json(200, {"authenticated": False},
+                           headers={"Set-Cookie": self._expired_cookie()})
+                return
+            if path == "/api/work":
+                principal = self._require_principal()
+                self._json(200, self.app.claim(principal, payload.get("command")))
+                return
+            match = DELETE_PREVIEW.match(path)
+            if match:
+                principal = self._require_principal()
+                self._json(200, self.app.delete_preview(principal, match.group(1)))
+                return
+            match = DELETE_PROJECT.match(path)
+            if match:
+                principal = self._require_principal()
+                self._json(200, self.app.delete_project(
+                    principal, match.group(1), payload.get("contents"), payload.get("token")))
+                return
+            raise Refused(404, "not_found")
+        except ApiError as error:
+            self._json(error.status, error.to_dict())
+        except Refused as refused:
+            self._error(refused)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as error:  # noqa: BLE001
+            print(f"kembar error {type(error).__name__}", file=sys.stderr)
+            self._json(500, {"error": "server_error", "message": "The request could not be completed."})
+
+    def do_PUT(self):
+        self._error(Refused(405, "method_not_allowed", "This route accepts GET or POST."))
+
+    do_DELETE = do_PUT
+    do_PATCH = do_PUT
+
+
+class KembarServer:
+    """A bound loopback server around one composed application."""
+
+    def __init__(self, composition, *, host="127.0.0.1", port=0):
+        self.composition = composition
+        self.application = Application(composition)
+        self.application.origin = composition.config.origin
+        self._httpd = ThreadingHTTPServer((host, port), Handler)
+        self._httpd.daemon_threads = True
+        self._httpd.app = self.application
+        self._httpd.brand_root = (PAGES.parents[2] / "brand")
+        self._started = False
+        actual_host, actual_port = self._httpd.server_address[:2]
+        if self.application.origin is None:
+            display = "127.0.0.1" if actual_host in ("0.0.0.0", "::") else actual_host
+            self.application.origin = f"http://{display}:{actual_port}"
+        origin = urlsplit(self.application.origin)
+        allowed = {f"{origin.hostname}:{actual_port}"}
+        allowed.update({f"127.0.0.1:{actual_port}", f"localhost:{actual_port}", f"[::1]:{actual_port}"})
+        if origin.netloc:
+            allowed.add(origin.netloc)
+        self._httpd.allowed_hosts = frozenset(allowed)
+
+    @property
+    def url(self):
+        return self.application.origin
+
+    def start(self):
+        import threading
+        self._thread = threading.Thread(target=self._httpd.serve_forever, name="kembar-http", daemon=True)
+        self._thread.start()
+        self._started = True
+        return self
+
+    def serve_forever(self):
+        self._httpd.serve_forever()
+
+    def close(self):
+        if self._started:
+            self._httpd.shutdown()
+            self._started = False
+        self._httpd.server_close()
+        self.composition.close()
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python3 -m hosted.api.http")
+    parser.add_argument("command", choices=("serve", "readiness"), nargs="?", default="serve")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8787)
+    args = parser.parse_args(argv)
+    try:
+        config = Config.from_env()
+    except ConfigError as error:
+        print(json.dumps({"ok": False, "error": error.message, "names": list(error.names)}))
+        return 1
+    composition = Composition.build(config)
+    server = KembarServer(composition, host=args.host, port=args.port)
+    if args.command == "readiness":
+        try:
+            print(json.dumps(server.application.readiness(), indent=2, sort_keys=True, ensure_ascii=True))
+        finally:
+            server.close()
+        return 0
+    print(f"kembar hosted shell listening on {server.url}", flush=True)
+    print("press Ctrl+C to stop", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

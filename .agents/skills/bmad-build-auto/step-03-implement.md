@@ -27,7 +27,7 @@ Substitute the runtime placeholders (e.g. `{spec_file}`) into the implementation
 
 {workflow.implementation_handoff}
 
-Invoke the subagent **synchronously** and wait for it to return in this same turn — do not background/detach it (`run_in_background`) or end your turn to await a notification (see workflow.md → Subagents). Resume at "Verify" only after it returns. If the platform allows, keep the subagent available for re-engagement after it returns — step-04 may send it review fixes.
+Launch the subagent per workflow.md → Subagents. On a host with blocking calls, invoke it and wait for it to return in this same turn. On a background-only host (OpenCode), launch it, end the turn, and continue at "Verify" only once its `<subagent>` message arrives — do not poll for it. Either way, keep the subagent's sessionID available for re-engagement after it returns — step-04 may send it review fixes.
 
 **Path formatting rule:** Any markdown links written into `{spec_file}` must use paths relative to `{spec_file}`'s directory so they are clickable in VS Code. Any file paths displayed in terminal/conversation output must use CWD-relative format with `:line` notation (e.g., `src/path/file.ts:42`) for terminal clickability. No leading `/` in either case.
 

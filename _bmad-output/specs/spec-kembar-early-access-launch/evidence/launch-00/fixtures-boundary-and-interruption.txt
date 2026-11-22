@@ -1,0 +1,9 @@
+COMMAND: ["/Users/bryyzxm/.ai-video-editor/venv/bin/python", "-m", "unittest", "-v", "hosted.test_uploads.UploadTests.test_decimal_boundary_streams_use_server_read_bytes", "hosted.test_uploads.UploadTests.test_exact_completion_and_read_errors_never_attach"]
+EXIT: 0
+test_decimal_boundary_streams_use_server_read_bytes (hosted.test_uploads.UploadTests.test_decimal_boundary_streams_use_server_read_bytes) ... ok
+test_exact_completion_and_read_errors_never_attach (hosted.test_uploads.UploadTests.test_exact_completion_and_read_errors_never_attach) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.062s
+
+OK

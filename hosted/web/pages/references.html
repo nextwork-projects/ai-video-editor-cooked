@@ -1,0 +1,58 @@
+<header class="page-head">
+  <div>
+    <h1>References</h1>
+    <p class="lede">Check a reference selection against the agreed limits and see what is actually available.</p>
+  </div>
+</header>
+
+<div class="notice emphasis" role="note" id="analysis-note">
+  <h2>Analysis is not connected</h2>
+  <p id="analysis-message">Reference analysis and style proposals are not connected in this build.</p>
+</div>
+
+<div id="references-status" class="status" role="status" aria-live="polite">Loading the reference limits…</div>
+
+<div class="reference-grid" id="reference-grid" hidden>
+  <section class="panel" aria-labelledby="upload-title">
+    <h2 id="upload-title">Choose reference videos</h2>
+    <p id="upload-requested" class="meta">3–6 videos</p>
+    <p class="field-note">Selection only: this build checks the count and size. It does not upload, analyse or keep the files.</p>
+    <div class="field">
+      <label for="reference-files">Choose 3–6 reference videos</label>
+      <input id="reference-files" type="file" accept="video/*" multiple
+             aria-describedby="reference-note">
+      <p class="field-note" id="reference-note">Files stay in this browser. Nothing is uploaded or kept.</p>
+    </div>
+    <p id="selection-status" class="status" role="status" aria-live="polite"></p>
+    <ul id="selection-list" class="file-list"></ul>
+
+    <div class="field">
+      <label for="trait-instructions">What should the style take from these references?</label>
+      <textarea id="trait-instructions" rows="4"
+                placeholder="Captions and pacing. Don't copy the creator's music or transitions."
+                aria-describedby="trait-note"></textarea>
+      <p class="field-note" id="trait-note">Trait instructions are not saved in this build.</p>
+    </div>
+
+    <p class="status" id="traits-status" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="panel" aria-labelledby="instagram-title">
+    <h2 id="instagram-title">Latest Instagram videos</h2>
+    <p id="instagram-requested" class="meta">10–15 latest videos from one account</p>
+    <p class="route-state"><span class="badge off">Not connected</span></p>
+    <p id="instagram-note" class="field-note">Needs the retrieval provider and account authorization. Neither is set up in this build.</p>
+  </section>
+</div>
+
+<section class="panel" aria-labelledby="coverage-title" id="coverage-panel" hidden>
+  <h2 id="coverage-title">Actual coverage</h2>
+  <table class="coverage">
+    <caption>What this page can and cannot confirm right now</caption>
+    <thead>
+      <tr><th scope="col">Step</th><th scope="col">Actual</th><th scope="col">Status</th></tr>
+    </thead>
+    <tbody id="coverage-rows"></tbody>
+  </table>
+  <p class="field-note" id="coverage-note"></p>
+</section>

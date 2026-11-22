@@ -1,0 +1,39 @@
+{
+  "date": "2026-11-21",
+  "head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "original_source_hash_changes": [
+    "_bmad-output/specs/spec-kembar-early-access-launch/START-HERE.md"
+  ],
+  "expected_original_source_changes": [
+    "_bmad-output/specs/spec-kembar-early-access-launch/START-HERE.md"
+  ],
+  "original_handoff_body_preserved": true,
+  "other_six_original_sources_preserved": true,
+  "broken_new_document_links": [],
+  "untracked_whitespace_check": {
+    "command": "git diff --no-index --check -- /dev/null <each scoped untracked file>",
+    "files_checked": 44,
+    "findings": []
+  },
+  "generated_media_in_git_worktree": [],
+  "tracked_changes": [
+    "tests/demos.sh"
+  ],
+  "runner_registration_only": true,
+  "plugin_closeout_exit": 1,
+  "plugin_failure_set_identical": true,
+  "plugin_failure_count": 217,
+  "final_tested_source_sha256": {
+    "tests/launch_fixtures.py": "bf955cd4a44abd007084e15a859e9ef1b87fba532bc1e8ca7ca1565c61664229",
+    "tests/test_launch_fixtures.py": "eb4d8218fd6713c76d81c1a1719017bea68f4bda306f7004918976a92afe09ec",
+    "tests/demos.sh": "b6ef26f1222003f8d1013682f8d39a3dbc580f741d26a93ac61cc008d876589f"
+  },
+  "sources_match_final_test_fingerprints": true,
+  "landing": {
+    "head": "467a0742f55cead3119edbee8818306a45f49c49",
+    "worktree_clean": true,
+    "unchanged_from_entry": true
+  },
+  "worktree_status": "worktree-status-final.txt",
+  "scope": "Local diagnostics complete; LAUNCH-00 acceptance inputs and LAUNCH-01 remain gated. No production changes."
+}

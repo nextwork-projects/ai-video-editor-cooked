@@ -1,0 +1,17 @@
+{
+  "date": "2026-11-21",
+  "scope": "presence checks only; no VM, application or daemon started",
+  "container_tools": {
+    "colima": false,
+    "limactl": false,
+    "orb": false,
+    "podman": false,
+    "container": false
+  },
+  "container_applications": {
+    "Docker.app": true,
+    "OrbStack.app": false,
+    "Podman Desktop.app": false
+  },
+  "caution": "Installed software is not proof of available/authorized staging resources or successful worker execution."
+}

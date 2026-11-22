@@ -1,0 +1,21 @@
+COMMAND: ["/Users/bryyzxm/.ai-video-editor/venv/bin/python", "tests/launch_fixtures.py", "generate", "/private/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/opencode/launch-00-fixtures-verified-9ddpuk6r/pack", "--speech"]
+EXIT: 0
+{
+  "manifest": "/private/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/opencode/launch-00-fixtures-verified-9ddpuk6r/pack/manifest.json",
+  "files": 11,
+  "speech": {
+    "en": {
+      "status": "generated",
+      "voice": "Samantha (English (US))",
+      "executable": "/usr/bin/say",
+      "language_verified_by_asr": false
+    },
+    "id": {
+      "status": "generated",
+      "voice": "Damayanti (Indonesian (Indonesia))",
+      "executable": "/usr/bin/say",
+      "language_verified_by_asr": false
+    }
+  },
+  "scope": "Private local diagnostic testing only; not customer or public media."
+}

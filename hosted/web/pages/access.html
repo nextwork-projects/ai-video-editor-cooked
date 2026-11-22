@@ -1,0 +1,22 @@
+<section class="panel narrow" aria-labelledby="access-title">
+  <h1 id="access-title">Your next edit starts here.</h1>
+  <p class="lede">Sign in with the email address you joined the early-access list with. We send a one-time link; no password is needed.</p>
+
+  <form id="request-form" novalidate>
+    <div class="field">
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" inputmode="email" autocomplete="email"
+             spellcheck="false" required aria-describedby="email-note">
+      <p class="field-note" id="email-note">Use the same address you registered with.</p>
+    </div>
+    <button class="primary" type="submit" id="request-button">Send sign-in link</button>
+  </form>
+
+  <div id="access-status" class="status" role="status" aria-live="polite"></div>
+
+  <section id="link-state" class="panel inset" hidden aria-labelledby="link-title">
+    <h2 id="link-title">Opening your link</h2>
+    <p id="link-message">Checking this sign-in link…</p>
+    <button class="secondary" type="button" id="link-retry" hidden>Use the form again</button>
+  </section>
+</section>

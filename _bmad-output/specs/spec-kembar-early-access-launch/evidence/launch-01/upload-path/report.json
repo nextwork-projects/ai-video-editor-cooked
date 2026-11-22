@@ -1,0 +1,145 @@
+{
+  "date": "2026-11-22",
+  "baseline_commit": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "browser": "Playwright MCP Chromium on this machine, loopback only",
+  "server": "hosted/spikes/upload_path/server.py (stdlib, 127.0.0.1, no cloud, no deployment)",
+  "server_config": {
+    "ttl_minutes": 15,
+    "port_a": 18480,
+    "port_b": 18481,
+    "fault_drop_at_b": 600000000
+  },
+  "media": {
+    "files": [
+      {
+        "role": "exact_boundary",
+        "bytes": 2000000000,
+        "sha256": "88aa78006a3267f445b92736d87b4067df74d6ad5344d02c8d9c8d6ebc782b1f",
+        "evidence": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "codec_type": "video",
+              "width": 1080,
+              "height": 1920
+            },
+            {
+              "codec_name": "aac",
+              "codec_type": "audio"
+            }
+          ],
+          "format": {
+            "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+            "duration": "6.000000",
+            "size": "2000000000"
+          }
+        }
+      },
+      {
+        "role": "one_byte_over",
+        "bytes": 2000000001,
+        "sha256": "a4c70351c3cbbbc31e72cd3aec0818c490d0455cccdb76427808f7951fbf45dc",
+        "evidence": {
+          "streams": [
+            {
+              "codec_name": "h264",
+              "codec_type": "video",
+              "width": 1080,
+              "height": 1920
+            },
+            {
+              "codec_name": "aac",
+              "codec_type": "audio"
+            }
+          ],
+          "format": {
+            "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+            "duration": "6.000000",
+            "size": "2000000001"
+          }
+        }
+      }
+    ],
+    "policy": {
+      "containers": [
+        "mov"
+      ],
+      "video_codecs": [
+        "h264"
+      ],
+      "audio_codecs": [
+        "aac"
+      ],
+      "require_audio": true
+    },
+    "validator": "FFmpegValidator accepted both files at build time (manifest evidence per file)"
+  },
+  "runs": [
+    {
+      "run": "exact boundary, uninterrupted",
+      "port": 18480,
+      "fault_drop_at": null,
+      "put_requests": 120,
+      "first_put_start": 0,
+      "last_put_end": 1999999999,
+      "fault_lines": [],
+      "resumed_at": null,
+      "objects": [
+        {
+          "bytes": 2000000000,
+          "mode": "0o400",
+          "sha256": "88aa78006a3267f445b92736d87b4067df74d6ad5344d02c8d9c8d6ebc782b1f"
+        }
+      ],
+      "transport_files": 0,
+      "complete_requests": 2
+    },
+    {
+      "run": "exact boundary, connection dropped mid-transfer",
+      "port": 18481,
+      "fault_drop_at": 600000000,
+      "put_requests": 121,
+      "first_put_start": 0,
+      "last_put_end": 1999999999,
+      "fault_lines": [
+        "upload-path FAULT dropped_at=600834048"
+      ],
+      "resumed_at": 587202560,
+      "objects": [
+        {
+          "bytes": 2000000000,
+          "mode": "0o400",
+          "sha256": "88aa78006a3267f445b92736d87b4067df74d6ad5344d02c8d9c8d6ebc782b1f"
+        }
+      ],
+      "transport_files": 0,
+      "complete_requests": 2
+    }
+  ],
+  "client_refusal": {
+    "file_bytes": 2000000001,
+    "observed": "page refused before start: \"That file is too large.\""
+  },
+  "server_refusal": {
+    "declared_bytes": 2000000000,
+    "range": "0-2000000000",
+    "status": 413,
+    "code": "file_too_large",
+    "session_status": "rejected",
+    "object_id": null,
+    "received_bytes": 0
+  },
+  "complete_replay": {
+    "observed": "one completion per accepted upload in these runs; the replay path is covered by the stdlib tests, not observed here"
+  },
+  "not_qualified": [
+    "provider choice",
+    "TLS",
+    "durable sessions across restart",
+    "multi-tenant authorization",
+    "production media policy",
+    "retention and erasure",
+    "validation at production scale",
+    "deployment"
+  ]
+}

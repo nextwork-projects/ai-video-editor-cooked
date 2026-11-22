@@ -1,0 +1,18 @@
+test_claimed_speech_without_files_and_unrecorded_files_are_rejected (test_launch_fixtures.MediaEvidenceTests.test_claimed_speech_without_files_and_unrecorded_files_are_rejected) ... ok
+test_digest_tamper_is_rejected (test_launch_fixtures.MediaEvidenceTests.test_digest_tamper_is_rejected) ... ok
+test_manifest_rights_provenance_and_existing_size_test_scope (test_launch_fixtures.MediaEvidenceTests.test_manifest_rights_provenance_and_existing_size_test_scope) ... ok
+test_manifest_unsafe_paths_and_symlinked_media_are_rejected (test_launch_fixtures.MediaEvidenceTests.test_manifest_unsafe_paths_and_symlinked_media_are_rejected) ... ok
+test_missing_speech_tools_keep_required_pack_and_mark_unavailable (test_launch_fixtures.MediaEvidenceTests.test_missing_speech_tools_keep_required_pack_and_mark_unavailable) ... ok
+test_pack_digests_probe_decode_audio_and_original_scripts (test_launch_fixtures.MediaEvidenceTests.test_pack_digests_probe_decode_audio_and_original_scripts) ... ok
+test_recorded_media_evidence_tamper_is_rejected (test_launch_fixtures.MediaEvidenceTests.test_recorded_media_evidence_tamper_is_rejected) ... ok
+test_speech_failure_is_explicit_and_not_replaced_with_transcripts (test_launch_fixtures.MediaEvidenceTests.test_speech_failure_is_explicit_and_not_replaced_with_transcripts) ... ok
+test_dangling_destination_symlink_is_not_replaced (test_launch_fixtures.OutputSafetyTests.test_dangling_destination_symlink_is_not_replaced) ... ok
+test_git_worktree_and_symlinked_git_parent_refused (test_launch_fixtures.OutputSafetyTests.test_git_worktree_and_symlinked_git_parent_refused) ... ok
+test_missing_tools_fail_without_network_or_destination (test_launch_fixtures.OutputSafetyTests.test_missing_tools_fail_without_network_or_destination) ... ok
+test_occupied_destination_refuses_before_tools_and_preserves_contents (test_launch_fixtures.OutputSafetyTests.test_occupied_destination_refuses_before_tools_and_preserves_contents) ... ok
+test_voice_parser_preserves_multiword_voice_names (test_launch_fixtures.OutputSafetyTests.test_voice_parser_preserves_multiword_voice_names) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 2.977s
+
+OK

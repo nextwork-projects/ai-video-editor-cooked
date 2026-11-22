@@ -1,0 +1,15 @@
+test_audio_optional_and_no_duration_policy (__main__.RealMediaTests.test_audio_optional_and_no_duration_policy) ... ok
+test_configured_video_upload_decodes_and_reopens (__main__.RealMediaTests.test_configured_video_upload_decodes_and_reopens) ... ok
+test_cover_art_is_supplemental_and_cannot_replace_real_video (__main__.RealMediaTests.test_cover_art_is_supplemental_and_cannot_replace_real_video) ... ok
+test_disallowed_secondary_video_and_audio_codecs (__main__.RealMediaTests.test_disallowed_secondary_video_and_audio_codecs) ... ok
+test_indirect_manifest_is_rejected_without_secondary_file_access (__main__.RealMediaTests.test_indirect_manifest_is_rejected_without_secondary_file_access) ... ok
+test_invalid_audio_only_unsupported_codec_container_and_required_audio (__main__.RealMediaTests.test_invalid_audio_only_unsupported_codec_container_and_required_audio) ... ok
+test_late_corruption_requires_decoding_beyond_first_frame (__main__.RealMediaTests.test_late_corruption_requires_decoding_beyond_first_frame) ... ok
+test_missing_tools_and_probe_or_decode_timeout_fail_closed (__main__.RealMediaTests.test_missing_tools_and_probe_or_decode_timeout_fail_closed) ... ok
+test_probe_metadata_is_insufficient_without_actual_decode (__main__.RealMediaTests.test_probe_metadata_is_insufficient_without_actual_decode) ... ok
+test_required_audio_must_contain_decodable_samples (__main__.RealMediaTests.test_required_audio_must_contain_decodable_samples) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.040s
+
+OK

@@ -1,0 +1,137 @@
+# hosted API and Kembar shell
+
+A local foundation around the existing hosted cores: configuration, a SQLite persistence layer, a
+small JSON API and four server-rendered pages. It is a **development/staging foundation**, not
+production readiness. Production cannot start: `hosted.config` refuses it until LAUNCH-03 supplies the
+real waitlist and mail adapters, and no payment, object storage or worker contract exists yet.
+
+The stack was chosen for local verification only: Python standard library, SQLite and static
+HTML/CSS/JS. No cloud resource, provider, region or spend is implied, and D-02 remains open.
+
+## Run it
+
+```sh
+export KEMBAR_ENV=development
+export KEMBAR_STATE_DIR=/private/path/kembar-state
+export KEMBAR_CONFIRMATION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export KEMBAR_LINK_TTL_MINUTES=15
+export KEMBAR_WAITLIST_FILE=/private/path/waitlist.json   # a 0600 JSON array of addresses
+
+python3 -m hosted.api.http serve --host 127.0.0.1 --port 8787
+```
+
+`KEMBAR_STATE_DIR` is created `0700` if missing and must be owned by you. The SQLite file and the
+local mailbox outbox live there; both are private runtime files, never repository content.
+`KEMBAR_ORIGIN` is optional in development (the bound `http://127.0.0.1:<port>` is used) and required,
+with `https`, in staging. `KEMBAR_READINESS_TOKEN` protects `/api/readiness` when set and is required
+in production.
+
+## Sign in locally
+
+There is no mail provider, so the sign-in link goes to an owner-only outbox instead:
+
+```sh
+python3 -m hosted.mailbox --state-dir "$KEMBAR_STATE_DIR" --latest
+```
+
+Open the printed link in the same browser. Then record one controlled test grant for the verified
+account, which stands in for LAUNCH-03's real activation:
+
+```sh
+python3 -m hosted.admin grant --address creator@example.invalid --event-id local-1
+python3 -m hosted.admin status
+```
+
+A test grant is refused in production by the core, by name. No price, plan, expiry or payment is
+created by this command.
+
+## Routes
+
+Pages (server-rendered, same-origin JavaScript):
+
+| Route | Purpose |
+| --- | --- |
+| `/access` | Sign-in request and one-time link handling |
+| `/work` | Saved work: admission state, allowances, project list, deletion preview/confirm |
+| `/work/<id>` | One project record |
+| `/references` | Reference selection check and actual coverage; analysis is **not connected** |
+| `/assets/*`, `/brand/*` | The shared stylesheet/script and the supplied brand SVGs |
+
+API (JSON, `no-store`):
+
+| Method and path | Auth | Result |
+| --- | --- | --- |
+| `GET /api/health` | none | liveness only |
+| `GET /api/readiness` | token if configured | checks, schema versions, blockers; no secrets or paths |
+| `POST /api/access/request` | same origin | `link_sent` with expiry, or `eligibility_denied`; never a token |
+| `POST /api/access/verify` | same origin | sets the session cookie; one generic failure for bad links |
+| `POST /api/access/signout` | optional session | revokes that session row and expires the cookie |
+| `GET /api/session` | optional | `authenticated` and the admission decision |
+| `GET /api/work` | session | project collection, project allowance, master allowance |
+| `POST /api/work` | session | `{command}` idempotency key; `created`, `replayed`, `denied` |
+| `GET /api/work/<id>` | session | one owned project, or `404` for missing/foreign/deleted |
+| `POST /api/work/<id>/delete-preview` | session | project identity, contents digest, consequence text, signed token |
+| `POST /api/work/<id>/delete` | session | `{contents, token}`; `deleted`, `stale_confirmation`, `delete_unavailable` |
+| `GET /api/references` | session | reference routes, limits, disclosure; analysis `connected: false` |
+
+Errors are `{"error": "<code>", "message": "...", "guidance": "..."}` with a truthful status. A
+request without the exact `Origin`, without `Content-Type: application/json`, or over 16 KiB is
+refused before any operation. `POST` is the only mutating method; unknown routes are `404`.
+
+## Persistence
+
+`hosted/persistence/sqlite.py` binds the existing ports to one SQLite database:
+
+| Port | Table |
+| --- | --- |
+| `PolicyStore` | `policy_records` |
+| `UsageLedger` / master history | `projects`, `master_consumptions` |
+| `Accounts`, `Links`, `Sessions` | `accounts`, `links`, `sessions` |
+| `Grants`, `EventLog` | `grants`, `events` |
+| `ProjectStore` | `projects`, `project_tombstones` |
+
+Migrations are files in `hosted/persistence/migrations/`, applied in one transaction and recorded in
+`schema_migrations`; `GET /api/readiness` reports the applied set. Project creation, deletion and
+attachment run under one re-entrant transaction, because the entitlement resolver reads held slots
+back through the same store. A confirmed deletion inserts the tombstone and removes the live row in
+the same transaction, so the slot is released while master history is untouched; the deleted command
+can never create a replacement.
+
+The deletion confirmation is signed with `KEMBAR_CONFIRMATION_SECRET`, so a preview still validates
+after a restart. That key is a runtime secret: keep it stable for a state directory and out of Git.
+
+Single-process SQLite with one connection is deliberate for this package. Multi-process locking and
+the production database remain part of D-02. Upload intents are not bound to this database yet: the
+browser media intake is LAUNCH-04, and the upload service still uses its in-memory adapter.
+
+## Readiness
+
+`GET /api/readiness` reports `ready` for this local foundation when the database answers, the schema
+is current, a program policy exists, the waitlist is non-empty, the brand assets are present and the
+mail outbox directory exists. It always reports `production_ready: false` and names the missing
+adapters. Missing critical configuration fails at startup instead: unknown environment, short secret,
+absent waitlist, wrong file mode, bad origin or a production request.
+
+## Security boundaries and open gates
+
+* Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` on an https origin. Sessions live in
+  the database and are revoked on sign-out; lifetime, rotation and rate limits are D-04/LAUNCH-03.
+* Every request must carry an allowed `Host`; cross-origin and non-JSON writes are refused.
+* The request log records method and path only. No query string, header, body, token or address is
+  logged, and the API never returns a sign-in token.
+* No creator route exposes installation, update, terminal/agent, provider-key, donation or local
+  setup controls, and no endpoint exists for them. `hosted/test_web.py` and `hosted/test_api.py`
+  assert both facts.
+* Local mail delivery, the landing waitlist, payment, retention/erasure, TLS, the production database
+  and the media intake/worker contract are not implemented here. They remain LAUNCH-03 onward.
+* This adapter binds plain HTTP on a loopback address. A staging run needs a TLS terminator in front
+  of it; otherwise `Secure` cookies will not be stored and the configured `https` origin will not
+  match. Nothing here was run as staging.
+* One process, one SQLite connection, a thread per request: correct for local verification, not a
+  capacity or availability claim. Session rate limits and request quotas are D-04/LAUNCH-03.
+
+## Checks
+
+```sh
+python3 -m unittest -v hosted.test_config hosted.test_persistence hosted.test_api hosted.test_web
+```

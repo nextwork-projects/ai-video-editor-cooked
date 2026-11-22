@@ -1,0 +1,13 @@
+{
+  "date": "2026-11-22",
+  "fixture_id": "fixture-e977ade79cec",
+  "docker_source_access_exit_code": 0,
+  "source_unchanged": true,
+  "private_output_mode_ok": true,
+  "container_checks": {
+    "hash_matches": true,
+    "bytes_match": true,
+    "input_mount_readonly": true,
+    "uid": 501
+  }
+}

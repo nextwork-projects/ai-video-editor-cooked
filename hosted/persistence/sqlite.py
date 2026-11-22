@@ -1,0 +1,585 @@
+"""SQLite adapters for the hosted ports, with one re-entrant transaction boundary.
+
+The callable cores in `hosted/*.py` define the contracts; this module binds them to a real database
+file so accounts, sessions, projects, tombstone fences, grants and policy survive a restart. It adds
+no product rule of its own.
+
+Three properties matter and are tested in `hosted/test_persistence.py`:
+
+* The project store's transaction is re-entrant, because the bound entitlement resolver reads held
+  slots back through the same store while the lock is held. One lock, one connection and a depth
+  counter keep that true.
+* Deletion moves the live row to `project_tombstones` in the same transaction, so the slot is
+  released and the command replay is answered by the tombstone, never by a replacement.
+* The deletion-confirmation key comes from configuration, not from process memory, so a confirmation
+  still validates after a restart. It is a stable HMAC key over account, program, project, displayed
+  contents, message and nonce; it is not an approval record.
+
+Every write is one explicit `BEGIN IMMEDIATE` transaction. Reads outside a transaction use the same
+lock, so a caller never observes a half-applied write. This is a single-process adapter: the chosen
+production database and multi-process locking remain part of D-02.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from threading import RLock
+
+from ..access import Account, Accounts, LinkRecord, Links, Session, Sessions
+from ..admission import EventLog, EventRecord, Grant, GrantEvent, Grants
+from ..entitlements import MasterConsumption, PolicyRecord, PolicyStore, PROGRAM
+from ..projects import (
+    CREATED, DELETED, DENIED, REPLAYED, STALE_CONFIRMATION, UNKNOWN_PROJECT,
+    DELETE_CONFIRMATION_MESSAGE, DELETE_REPLAYED_GUIDANCE, DELETE_STALE_GUIDANCE,
+    ClaimResult, DeleteConfirmation, DeleteResult, NewProject, Project, ProjectError,
+    ProjectStore, SavedWork, Tombstone, _contents_digest,
+)
+
+MIGRATIONS = Path(__file__).resolve().parent / "migrations"
+SCHEMA_VERSION = "001_initial"
+
+
+def _iso(value):
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _moment(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("a stored instant is required")
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    instant = datetime.fromisoformat(text)
+    return instant.replace(tzinfo=timezone.utc) if instant.tzinfo is None else instant.astimezone(timezone.utc)
+
+
+def _statements(source):
+    """Split a migration into complete statements without `executescript` (which would commit).
+
+    Line comments are removed first: a semicolon inside a comment is not a statement boundary.
+    """
+    lines = [line for line in source.splitlines(keepends=True)
+             if not line.lstrip().startswith("--")]
+    buffer = ""
+    for line in lines:
+        buffer += line
+        while sqlite3.complete_statement(buffer):
+            statement, buffer = buffer.split(";", 1)
+            if statement.strip():
+                yield statement + ";"
+    if buffer.strip():
+        raise ValueError("the migration ends with an incomplete statement")
+
+
+class Database:
+    """One connection, one re-entrant write lock, explicit transactions."""
+
+    def __init__(self, path, *, timeout=10.0):
+        self.path = Path(path)
+        self._lock = RLock()
+        self._depth = 0
+        self._connection = sqlite3.connect(str(self.path), timeout=timeout,
+                                           isolation_level=None, check_same_thread=False)
+        self._connection.row_factory = sqlite3.Row
+        with self._lock:
+            self._connection.execute("PRAGMA journal_mode=WAL")
+            self._connection.execute("PRAGMA foreign_keys=ON")
+            self._connection.execute("PRAGMA busy_timeout=10000")
+
+    @contextmanager
+    def transaction(self):
+        with self._lock:
+            if self._depth:
+                # Join the outer transaction: the resolver reads through the same store.
+                self._depth += 1
+                try:
+                    yield self._connection
+                finally:
+                    self._depth -= 1
+                return
+            self._connection.execute("BEGIN IMMEDIATE")
+            self._depth = 1
+            try:
+                yield self._connection
+            except BaseException:
+                self._depth = 0
+                self._connection.execute("ROLLBACK")
+                raise
+            else:
+                self._depth = 0
+                self._connection.execute("COMMIT")
+
+    def migrate(self):
+        """Apply pending migrations once, in order, inside one transaction."""
+        with self.transaction() as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
+            applied = {row[0] for row in connection.execute("SELECT version FROM schema_migrations")}
+            for path in sorted(MIGRATIONS.glob("*.sql")):
+                version = path.stem
+                if version in applied:
+                    continue
+                for statement in _statements(path.read_text(encoding="utf-8")):
+                    connection.execute(statement)
+                connection.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                                   (version, _iso(datetime.now(timezone.utc))))
+
+    def migrations(self):
+        with self._lock:
+            return tuple(row[0] for row in self._connection.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"))
+
+    def check(self):
+        """A cheap real read for readiness. Raises sqlite3.Error when the file is unusable."""
+        with self._lock:
+            self._connection.execute("SELECT 1 FROM schema_migrations LIMIT 1").fetchone()
+            self._connection.execute("SELECT count(*) FROM accounts").fetchone()
+
+    def close(self):
+        with self._lock:
+            self._connection.close()
+
+
+class SqlitePolicyStore(PolicyStore):
+    def __init__(self, database):
+        self.db = database
+
+    def add(self, record):
+        if not isinstance(record, PolicyRecord):
+            raise TypeError(f"expected a PolicyRecord, got {type(record).__name__}")
+        with self.db.transaction() as connection:
+            try:
+                connection.execute(
+                    "INSERT INTO policy_records "
+                    "(version, scope, subject, project_capacity, master_allowance, effective_from) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (record.version, record.scope, record.subject, record.project_capacity,
+                     record.master_allowance, _iso(record.effective_from)))
+            except sqlite3.IntegrityError:
+                raise ValueError(
+                    f"policy version {record.version!r} already exists for "
+                    f"{record.scope} {record.subject!r}") from None
+        return record
+
+    def records(self, scope, subject):
+        with self.db.transaction() as connection:
+            rows = connection.execute(
+                "SELECT version, scope, subject, project_capacity, master_allowance, effective_from "
+                "FROM policy_records WHERE scope = ? AND subject = ? ORDER BY id",
+                (scope, subject)).fetchall()
+        return [PolicyRecord(row["version"], row["scope"], row["subject"],
+                             row["project_capacity"], row["master_allowance"],
+                             _moment(row["effective_from"])) for row in rows]
+
+
+class SqliteMasterHistory:
+    """Account-wide, append-only master history shared by every program's policy."""
+
+    def __init__(self, database):
+        self.db = database
+
+    def masters_consumed(self, account):
+        with self.db.transaction() as connection:
+            return connection.execute(
+                "SELECT count(*) FROM master_consumptions WHERE account = ?", (account,)).fetchone()[0]
+
+    def append_master_consumption(self, account, at=None, reference=""):
+        event = MasterConsumption(
+            account=account,
+            at=at if at is not None else datetime.now(timezone.utc),
+            reference=reference)
+        with self.db.transaction() as connection:
+            connection.execute(
+                "INSERT INTO master_consumptions (account, at, reference) VALUES (?, ?, ?)",
+                (event.account, _iso(event.at), event.reference))
+        return event
+
+    def consumptions(self, account):
+        with self.db.transaction() as connection:
+            rows = connection.execute(
+                "SELECT account, at, reference FROM master_consumptions WHERE account = ? ORDER BY id",
+                (account,)).fetchall()
+        return tuple(MasterConsumption(row["account"], _moment(row["at"]), row["reference"])
+                     for row in rows)
+
+
+class SqliteAccounts(Accounts):
+    def __init__(self, database):
+        self.db = database
+
+    def by_address(self, address):
+        with self.db.transaction() as connection:
+            row = connection.execute(
+                "SELECT id, address, verified_at FROM accounts WHERE address = ?", (address,)).fetchone()
+        return None if row is None else Account(row["id"], row["address"], _moment(row["verified_at"]))
+
+    def by_id(self, account):
+        with self.db.transaction() as connection:
+            row = connection.execute(
+                "SELECT id, address, verified_at FROM accounts WHERE id = ?", (account,)).fetchone()
+        return None if row is None else Account(row["id"], row["address"], _moment(row["verified_at"]))
+
+    def account_for(self, address, at):
+        existing = self.by_address(address)
+        if existing is not None:
+            return existing
+        record = Account(id=secrets.token_hex(16), address=address, verified_at=at)
+        with self.db.transaction() as connection:
+            try:
+                connection.execute("INSERT INTO accounts (id, address, verified_at) VALUES (?, ?, ?)",
+                                   (record.id, record.address, _iso(record.verified_at)))
+            except sqlite3.IntegrityError:
+                # Another request created this account between the read and the insert.
+                row = connection.execute(
+                    "SELECT id, address, verified_at FROM accounts WHERE address = ?",
+                    (address,)).fetchone()
+                if row is None:
+                    raise
+                return Account(row["id"], row["address"], _moment(row["verified_at"]))
+        return record
+
+
+class SqliteLinks(Links):
+    def __init__(self, database):
+        self.db = database
+
+    def add(self, record):
+        if not isinstance(record, LinkRecord):
+            raise TypeError(f"expected a LinkRecord, got {type(record).__name__}")
+        with self.db.transaction() as connection:
+            try:
+                connection.execute(
+                    "INSERT INTO links (token_digest, address, issued_at, expires_at, consumed, consumed_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (record.token_digest, record.address, _iso(record.issued_at), _iso(record.expires_at),
+                     int(record.consumed),
+                     _iso(record.consumed_at) if record.consumed_at is not None else None))
+            except sqlite3.IntegrityError:
+                raise ValueError("that token digest is already recorded") from None
+        return record
+
+    @staticmethod
+    def _record(row):
+        return LinkRecord(row["address"], row["token_digest"], _moment(row["issued_at"]),
+                          _moment(row["expires_at"]), bool(row["consumed"]),
+                          _moment(row["consumed_at"]) if row["consumed_at"] else None)
+
+    def by_digest(self, token_digest):
+        with self.db.transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM links WHERE token_digest = ?", (token_digest,)).fetchone()
+        return None if row is None else self._record(row)
+
+    def for_address(self, address):
+        with self.db.transaction() as connection:
+            rows = connection.execute(
+                "SELECT * FROM links WHERE address = ? ORDER BY rowid", (address,)).fetchall()
+        return [self._record(row) for row in rows]
+
+    def claim(self, token_digest, at):
+        with self.db.transaction() as connection:
+            cursor = connection.execute(
+                "UPDATE links SET consumed = 1, consumed_at = ? WHERE token_digest = ? AND consumed = 0",
+                (_iso(at), token_digest))
+            return cursor.rowcount == 1
+
+
+class SqliteSessions(Sessions):
+    def __init__(self, database):
+        self.db = database
+
+    def issue(self, account, at):
+        record = Session(id=secrets.token_hex(32), account=account, issued_at=at)
+        with self.db.transaction() as connection:
+            connection.execute("INSERT INTO sessions (id, account, issued_at) VALUES (?, ?, ?)",
+                               (record.id, record.account, _iso(record.issued_at)))
+        return record
+
+    @staticmethod
+    def _record(row):
+        return Session(row["id"], row["account"], _moment(row["issued_at"]))
+
+    def for_account(self, account):
+        with self.db.transaction() as connection:
+            rows = connection.execute(
+                "SELECT id, account, issued_at FROM sessions WHERE account = ? ORDER BY rowid",
+                (account,)).fetchall()
+        return [self._record(row) for row in rows]
+
+    def by_id(self, session_id):
+        with self.db.transaction() as connection:
+            row = connection.execute(
+                "SELECT id, account, issued_at FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        return None if row is None else self._record(row)
+
+    def revoke(self, session_id):
+        """Delete one issued session. An explicit sign-out, not an invented expiry policy."""
+        with self.db.transaction() as connection:
+            cursor = connection.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            return cursor.rowcount == 1
+
+    def snapshot(self):
+        with self.db.transaction() as connection:
+            rows = connection.execute(
+                "SELECT id, account, issued_at FROM sessions ORDER BY rowid").fetchall()
+        return [self._record(row).to_dict() for row in rows]
+
+
+class SqliteGrants(Grants):
+    def __init__(self, database):
+        self.db = database
+
+    def for_account(self, environment, account, program):
+        with self.db.transaction() as connection:
+            row = connection.execute(
+                "SELECT environment, account, program, source, granted_at, event_id FROM grants "
+                "WHERE environment = ? AND account = ? AND program = ?",
+                (environment, account, program)).fetchone()
+        if row is None:
+            return None
+        return Grant(row["environment"], row["account"], row["program"], row["source"],
+                     _moment(row["granted_at"]), row["event_id"])
+
+    def put(self, grant):
+        if not isinstance(grant, Grant):
+            raise TypeError(f"expected a Grant, got {type(grant).__name__}")
+        with self.db.transaction() as connection:
+            row = connection.execute(
+                "SELECT environment, account, program, source, granted_at, event_id FROM grants "
+                "WHERE environment = ? AND account = ? AND program = ?",
+                (grant.environment, grant.account, grant.program)).fetchone()
+            if row is not None:
+                recorded = Grant(row["environment"], row["account"], row["program"], row["source"],
+                                 _moment(row["granted_at"]), row["event_id"])
+                if grant.granted_at < recorded.granted_at:
+                    return recorded
+            connection.execute(
+                "INSERT INTO grants (environment, account, program, source, granted_at, event_id) "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (environment, account, program) DO UPDATE SET "
+                "source = excluded.source, granted_at = excluded.granted_at, event_id = excluded.event_id",
+                (grant.environment, grant.account, grant.program, grant.source,
+                 _iso(grant.granted_at), grant.event_id))
+        return grant
+
+    def snapshot(self):
+        with self.db.transaction() as connection:
+            rows = connection.execute(
+                "SELECT environment, account, program, source, granted_at, event_id "
+                "FROM grants ORDER BY rowid").fetchall()
+        return [Grant(row["environment"], row["account"], row["program"], row["source"],
+                      _moment(row["granted_at"]), row["event_id"]).to_dict() for row in rows]
+
+
+class SqliteEventLog(EventLog):
+    def __init__(self, database):
+        self.db = database
+
+    @staticmethod
+    def _record(row):
+        return EventRecord(
+            GrantEvent(row["event_id"], row["source"], row["environment"], row["account"],
+                       _moment(row["occurred_at"])),
+            row["outcome"], row["reason"], _moment(row["received_at"]))
+
+    def claim(self, record):
+        if not isinstance(record, EventRecord):
+            raise TypeError(f"expected an EventRecord, got {type(record).__name__}")
+        event = record.event
+        with self.db.transaction() as connection:
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO events "
+                "(event_id, source, environment, account, occurred_at, outcome, reason, received_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (event.event_id, event.source, event.environment, event.account,
+                 _iso(event.occurred_at), record.outcome, record.reason, _iso(record.received_at)))
+            return cursor.rowcount == 1
+
+    def for_event(self, event_id):
+        with self.db.transaction() as connection:
+            row = connection.execute("SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
+        return None if row is None else self._record(row)
+
+    def snapshot(self):
+        with self.db.transaction() as connection:
+            rows = connection.execute("SELECT * FROM events ORDER BY rowid").fetchall()
+        return [self._record(row).to_dict() for row in rows]
+
+
+class SqliteProjects(ProjectStore):
+    """Durable project records and the deletion fence, sharing one account-wide master history."""
+
+    def __init__(self, database, master_history, confirmation_secret):
+        if not isinstance(confirmation_secret, (bytes, bytearray)) or len(confirmation_secret) < 32:
+            raise ValueError("a confirmation secret of at least 32 bytes is required")
+        self.db = database
+        self.master_history = master_history
+        self._confirmation_key = bytes(confirmation_secret)
+
+    @staticmethod
+    def _project(row):
+        return Project(row["id"], row["account"], row["program"], row["command"],
+                       _moment(row["created_at"]), row["stage"],
+                       tuple(json.loads(row["instructions"])), row["source"],
+                       tuple(json.loads(row["results"])))
+
+    def _live(self, connection, account, program, project_id):
+        row = connection.execute(
+            "SELECT * FROM projects WHERE id = ? AND account = ? AND program = ?",
+            (project_id, account, program)).fetchone()
+        return None if row is None else self._project(row)
+
+    def projects_held(self, account, program=PROGRAM):
+        with self.db.transaction() as connection:
+            return connection.execute(
+                "SELECT count(*) FROM projects WHERE account = ? AND program = ?",
+                (account, program)).fetchone()[0]
+
+    def masters_consumed(self, account):
+        return self.master_history.masters_consumed(account)
+
+    def append_master_consumption(self, account, at=None, reference=""):
+        return self.master_history.append_master_consumption(account, at=at, reference=reference)
+
+    def snapshot(self, account, program=PROGRAM):
+        consumptions = self.master_history.consumptions(account)
+        return {"account": account,
+                "projects_held": self.projects_held(account, program),
+                "masters_consumed": len(consumptions),
+                "consumptions": [event.to_dict() for event in consumptions]}
+
+    def create_if_allowed(self, project, resolver, at):
+        if not isinstance(project, NewProject):
+            raise TypeError("expected a NewProject")
+        account, program, command = project.account, project.program, project.command
+        self.require_resolver(resolver, program)
+        with self.db.transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM projects WHERE account = ? AND program = ? AND command = ?",
+                (account, program, command)).fetchone()
+            if row is not None:
+                return ClaimResult(REPLAYED, self._project(row))
+            retired = connection.execute(
+                "SELECT 1 FROM project_tombstones WHERE account = ? AND program = ? AND command = ?",
+                (account, program, command)).fetchone()
+            if retired is not None:
+                return ClaimResult(DELETED, guidance=DELETE_REPLAYED_GUIDANCE)
+            decision = resolver.decide(account, "project.create", program=program, at=at)
+            if not decision.allowed:
+                return ClaimResult(DENIED, reason=decision.reason, guidance=decision.guidance)
+            record = Project(secrets.token_hex(16), account, program, command, at)
+            try:
+                connection.execute(
+                    "INSERT INTO projects "
+                    "(id, account, program, command, created_at, stage, instructions, source, results) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (record.id, record.account, record.program, record.command, _iso(record.created_at),
+                     record.stage, json.dumps(list(record.instructions)), record.source,
+                     json.dumps(list(record.results))))
+            except sqlite3.IntegrityError:
+                raise ValueError("duplicate project id") from None
+            return ClaimResult(CREATED, record)
+
+    def saved(self, account, program, at, resolver):
+        self.require_resolver(resolver, program)
+        with self.db.transaction() as connection:
+            rows = connection.execute(
+                "SELECT * FROM projects WHERE account = ? AND program = ? ORDER BY rowid",
+                (account, program)).fetchall()
+            projects = tuple(self._project(row) for row in rows)
+            project_allowance, master_allowance = resolver.saved_allowances(
+                account, program=program, at=at)
+        return SavedWork(projects, project_allowance, master_allowance)
+
+    def by_id(self, account, program, project_id):
+        if not isinstance(project_id, str):
+            return None
+        with self.db.transaction() as connection:
+            return self._live(connection, account, program, project_id)
+
+    def _signature(self, confirmation, nonce):
+        payload = json.dumps((confirmation.account, confirmation.program, confirmation.project_id,
+                              confirmation.contents, confirmation.message, nonce)).encode("utf-8")
+        return hmac.new(self._confirmation_key, payload, hashlib.sha256).hexdigest()
+
+    def _valid_confirmation(self, confirmation):
+        nonce, separator, signature = confirmation.token.partition(".")
+        return bool(separator) and hmac.compare_digest(
+            self._signature(confirmation, nonce).encode("ascii"), signature.encode("utf-8"))
+
+    def delete_confirmation(self, account, program, project_id):
+        with self.db.transaction() as connection:
+            project = self._live(connection, account, program, project_id)
+            if project is None:
+                raise ProjectError(UNKNOWN_PROJECT,
+                                   "this project is not available; return to Saved work")
+            preview = DeleteConfirmation(account, program, project.id, _contents_digest(project),
+                                         DELETE_CONFIRMATION_MESSAGE, project)
+            nonce = preview.token
+            # The signature is stable across restarts because the key is configured, not minted.
+            return DeleteConfirmation(
+                preview.account, preview.program, preview.project_id, preview.contents,
+                preview.message, preview.project, nonce + "." + self._signature(preview, nonce))
+
+    def delete_project(self, account, program, confirmation, clock):
+        if not isinstance(confirmation, DeleteConfirmation):
+            raise ValueError("a DeleteConfirmation is required")
+        if confirmation.account != account or confirmation.program != program:
+            raise ProjectError(UNKNOWN_PROJECT, "this project is not available; return to Saved work")
+        with self.db.transaction() as connection:
+            tombstone = connection.execute(
+                "SELECT * FROM project_tombstones WHERE id = ?", (confirmation.project_id,)).fetchone()
+            if tombstone is not None:
+                if ((tombstone["account"], tombstone["program"]) == (account, program)
+                        and tombstone["confirmation_token"] == confirmation.token
+                        and self._valid_confirmation(confirmation)):
+                    return DeleteResult(DELETED)
+                raise ProjectError(UNKNOWN_PROJECT,
+                                   "this project is not available; return to Saved work")
+            record = self._live(connection, account, program, confirmation.project_id)
+            if record is None:
+                raise ProjectError(UNKNOWN_PROJECT,
+                                   "this project is not available; return to Saved work")
+            if (not self._valid_confirmation(confirmation)
+                    or _contents_digest(record) != confirmation.contents
+                    or confirmation.project != record
+                    or confirmation.message != DELETE_CONFIRMATION_MESSAGE):
+                return DeleteResult(STALE_CONFIRMATION, reason=STALE_CONFIRMATION,
+                                    guidance=DELETE_STALE_GUIDANCE)
+            retired = Tombstone(record.id, record.account, record.program, record.command,
+                                clock(), confirmation.token)
+            connection.execute(
+                "INSERT INTO project_tombstones "
+                "(id, account, program, command, deleted_at, confirmation_token) VALUES (?, ?, ?, ?, ?, ?)",
+                (retired.id, retired.account, retired.program, retired.command,
+                 _iso(retired.deleted_at), retired.confirmation_token))
+            connection.execute("DELETE FROM projects WHERE id = ?", (record.id,))
+            return DeleteResult(DELETED)
+
+    @contextmanager
+    def publication_fence(self, account, program, project_id):
+        with self.db.transaction() as connection:
+            yield self._live(connection, account, program, project_id)
+
+    def attach_source_if_empty(self, account, program, project_id, source):
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("source must be a non-empty string")
+        with self.db.transaction() as connection:
+            project = self._live(connection, account, program, project_id)
+            if project is None or project.source not in (None, source):
+                return None
+            connection.execute("UPDATE projects SET source = ? WHERE id = ?", (source, project.id))
+            return self._live(connection, account, program, project_id)
+
+
+def open_database(path):
+    """Open and migrate in one call; readiness still reports the applied versions."""
+    database = Database(path)
+    database.migrate()
+    return database

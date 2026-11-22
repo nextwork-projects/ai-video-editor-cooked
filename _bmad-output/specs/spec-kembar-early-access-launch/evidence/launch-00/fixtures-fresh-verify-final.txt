@@ -1,0 +1,22 @@
+{
+  "verified_files": 7,
+  "speech": {
+    "en": {
+      "status": "not_requested"
+    },
+    "id": {
+      "status": "not_requested"
+    }
+  },
+  "scope": "Synthetic local diagnostics only; not release acceptance.",
+  "tools": {
+    "ffmpeg": {
+      "executable": "/opt/homebrew/bin/ffmpeg",
+      "version": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
+    },
+    "ffprobe": {
+      "executable": "/opt/homebrew/bin/ffprobe",
+      "version": "ffprobe version 9.0.2 Copyright (c) 2007-2026 the FFmpeg developers"
+    }
+  }
+}

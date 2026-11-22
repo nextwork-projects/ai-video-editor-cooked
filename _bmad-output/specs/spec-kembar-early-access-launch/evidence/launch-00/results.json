@@ -1,0 +1,131 @@
+{
+  "date": "2026-11-21",
+  "head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "python": "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+  "checks": [
+    {
+      "id": "entitlements",
+      "command": [
+        "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+        "hosted/entitlements.py",
+        "demo"
+      ],
+      "exit_code": 0,
+      "seconds": 0.058,
+      "log": "entitlements.txt",
+      "tail": [
+        "entitlements demo ok"
+      ]
+    },
+    {
+      "id": "access",
+      "command": [
+        "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+        "hosted/access.py",
+        "demo"
+      ],
+      "exit_code": 0,
+      "seconds": 0.097,
+      "log": "access.txt",
+      "tail": [
+        "access demo ok"
+      ]
+    },
+    {
+      "id": "admission",
+      "command": [
+        "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+        "hosted/admission.py",
+        "demo"
+      ],
+      "exit_code": 0,
+      "seconds": 0.097,
+      "log": "admission.txt",
+      "tail": [
+        "admission demo ok"
+      ]
+    },
+    {
+      "id": "hosted-contracts",
+      "command": [
+        "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+        "-m",
+        "unittest",
+        "-v",
+        "hosted.test_projects",
+        "hosted.test_uploads.UploadTests",
+        "hosted.test_uploads.ValidatorTests"
+      ],
+      "exit_code": 0,
+      "seconds": 0.271,
+      "log": "hosted-contracts.txt",
+      "tail": [
+        "Ran 70 tests in 0.117s",
+        "",
+        "OK"
+      ]
+    },
+    {
+      "id": "hosted-media",
+      "command": [
+        "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+        "-m",
+        "hosted.test_uploads",
+        "--require-media"
+      ],
+      "exit_code": 0,
+      "seconds": 1.137,
+      "log": "hosted-media.txt",
+      "tail": [
+        "Ran 10 tests in 1.040s",
+        "",
+        "OK"
+      ]
+    },
+    {
+      "id": "cut-timeline",
+      "command": [
+        "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+        "plugins/ai-editor/skills/cut/scripts/test_build_timeline.py"
+      ],
+      "exit_code": 0,
+      "seconds": 0.066,
+      "log": "cut-timeline.txt",
+      "tail": [
+        "1 place(s) where one word held more speech: 0 heard again, 1 marked in transcript.txt",
+        "1 place(s) where one word held more speech: 0 heard again",
+        "all ok"
+      ]
+    },
+    {
+      "id": "cut-retakes",
+      "command": [
+        "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+        "plugins/ai-editor/skills/cut/scripts/test_retakes.py"
+      ],
+      "exit_code": 0,
+      "seconds": 0.136,
+      "log": "cut-retakes.txt",
+      "tail": [
+        "  dropped 'figma' (logo): its word was cut",
+        "/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/tmpqt1qglce/visuals.json: 2 kept, 0 re-pointed, 0 dropped",
+        "all ok"
+      ]
+    },
+    {
+      "id": "plugin-check",
+      "command": [
+        "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+        "tests/check_plugins.py"
+      ],
+      "exit_code": 1,
+      "seconds": 1.125,
+      "log": "plugin-check.txt",
+      "tail": [
+        "FAIL /Users/bryyzxm/ai-video-editor-cooked/.agents/skills/bmad-create-epics-and-stories/steps/step-04-final-validation.md: contains an em dash",
+        "FAIL /Users/bryyzxm/ai-video-editor-cooked/.agents/skills/bmad-advanced-elicitation/scripts/pick_methods.py: contains an em dash",
+        "217 problem(s)"
+      ]
+    }
+  ]
+}

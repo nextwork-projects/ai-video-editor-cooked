@@ -52,7 +52,13 @@ If anything appears below, follow it as the final terminal instruction before ex
 
 Using subagents when instructed is mandatory. If you cannot, HALT with status `blocked` and blocking condition `no subagents`.
 
-Launch all the subagents a step calls for in **one message** — several **blocking** calls awaited together in the same turn — then wait for all their results before continuing; a step that calls for one subagent is that same message with one call. Never split a step's launches across messages, and never run one detached. Never run a subagent in the background / detached / async (e.g. `run_in_background: true`), and never end your turn to "await a completion notification." This workflow runs unattended: there is no event loop to resume a yielded turn, so a backgrounded subagent never hands control back and the run stalls. The only sanctioned way to end a turn is the HALT protocol above with an explicit terminal `status`.
+Launch all the subagents a step calls for in **one message** — a step that calls for one subagent is that same message with one call. Never split a step's launches across messages, and never launch a child the step did not ask for. What that one message does depends on how this host launches subagents:
+
+- **Host with blocking subagent calls** (the call returns the child's result before you continue): issue them together and wait for every result before continuing.
+- **Host with background-only subagents** (for example OpenCode: the call returns immediately with a sessionID, and each child reports back as a `<subagent sessionID="..." state="...">` message, after which the host resumes this session): this is full support for the requirement above, not a reason to HALT. Launch every child the step calls for in one message, end that turn with a one-line note naming what you launched and that you are waiting, and continue the step once every launched child has reported. Never poll, sleep, or check on a child's progress while waiting — the host delivers the message.
+  Ending that turn is the sanctioned wait on such a host, and a background launch is never grounds for the `no subagents` HALT. Apart from it, the only sanctioned way to end a turn is the HALT protocol above with an explicit terminal `status`.
+
+Keep every launched child's sessionID. Where a later step must re-engage the same child (step-04's patch fixes), call the subagent tool again with that sessionID — a fresh launch is a different child. Never request a spawn mode the host rejects: if the host cannot run a subagent inside the turn, use its background mode as described above rather than treating the requirement as unsatisfiable.
 
 ## READY FOR DEVELOPMENT STANDARD
 

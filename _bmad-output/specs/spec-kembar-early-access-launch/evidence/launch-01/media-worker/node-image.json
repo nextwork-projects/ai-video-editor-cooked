@@ -1,0 +1,23 @@
+{
+  "date": "2026-11-22",
+  "command": [
+    "docker",
+    "--context",
+    "desktop-linux",
+    "pull",
+    "--platform",
+    "linux/arm64",
+    "node:22-bookworm-slim"
+  ],
+  "exit_code": 0,
+  "seconds": 18.927,
+  "image": {
+    "Id": "sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee",
+    "RepoDigests": [
+      "node@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee"
+    ],
+    "Os": "linux",
+    "Architecture": "arm64",
+    "Size": 346174729
+  }
+}

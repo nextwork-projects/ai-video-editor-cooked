@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local upload path</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f5f2;
+    --panel: #ffffff;
+    --ink: #191817;
+    --muted: #6b6862;
+    --line: #ddd9d2;
+    --accent: #1d5c4b;
+    --danger: #a33a2c;
+    --track: #e7e3dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171614;
+      --panel: #201f1c;
+      --ink: #f1efe9;
+      --muted: #a5a09a;
+      --line: #34322e;
+      --accent: #7fc3ac;
+      --danger: #e49080;
+      --track: #2c2a26;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main {
+    width: min(560px, 100%);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 28px;
+  }
+  h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -0.01em; }
+  p.lede { margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+  label.drop {
+    display: block;
+    border: 1px dashed var(--line);
+    border-radius: 10px;
+    padding: 22px;
+    text-align: center;
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  label.drop:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+  label.drop strong { color: var(--ink); display: block; font-size: 15px; margin-bottom: 4px; }
+  input[type=file] { display: none; }
+  .meta { display: flex; justify-content: space-between; gap: 16px; margin: 18px 0 8px; font-size: 13px; color: var(--muted); }
+  .meta b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .track { height: 10px; background: var(--track); border-radius: 999px; overflow: hidden; }
+  .fill { height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width 120ms linear; }
+  .fill.bad { background: var(--danger); }
+  .actions { display: flex; gap: 10px; margin-top: 20px; }
+  button {
+    font: inherit;
+    font-size: 15px;
+    padding: 10px 18px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #state { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; }
+  #state[data-tone=bad] { color: var(--danger); }
+  #state[data-tone=good] { color: var(--accent); }
+  #detail { margin: 8px 0 0; color: var(--muted); font-size: 13px; word-break: break-all; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Send one private video</h1>
+  <p class="lede">Local qualification only. The file stays on this computer; the server accepts at most 2,000,000,000 bytes and publishes only after it validates the media.</p>
+
+  <label class="drop" for="file">
+    <strong id="dropTitle">Choose the video</strong>
+    <span>One MOV-family file with H.264 video and AAC audio</span>
+  </label>
+  <input id="file" type="file" accept="video/*,.mov,.mp4">
+
+  <div class="meta">
+    <span><b id="sent">0 B</b> of <b id="total">0 B</b></span>
+    <span id="percent">0%</span>
+  </div>
+  <div class="track" role="progressbar" aria-labelledby="status" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="bar">
+    <div class="fill" id="fill"></div>
+  </div>
+
+  <div class="actions">
+    <button class="primary" id="start" disabled>Start upload</button>
+    <button id="resume" hidden>Resume</button>
+    <button id="cancel" disabled>Cancel</button>
+  </div>
+
+  <div id="state" role="status" aria-live="polite" data-tone="neutral">
+    <span id="status">Choose a file to begin.</span>
+    <p id="detail"></p>
+  </div>
+</main>
+
+<script>
+"use strict";
+const CHUNK = 16 * 1024 * 1024;
+const MAX_BYTES = 2000000000;
+const MAX_RETRIES = 8;
+
+const el = {
+  file: document.getElementById("file"),
+  dropTitle: document.getElementById("dropTitle"),
+  start: document.getElementById("start"),
+  resume: document.getElementById("resume"),
+  cancel: document.getElementById("cancel"),
+  sent: document.getElementById("sent"),
+  total: document.getElementById("total"),
+  percent: document.getElementById("percent"),
+  bar: document.getElementById("bar"),
+  fill: document.getElementById("fill"),
+  state: document.getElementById("state"),
+  status: document.getElementById("status"),
+  detail: document.getElementById("detail")
+};
+
+let chosen = null;
+let upload = null;
+let offset = 0;
+let cancelled = false;
+let running = false;
+let controller = null;
+
+class Failure extends Error {
+  constructor(message, fatal) {
+    super(message);
+    this.fatal = Boolean(fatal);
+  }
+}
+
+function bytes(value) {
+  if (!Number.isFinite(value) || value < 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let index = 0;
+  let size = value;
+  while (size >= 1000 && index < units.length - 1) {
+    size /= 1000;
+    index += 1;
+  }
+  return `${size.toFixed(index === 0 ? 0 : size < 10 ? 2 : 1)} ${units[index]}`;
+}
+
+function setState(text, tone, detail) {
+  el.status.textContent = text;
+  el.state.dataset.tone = tone || "neutral";
+  el.detail.textContent = detail || "";
+}
+
+function paint() {
+  const total = upload ? upload.total : (chosen ? chosen.size : 0);
+  const percent = total ? Math.min(100, Math.round((offset / total) * 100)) : 0;
+  el.sent.textContent = bytes(offset);
+  el.total.textContent = bytes(total);
+  el.percent.textContent = `${percent}%`;
+  el.fill.style.width = `${percent}%`;
+  el.bar.setAttribute("aria-valuenow", String(percent));
+  el.bar.setAttribute("aria-valuetext", `${percent}% sent`);
+}
+
+function sleep(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function json(response) {
+  try {
+    const body = await response.json();
+    return body && typeof body === "object" ? body : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+function query(path) {
+  return `${path}?token=${encodeURIComponent(upload.token)}`;
+}
+
+async function createUpload() {
+  const response = await fetch("/api/uploads", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ bytes: chosen.size })
+  });
+  const body = await json(response);
+  if (!response.ok) {
+    throw new Failure(body.message || "The upload could not start.", true);
+  }
+  if (typeof body.upload_id !== "string" || typeof body.token !== "string" ||
+      body.total !== chosen.size) {
+    throw new Failure("The server returned an unexpected upload session.", true);
+  }
+  return body;
+}
+
+async function serverOffset() {
+  const response = await fetch(query(`/api/uploads/${upload.upload_id}`), { method: "HEAD" });
+  if (response.status === 404) {
+    throw new Failure("This upload expired or is no longer available. Start a new upload.", true);
+  }
+  if (!response.ok) {
+    throw new Failure("The server offset could not be read. Retrying.", false);
+  }
+  const status = response.headers.get("Upload-Status");
+  if (status && status !== "uploading") {
+    throw new Failure(`This upload is ${status}. Start a new upload.`, true);
+  }
+  const value = Number(response.headers.get("Upload-Offset"));
+  if (!Number.isFinite(value) || value < 0 || value > upload.total) {
+    throw new Failure("The server offset was not usable. Retrying.", false);
+  }
+  return value;
+}
+
+async function putChunk(start, end) {
+  const response = await fetch(query(`/api/uploads/${upload.upload_id}`), {
+    method: "PUT",
+    headers: {
+      "Content-Range": `bytes ${start}-${end}/${upload.total}`,
+      "Content-Type": "application/octet-stream"
+    },
+    body: chosen.slice(start, end + 1),
+    signal: controller.signal
+  });
+  const body = await json(response);
+  if (response.status === 409 && body.error === "offset_mismatch") {
+    const actual = Number(response.headers.get("Upload-Offset"));
+    return Number.isFinite(actual) ? { offset: actual } : { offset: await serverOffset() };
+  }
+  if (!response.ok) {
+    const terminal = body.status && body.status !== "uploading";
+    const fatal = response.status === 404 || response.status === 413 ||
+      response.status === 422 || (response.status === 409 && terminal);
+    throw new Failure(body.message || "The chunk was refused.", fatal);
+  }
+  return { offset: body.offset };
+}
+
+async function complete() {
+  setState("Validating the media on the server...", "neutral", "");
+  const response = await fetch(query(`/api/uploads/${upload.upload_id}/complete`), { method: "POST" });
+  const body = await json(response);
+  if (response.ok) {
+    setState("Published and validated.", "good",
+      `Object ${body.object_id}\n${bytes(body.received_bytes || upload.total)} accepted\nSHA-256 ${body.sha256 || "recorded"}`);
+    el.fill.style.width = "100%";
+    el.percent.textContent = "100%";
+    return;
+  }
+  throw new Failure(body.message || body.error || "The media was rejected.", true);
+}
+
+async function run() {
+  if (!chosen || running) return;
+  cancelled = false;
+  running = true;
+  controller = new AbortController();
+  el.start.disabled = true;
+  el.resume.hidden = true;
+  el.cancel.disabled = false;
+  el.fill.classList.remove("bad");
+
+  try {
+    if (!upload) {
+      setState("Starting the upload...", "neutral", "");
+      upload = await createUpload();
+      offset = 0;
+    } else {
+      offset = await serverOffset();
+    }
+    paint();
+
+    let failures = 0;
+    while (offset < upload.total) {
+      if (cancelled) return;
+      const start = offset;
+      const end = Math.min(offset + CHUNK, upload.total) - 1;
+      try {
+        const answer = await putChunk(start, end);
+        if (!Number.isFinite(answer.offset) || answer.offset < start || answer.offset > upload.total) {
+          throw new Failure("The server offset was not usable. Retrying.", false);
+        }
+        offset = answer.offset;
+        failures = 0;
+        paint();
+        setState(`Sending... ${bytes(offset)} of ${bytes(upload.total)}`, "neutral", "");
+      } catch (error) {
+        if (cancelled || error.name === "AbortError") return;
+        if (error.fatal) throw error;
+        failures += 1;
+        if (failures > MAX_RETRIES) {
+          throw new Failure("The connection kept failing. Press Resume to continue from the server offset.", false);
+        }
+        const wait = Math.min(8000, 400 * 2 ** failures);
+        setState(`Connection interrupted. Resuming automatically in ${Math.round(wait / 1000)} s...`, "neutral", error.message);
+        await sleep(wait);
+        try {
+          offset = await serverOffset();
+          paint();
+        } catch (probe) {
+          if (cancelled || probe.name === "AbortError") return;
+          if (probe.fatal) throw probe;
+          // Keep the retry loop alive: the next chunk attempt will fail fast and back off again.
+        }
+      }
+    }
+
+    await complete();
+  } catch (error) {
+    if (cancelled || error.name === "AbortError") return;
+    el.fill.classList.add("bad");
+    setState(error.fatal ? "Stopped." : "Interrupted.", "bad", error.message);
+    if (error.fatal && upload) {
+      upload = null;
+      offset = 0;
+    }
+    paint();
+    el.resume.hidden = Boolean(error.fatal);
+  } finally {
+    running = false;
+    el.start.disabled = !chosen || Boolean(upload && offset >= upload.total);
+    el.cancel.disabled = true;
+  }
+}
+
+async function cancel() {
+  if (!upload || cancelled) return;
+  cancelled = true;
+  if (controller) controller.abort();
+  el.cancel.disabled = true;
+  setState("Cancelling...", "neutral", "");
+  let confirmed = false;
+  try {
+    const response = await fetch(query(`/api/uploads/${upload.upload_id}/cancel`), { method: "POST" });
+    confirmed = response.ok;
+    setState(confirmed ? "Cancelled. No object was published."
+      : "The server did not confirm the cancel. Try again.", confirmed ? "neutral" : "bad", "");
+  } catch (_) {
+    setState("Cancel was requested; the server could not confirm it. Try again.", "bad", "");
+  }
+  if (confirmed) {
+    upload = null;
+    offset = 0;
+    paint();
+  } else {
+    cancelled = false;   // the session is still ours to cancel or resume
+    el.cancel.disabled = false;
+  }
+  el.resume.hidden = Boolean(upload);
+}
+
+el.file.addEventListener("change", () => {
+  if (running) {
+    // Never swap the file under an in-flight transfer: keep the session and its token.
+    el.file.value = "";
+    setState("A transfer is running. Cancel it before choosing another file.", "bad", "");
+    return;
+  }
+  chosen = el.file.files && el.file.files[0] ? el.file.files[0] : null;
+  upload = null;
+  offset = 0;
+  cancelled = false;
+  el.fill.classList.remove("bad");
+  el.resume.hidden = true;
+  if (!chosen) {
+    el.dropTitle.textContent = "Choose the video";
+    el.start.disabled = true;
+    setState("Choose a file to begin.", "neutral", "");
+    paint();
+    return;
+  }
+  el.dropTitle.textContent = chosen.name;
+  if (chosen.size === 0) {
+    el.start.disabled = true;
+    setState("That file is empty.", "bad", "Choose the complete video.");
+    paint();
+    return;
+  }
+  if (chosen.size > MAX_BYTES) {
+    el.start.disabled = true;
+    setState("That file is too large.", "bad",
+      `${bytes(chosen.size)} exceeds the 2,000,000,000-byte limit.`);
+    paint();
+    return;
+  }
+  el.start.disabled = false;
+  setState("Ready to send.", "neutral", `${bytes(chosen.size)} selected.`);
+  paint();
+});
+
+el.start.addEventListener("click", run);
+el.resume.addEventListener("click", run);
+el.cancel.addEventListener("click", cancel);
+paint();
+// A reload cannot resume: the token lives only in memory, on purpose.
+window.addEventListener("beforeunload", (event) => {
+  if (!running) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
+</script>
+</body>
+</html>

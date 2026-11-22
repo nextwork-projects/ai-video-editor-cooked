@@ -1,0 +1,108 @@
+{
+  "candidate": "kembar-media-worker:candidate (local tag, never pushed)",
+  "image_id": "sha256:54e013fa249e2b4a8f66a40e47ff7c148ac804973fe5bbde7e21c2bbd6fe3739",
+  "size_bytes": 3715596145,
+  "size_mib": 3543.5,
+  "platform": "linux/arm64",
+  "docker_server": "29.8.2",
+  "provenance": {
+    "revision": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+    "versions": {
+      "chromium": "156.0.8078.79",
+      "ctranslate2": "4.8.2",
+      "faster_whisper": "1.2.1",
+      "ffmpeg": "5.1.9",
+      "node": "v22.23.5",
+      "npm": "10.9.9",
+      "python": "3.12.16",
+      "remotion": "4.0.530"
+    },
+    "snapshot": "20261120T000000Z",
+    "bases": {
+      "node": "sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee",
+      "python": "sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df"
+    },
+    "model_commit": "536b0662742c02347bc0e980a01041f333bce120",
+    "model_hashes": {
+      "config.json": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
+      "model.bin": "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671",
+      "tokenizer.json": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+      "vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913"
+    },
+    "sources": {
+      "plugins/ai-editor/lib/ai_editor/__init__.py": "966aa9dc472c48df05211f454c68c7d999737a7145d8793763e0a497dbd52abb",
+      "plugins/ai-editor/lib/ai_editor/keys.py": "86282cb1d2d8d3c18dedf67f545d967834de01279d4ac077e911b2014e922b5f",
+      "plugins/ai-editor/lib/ai_editor/models.py": "d2abea10f5c1d80a5ce577b00134912e2654e16b8849231c9cc55859fb1fb562",
+      "plugins/ai-editor/lib/ai_editor/net.py": "24b4de95c0ee8b4afd7ecf87b5bdfde71a71782d0bd454f6d460eac28170cdfa",
+      "plugins/ai-editor/lib/ai_editor/progress.py": "a9429f79f0b24b38c2f82d2c8f554659f6bf997c5356af4f0396593a28455d52",
+      "plugins/ai-editor/remotion/package-lock.json": "1aa8bdf6265126fe57935a7607e874664d99f3178a5706fc51de291cee8d2465",
+      "plugins/ai-editor/remotion/package.json": "bf77c96ff23fad0f95b7d2724a83d1d53adfa0d9d69ac2553a5f658c2855a314",
+      "plugins/ai-editor/requirements/requirements.lock": "72bd5141a8243eaaaa402968d077ceca26db4506f7509f24b2d826680d5bafdb",
+      "plugins/ai-editor/skills/cut/scripts/build_timeline.py": "989b96d81b921f0824260a5d7a88eb57007958aca59169862022100d72e8c7ae",
+      "plugins/ai-editor/skills/cut/scripts/textnorm.py": "beda92b2fd3ccf8c0dabe41bb56528addba1c88b18eb7bee891daff7d49a9afd",
+      "plugins/ai-editor/skills/cut/scripts/transcribe.py": "9964a0bb316e75d666cce6b2f7ebe7d5414b6e3d293c38c8cd22d77e5dd2102e"
+    },
+    "worker_sources": {
+      "Dockerfile": "88301234950fdcff67a7d415c469d9791763b4381bfddb1900c98f0ce283bdd6",
+      "common.py": "0a86d9d8c13b47ad3e9e8a851466d2207f2c5515a509d05e2494713449331d69",
+      "provision.py": "bfc0f0a4ffd008365d9c6c32ce69c855fcde0e803121c12d1eca823bb88cc30a",
+      "render-smoke.mjs": "a9b149f2fe204b76654ac0b8a66ed0ab94909591712a75c90279d19ba2a85859",
+      "synthetic.jsx": "4d53b8c5cd0697d2346399ee3318246bc26df46b60a8b8d7ebf39819d5fce524",
+      "transcribe_task.py": "bc78ba9a2852b63763c130a441f7f5e0b93af581ab824dd9bae4e4a360b82145",
+      "worker.py": "4807c19d37d88148308889b7271ee767860cb88f02a1291d386fbdb376ed40ca"
+    },
+    "python_installed": [
+      "PyYAML==6.0.3",
+      "anyio==4.15.1",
+      "av==15.1.0",
+      "certifi==2026.7.22",
+      "charset-normalizer==3.5.2",
+      "click==8.5.0",
+      "ctranslate2==4.8.2",
+      "faster-whisper==1.2.1",
+      "filelock==4.0.12",
+      "flatbuffers==25.12.19",
+      "fsspec==2026.9.0",
+      "h11==0.16.0",
+      "hf-xet==1.7.0",
+      "httpcore==1.0.9",
+      "httpx==0.28.1",
+      "huggingface_hub==1.33.0",
+      "idna==3.20",
+      "numpy==2.5.3",
+      "onnxruntime==1.30.0",
+      "packaging==26.3",
+      "pip==25.0.1",
+      "protobuf==7.36.2",
+      "requests==2.34.2",
+      "tokenizers==0.23.2",
+      "tqdm==4.70.1",
+      "typing_extensions==4.16.0",
+      "urllib3==2.8.0"
+    ],
+    "provenance_files": {
+      "apt-packages.json": "1a18d1c69afa39d002bc62db13ceb6295f3890a53b6ae46a6709537e94964473",
+      "apt-sources.json": "0f1dd48b2f66c6f576fe1fc666fd5f97b1fc15716200ba1349aab96e27abdb16",
+      "asr-requirements.json": "6ef5f742e1e2ad073e1bab9d56481793bbc15ed76f15f2443ba50fe6eddcd60c",
+      "context-manifest.json": "1528a3a620740c84df18855f3deab459ead817a9892ba39889f195546e9b73bd",
+      "npm-installed.json": "0bede82e6ad027be7ac875e627f79de138c157afa4f7cf03a19325def1e911b5",
+      "pip-install.json": "ffcf28d060c9f2193f4964bb45527f60789da388409f2669ed209d881eb24319",
+      "tool-versions.json": "868e9a3909d2bb7689f56fb10d545c06cff672c2054a44765e326f7852887cd9"
+    }
+  },
+  "worker_sources_match_worktree": true,
+  "runtime_sources_in_image": [
+    "Dockerfile",
+    "common.py",
+    "provision.py",
+    "render-smoke.mjs",
+    "synthetic.jsx",
+    "transcribe_task.py",
+    "worker.py"
+  ],
+  "tooling_only_sources": [
+    "README.md",
+    "prepare_context.py",
+    "test_media_worker.py"
+  ]
+}

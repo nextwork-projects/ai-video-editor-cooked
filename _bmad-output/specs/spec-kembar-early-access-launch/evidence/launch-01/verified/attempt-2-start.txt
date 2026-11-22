@@ -1,0 +1,114 @@
+{
+  "scope": "Fresh local Linux stdlib core only; not full media-worker acceptance.",
+  "baseline_head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "source_sha256": {
+    "hosted/access.py": "fa5d03db1688f1de70775ad4ff359dbd69a84ed2aef2a5f4efe872e3d1048a8a",
+    "hosted/admission.py": "4478db55dd804a94e65e1dd0f5c6641ce0e9460a946e034bbca2353b91baef4e",
+    "hosted/entitlements.py": "068573a9dc49c28ad8a951ce84ec47f5a60763ac86e6c76d1ae5192ad8402398",
+    "hosted/projects.py": "97e3f6ab7633df0eeb91c69bd98d53d720e940d4be9b554ad38572523d1e5384",
+    "hosted/uploads.py": "bad4a9dfa5c8eadc96081c3b1fc0d5df43e048d6368af00da0e6a3ce11bf3166",
+    "hosted/test_projects.py": "7c334963daa1fa0b89e72f5e37f1e9deb73316cc6b1d4aa09afaaee4aa3b32a4",
+    "hosted/test_uploads.py": "f4483eef08041dd3151bea3a507f25ffdfc6a7196f7ff1a03967d33bbaa06f04",
+    "container-core-probe.py": "409728fa048325e3bf3997b105e2b18cabf41c2ce5cf0320042a79cc20c3e51f"
+  },
+  "runtime": {
+    "python": "3.12.16 (main, Nov  5 2026, 08:06:51) [GCC 12.2.0]",
+    "platform": "Linux-7.0.14-linuxkit-aarch64-with-glibc2.36",
+    "architecture": "aarch64",
+    "uid": 65534,
+    "container_hostname": "cc7450a22517"
+  },
+  "fresh_home_and_scratch_at_entry": true,
+  "interfaces": [
+    "lo",
+    "tunl0",
+    "gre0",
+    "gretap0",
+    "erspan0",
+    "ip_vti0",
+    "ip6_vti0",
+    "sit0",
+    "ip6tnl0",
+    "ip6gre0"
+  ],
+  "interface_flags": {
+    "lo": 9,
+    "tunl0": 128,
+    "gre0": 128,
+    "gretap0": 4098,
+    "erspan0": 4098,
+    "ip_vti0": 128,
+    "ip6_vti0": 128,
+    "sit0": 128,
+    "ip6tnl0": 128,
+    "ip6gre0": 128
+  },
+  "ipv4_routes": [],
+  "unqualified_media_tools": {
+    "node": null,
+    "ffmpeg": null,
+    "ffprobe": null,
+    "chromium": null
+  },
+  "checks": [
+    {
+      "command": [
+        "/usr/local/bin/python",
+        "-B",
+        "hosted/entitlements.py",
+        "demo"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.070106,
+      "stdout": "entitlements demo ok\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/usr/local/bin/python",
+        "-B",
+        "hosted/access.py",
+        "demo"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.082065,
+      "stdout": "access demo ok\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/usr/local/bin/python",
+        "-B",
+        "hosted/admission.py",
+        "demo"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.083957,
+      "stdout": "admission demo ok\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/usr/local/bin/python",
+        "-B",
+        "-m",
+        "unittest",
+        "-v",
+        "hosted.test_projects",
+        "hosted.test_uploads.UploadTests",
+        "hosted.test_uploads.ValidatorTests"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.314756,
+      "stdout": "",
+      "stderr": "test_accounts_and_programs_isolate_work_commands_and_grants (hosted.test_projects.ProjectsTests.test_accounts_and_programs_isolate_work_commands_and_grants) ... ok\ntest_bad_identity_blank_command_and_missing_policy (hosted.test_projects.ProjectsTests.test_bad_identity_blank_command_and_missing_policy) ... ok\ntest_clock_failure_before_commit_preserves_the_record (hosted.test_projects.ProjectsTests.test_clock_failure_before_commit_preserves_the_record) ... ok\ntest_concurrent_claims_and_saved_use_the_same_lock (hosted.test_projects.ProjectsTests.test_concurrent_claims_and_saved_use_the_same_lock) ... ok\ntest_concurrent_delete_retries_have_one_stable_outcome (hosted.test_projects.ProjectsTests.test_concurrent_delete_retries_have_one_stable_outcome) ... ok\ntest_confirmation_cannot_be_rebound_to_another_project_or_updated_contents (hosted.test_projects.ProjectsTests.test_confirmation_cannot_be_rebound_to_another_project_or_updated_contents) ... ok\ntest_confirmation_displays_work_and_binds_all_displayed_fields (hosted.test_projects.ProjectsTests.test_confirmation_displays_work_and_binds_all_displayed_fields) ... ok\ntest_confirmed_deletion_releases_capacity_and_preserves_usage_and_history (hosted.test_projects.ProjectsTests.test_confirmed_deletion_releases_capacity_and_preserves_usage_and_history) ... ok\ntest_delete_and_replacement_claim_serialize_tombstone_and_slot_release (hosted.test_projects.ProjectsTests.test_delete_and_replacement_claim_serialize_tombstone_and_slot_release) ... ok\ntest_delete_confirmation_previews_effects_and_dismissal_changes_nothing (hosted.test_projects.ProjectsTests.test_delete_confirmation_previews_effects_and_dismissal_changes_nothing) ... ok\ntest_delete_faults_before_publication_preserve_work_usage_and_retry (hosted.test_projects.ProjectsTests.test_delete_faults_before_publication_preserve_work_usage_and_retry) ... ok\ntest_deletion_refusals_preserve_state_and_allow_recovery (hosted.test_projects.ProjectsTests.test_deletion_refusals_preserve_state_and_allow_recovery) ... ok\ntest_deletion_winning_fence_refuses_waiting_publication_without_consumption (hosted.test_projects.ProjectsTests.test_deletion_winning_fence_refuses_waiting_publication_without_consumption) ... ok\ntest_exact_committed_delete_retry_does_not_need_a_clock (hosted.test_projects.ProjectsTests.test_exact_committed_delete_retry_does_not_need_a_clock) ... ok\ntest_failure_after_candidate_preparation_publishes_nothing (hosted.test_projects.ProjectsTests.test_failure_after_candidate_preparation_publishes_nothing) ... ok\ntest_first_claim_exact_replay_and_default_capacity (hosted.test_projects.ProjectsTests.test_first_claim_exact_replay_and_default_capacity) ... ok\ntest_fresh_claim_after_delete_resolves_the_effective_capacity (hosted.test_projects.ProjectsTests.test_fresh_claim_after_delete_resolves_the_effective_capacity) ... ok\ntest_higher_capacity_downgrade_and_zero_preserve_work_and_master_history (hosted.test_projects.ProjectsTests.test_higher_capacity_downgrade_and_zero_preserve_work_and_master_history) ... ok\ntest_identity_store_failure_has_delete_recovery_without_mutation (hosted.test_projects.ProjectsTests.test_identity_store_failure_has_delete_recovery_without_mutation) ... ok\ntest_live_publication_fence_refuses_wrong_account_and_program (hosted.test_projects.ProjectsTests.test_live_publication_fence_refuses_wrong_account_and_program) ... ok\ntest_lost_postcommit_reply_does_not_report_preserved_capacity_and_retries_stably (hosted.test_projects.ProjectsTests.test_lost_postcommit_reply_does_not_report_preserved_capacity_and_retries_stably) ... ok\ntest_many_distinct_concurrent_claims_stop_at_effective_capacity (hosted.test_projects.ProjectsTests.test_many_distinct_concurrent_claims_stop_at_effective_capacity) ... ok\ntest_only_the_committed_confirmation_replays_against_a_tombstone (hosted.test_projects.ProjectsTests.test_only_the_committed_confirmation_replays_against_a_tombstone) ... ok\ntest_owner_can_confirm_and_delete_after_admission_lapses (hosted.test_projects.ProjectsTests.test_owner_can_confirm_and_delete_after_admission_lapses) ... ok\ntest_owners_restore_work_without_admission_but_claims_and_replays_are_denied (hosted.test_projects.ProjectsTests.test_owners_restore_work_without_admission_but_claims_and_replays_are_denied) ... ok\ntest_project_id_collision_preserves_the_existing_record (hosted.test_projects.ProjectsTests.test_project_id_collision_preserves_the_existing_record) ... ok\ntest_project_records_and_claims_use_canonical_program_names (hosted.test_projects.ProjectsTests.test_project_records_and_claims_use_canonical_program_names) ... ok\ntest_publication_fence_and_committed_usage_survive_deletion (hosted.test_projects.ProjectsTests.test_publication_fence_and_committed_usage_survive_deletion) ... ok\ntest_publication_winning_fence_stales_confirmation_and_preserves_committed_usage (hosted.test_projects.ProjectsTests.test_publication_winning_fence_stales_confirmation_and_preserves_committed_usage) ... ok\ntest_reentrant_delete_during_publisher_callback_cannot_consume (hosted.test_projects.ProjectsTests.test_reentrant_delete_during_publisher_callback_cannot_consume) ... ok\ntest_resolver_requires_storage_identity_and_fixture_counts_are_scoped (hosted.test_projects.ProjectsTests.test_resolver_requires_storage_identity_and_fixture_counts_are_scoped) ... ok\ntest_retired_command_is_isolated_from_other_accounts_and_programs (hosted.test_projects.ProjectsTests.test_retired_command_is_isolated_from_other_accounts_and_programs) ... ok\ntest_retired_commands_never_silently_replace (hosted.test_projects.ProjectsTests.test_retired_commands_never_silently_replace) ... ok\ntest_abandoned_expiry_status_cancellation_and_repeated_cleanup (hosted.test_uploads.UploadTests.test_abandoned_expiry_status_cancellation_and_repeated_cleanup) ... ok\ntest_adapter_lookup_failure_is_safe_and_reads_no_bytes (hosted.test_uploads.UploadTests.test_adapter_lookup_failure_is_safe_and_reads_no_bytes) ... ok\ntest_admission_loss_before_successful_attachment_reply_hides_source_and_retains_bytes (hosted.test_uploads.UploadTests.test_admission_loss_before_successful_attachment_reply_hides_source_and_retains_bytes) ... ok\ntest_admission_loss_during_validation_cleans_without_attachment (hosted.test_uploads.UploadTests.test_admission_loss_during_validation_cleans_without_attachment) ... ok\ntest_atomic_attachment_scope_and_prepare_before_publication (hosted.test_uploads.UploadTests.test_atomic_attachment_scope_and_prepare_before_publication) ... ok\ntest_attachment_before_deletion_stales_the_confirmation_and_keeps_the_source (hosted.test_uploads.UploadTests.test_attachment_before_deletion_stales_the_confirmation_and_keeps_the_source) ... ok\ntest_attachment_committed_then_exception_keeps_winner (hosted.test_uploads.UploadTests.test_attachment_committed_then_exception_keeps_winner) ... ok\ntest_cleanup_after_finalization_collision_preserves_prior_object (hosted.test_uploads.UploadTests.test_cleanup_after_finalization_collision_preserves_prior_object) ... ok\ntest_cleanup_can_resume_after_removing_only_the_staging_half (hosted.test_uploads.UploadTests.test_cleanup_can_resume_after_removing_only_the_staging_half) ... ok\ntest_clock_failure_is_unavailable_and_maintenance_can_retry (hosted.test_uploads.UploadTests.test_clock_failure_is_unavailable_and_maintenance_can_retry) ... ok\ntest_committed_attachment_then_delete_and_lost_reply_never_erases_source (hosted.test_uploads.UploadTests.test_committed_attachment_then_delete_and_lost_reply_never_erases_source) ... ok\ntest_competing_intents_have_at_most_one_winner_and_cleanup_losers (hosted.test_uploads.UploadTests.test_competing_intents_have_at_most_one_winner_and_cleanup_losers) ... ok\ntest_conditional_attachment_holds_lock_from_live_lookup_through_replacement (hosted.test_uploads.UploadTests.test_conditional_attachment_holds_lock_from_live_lookup_through_replacement) ... ok\ntest_configuration_is_required_and_private_paths_are_not_request_values (hosted.test_uploads.UploadTests.test_configuration_is_required_and_private_paths_are_not_request_values) ... ok\ntest_decimal_boundary_streams_use_server_read_bytes (hosted.test_uploads.UploadTests.test_decimal_boundary_streams_use_server_read_bytes) ... ok\ntest_delete_during_validation_fences_attachment_and_cleans_only_the_loser (hosted.test_uploads.UploadTests.test_delete_during_validation_fences_attachment_and_cleans_only_the_loser) ... ok\ntest_deleted_losing_upload_partial_cleanup_is_retryable_by_maintenance (hosted.test_uploads.UploadTests.test_deleted_losing_upload_partial_cleanup_is_retryable_by_maintenance) ... ok\ntest_deletion_holds_lock_against_a_waiting_conditional_attachment (hosted.test_uploads.UploadTests.test_deletion_holds_lock_against_a_waiting_conditional_attachment) ... ok\ntest_eof_expiry_does_not_start_validation (hosted.test_uploads.UploadTests.test_eof_expiry_does_not_start_validation) ... ok\ntest_exact_completion_and_read_errors_never_attach (hosted.test_uploads.UploadTests.test_exact_completion_and_read_errors_never_attach) ... ok\ntest_existing_source_wins_before_bytes_are_read (hosted.test_uploads.UploadTests.test_existing_source_wins_before_bytes_are_read) ... ok\ntest_expiry_before_receive_during_read_and_after_validation (hosted.test_uploads.UploadTests.test_expiry_before_receive_during_read_and_after_validation) ... ok\ntest_failed_descriptor_wrap_and_unlink_remain_pending_until_reconcile (hosted.test_uploads.UploadTests.test_failed_descriptor_wrap_and_unlink_remain_pending_until_reconcile) ... ok\ntest_invalid_count_purpose_length_and_occupied_source (hosted.test_uploads.UploadTests.test_invalid_count_purpose_length_and_occupied_source) ... ok\ntest_invalid_identity_and_lost_admission_deny_before_read_and_completed_replay (hosted.test_uploads.UploadTests.test_invalid_identity_and_lost_admission_deny_before_read_and_completed_replay) ... ok\ntest_media_storage_finalize_and_attach_failures_cleanup (hosted.test_uploads.UploadTests.test_media_storage_finalize_and_attach_failures_cleanup) ... ok\ntest_missing_and_foreign_projects_intents_and_programs_are_indistinguishable (hosted.test_uploads.UploadTests.test_missing_and_foreign_projects_intents_and_programs_are_indistinguishable) ... ok\ntest_nonbinary_and_unbounded_streams_rejected (hosted.test_uploads.UploadTests.test_nonbinary_and_unbounded_streams_rejected) ... ok\ntest_partial_finalization_and_cleanup_failure_remain_discoverable_retryable (hosted.test_uploads.UploadTests.test_partial_finalization_and_cleanup_failure_remain_discoverable_retryable) ... ok\ntest_same_intent_serializes_and_replays_without_second_read (hosted.test_uploads.UploadTests.test_same_intent_serializes_and_replays_without_second_read) ... ok\ntest_storage_collision_does_not_remove_objects_this_intent_did_not_create (hosted.test_uploads.UploadTests.test_storage_collision_does_not_remove_objects_this_intent_did_not_create) ... ok\ntest_success_reopen_stable_retry_preserves_work_and_usage (hosted.test_uploads.UploadTests.test_success_reopen_stable_retry_preserves_work_and_usage) ... ok\ntest_successful_attachment_reply_after_deletion_does_not_disclose_or_erase_source (hosted.test_uploads.UploadTests.test_successful_attachment_reply_after_deletion_does_not_disclose_or_erase_source) ... ok\ntest_uncertain_attachment_retains_object_until_safe_reconciliation (hosted.test_uploads.UploadTests.test_uncertain_attachment_retains_object_until_safe_reconciliation) ... ok\ntest_upload_on_a_deleted_project_is_rejected_and_its_candidate_cleans (hosted.test_uploads.UploadTests.test_upload_on_a_deleted_project_is_rejected_and_its_candidate_cleans) ... ok\ntest_indirect_demuxers_cannot_be_configured (hosted.test_uploads.ValidatorTests.test_indirect_demuxers_cannot_be_configured) ... ok\ntest_missing_policy_rejected (hosted.test_uploads.ValidatorTests.test_missing_policy_rejected) ... ok\n\n----------------------------------------------------------------------\nRan 70 tests in 0.081s\n\nOK\n"
+    }
+  ],
+  "child_resources": {
+    "user_cpu_seconds": 0.51332,
+    "system_cpu_seconds": 0.028832,
+    "cumulative_child_peak_rss_kib": 31456,
+    "scope": "Linux child-process high-water RSS, not container peak or production sizing."
+  },
+  "new_billable_resources": 0
+}

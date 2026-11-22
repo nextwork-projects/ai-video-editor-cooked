@@ -1,0 +1,13 @@
+{
+  "date": "2026-11-21",
+  "prior_file_sha256": {
+    "_bmad-output/specs/spec-kembar-early-access-launch/SESSION-LOG.md": "6916b78e3c285f38cf53a84d7ee6f4917937211de7760ae3e95ce10e270b04f4",
+    "_bmad-output/specs/spec-kembar-early-access-launch/START-HERE.md": "00c84a01d8ffc46c529d2281705bb0c28ba8945f066d1e8821063fe3cd829b3a",
+    "tests/demos.sh": "b6ef26f1222003f8d1013682f8d39a3dbc580f741d26a93ac61cc008d876589f",
+    "tests/launch_fixtures.py": "bf955cd4a44abd007084e15a859e9ef1b87fba532bc1e8ca7ca1565c61664229",
+    "tests/test_launch_fixtures.py": "eb4d8218fd6713c76d81c1a1719017bea68f4bda306f7004918976a92afe09ec"
+  },
+  "scope": "Before this Docker phase updates checkpoint navigation; preserve existing code and prior log entries.",
+  "prior_log_entries_sha256": "993c8024721df482f12b7e6a5717422d0f4067019734aa996f5fae79eb1490c2",
+  "prior_log_entries_end_marker": "Stop at this bounded checkpoint; do not start another epic or the hosted shell\nto bypass LAUNCH-01.\n"
+}

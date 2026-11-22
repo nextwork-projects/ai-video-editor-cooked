@@ -1,0 +1,85 @@
+{
+  "package": "LAUNCH-02",
+  "date": "2026-11-22",
+  "scope": "local foundation and hosted shell; not production readiness",
+  "environment": "development",
+  "base_url": "http://127.0.0.1:8899",
+  "transport": "loopback HTTP, temporary SQLite state directory, deleted after the run",
+  "driver": {
+    "tool": "Playwright MCP browser",
+    "engine": "Chromium 157",
+    "platform": "macOS"
+  },
+  "viewports": [
+    {"width": 1280, "height": 900},
+    {"width": 390, "height": 844}
+  ],
+  "console_messages": {"total": 0, "errors": 0, "warnings": 0},
+  "flow": [
+    {"step": "access_page", "result": "rendered", "title": "Sign in · kembar.", "h1": "Your next edit starts here."},
+    {"step": "request_link", "result": "link_sent", "token_in_response": false, "expiry_named_in_ui": true},
+    {"step": "verify_link_new_tab", "result": "authenticated", "redirect": "/work"},
+    {"step": "pending_access", "result": "blocked", "heading": "Your access is pending", "start_action_present": false},
+    {"step": "operator_test_grant", "result": "granted", "environment": "development"},
+    {"step": "saved_work_empty", "result": "empty", "allowance_text": ["0 of 1", "0 of 1"], "start_action_present": true},
+    {"step": "start_project", "result": "created", "page": "/work/<id>", "stage": "Setup", "footage": "Not attached yet"},
+    {"step": "saved_work_occupied", "result": "occupied", "project_allowance_text": "1 of 1"},
+    {"step": "delete_dialog", "result": "open", "initial_focus": "Cancel", "escape_returns_focus": "Delete"},
+    {"step": "delete_project", "result": "deleted", "success_message_shown": true, "projects_after": "0 of 1", "masters_after": "0 of 1"},
+    {"step": "sign_out", "result": "signed_out", "redirect": "/access", "protected_route_redirects": true},
+    {"step": "server_restart", "result": "persisted", "grant_persisted": true, "project_collection": "empty"}
+  ],
+  "references": {
+    "analysis_connected": false,
+    "selection_only": true,
+    "files_chosen": 3,
+    "bytes_total": 4613733,
+    "within_agreed_range": true,
+    "trait_instructions_written": true,
+    "coverage": [
+      {"step": "Reference videos chosen", "actual": "3 of 3-6", "status": "Ready"},
+      {"step": "Trait instructions", "actual": "Written", "status": "Ready"},
+      {"step": "Analysis", "actual": "Not connected", "status": "Blocked"},
+      {"step": "Style proposal", "actual": "Not connected", "status": "Blocked"}
+    ],
+    "upload_request_made": false
+  },
+  "keyboard": {
+    "tab_order": ["Skip to content", "brand", "Saved work", "References", "Sign out", "email", "send"],
+    "focus_ring": {"style": "solid", "width": "3px", "color": "rgb(5, 147, 198)"}
+  },
+  "layout": {
+    "horizontal_overflow_390": false,
+    "checked_paths": ["/references", "/work"]
+  },
+  "network_on_work": [
+    "GET /work",
+    "GET /assets/app.css",
+    "GET /brand/lockup-dark.svg",
+    "GET /assets/app.js",
+    "GET /api/session",
+    "GET /api/work"
+  ],
+  "third_party_requests": 0,
+  "log_privacy": {"fields": "method and path only", "token_lines": 0},
+  "screenshots": [
+    "screens/access-wide.png",
+    "screens/work-pending-wide.png",
+    "screens/work-empty-wide.png",
+    "screens/project-wide.png",
+    "screens/work-occupied-wide.png",
+    "screens/delete-dialog-wide.png",
+    "screens/references-selected-wide.png",
+    "screens/work-occupied-narrow.png",
+    "screens/references-narrow.png",
+    "screens/work-deleted-narrow.png"
+  ],
+  "not_qualified": [
+    "reference intake, validation and analysis",
+    "browser footage upload, cut, style, master and download in this UI",
+    "real mail delivery, landing waitlist, payment activation",
+    "retention and erasure",
+    "TLS, multi-process durability and production deployment",
+    "any provider, cost, model or commercial term"
+  ]
+}
