@@ -22,7 +22,7 @@ jobs:
           python hosted/entitlements.py demo
           python hosted/access.py demo
           python hosted/admission.py demo
-          python -m unittest -v hosted.test_projects hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests hosted.test_style_drafts hosted.test_style_review
+          python -m unittest -v hosted.test_projects hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests hosted.test_style_drafts hosted.test_style_review hosted.test_named_styles
 
   # Manifests, skill and agent frontmatter, the shared contracts copy. Linux only: nothing OS-specific.
   plugins:

@@ -297,10 +297,53 @@ coverage, per-reference measurement flags and an opaque `version`.
   Both commands are owner-scoped and reject a stale version; the client must reload the current
   proposal before trying again.
 
-`saved` and `selectable` remain false even after approval. Story 2.3 owns the named save and selection
-flow. Partial results with measured guidance are reviewable in these fixtures; production policy
+The proposal's `saved` and `selectable` fields remain false even after approval or saving a separate
+catalog entry. Partial results with measured guidance are reviewable in these fixtures; production policy
 for incomplete coverage is still open. A production adapter must preserve the atomic version check
 and approval binding in durable, account-scoped storage and only expose the public projection.
+
+### Named styles and project setup
+
+Story 2.3 adds an in-memory catalog to `InMemoryStyleDrafts`, scoped to the verified account,
+program and environment. Compose alongside `Projects` with the **same** `Admission` instance:
+
+```python
+projects = Projects(project_store, admission, Entitlements(policies, project_store))
+styles = StyleDrafts(draft_store, admission, projects=projects)
+saved = styles.save_style(principal, draft_id, version=approved_version, name="Studio captions")
+catalog = styles.list_styles(principal)
+if saved.outcome == "saved":
+    selection = styles.select_style(
+        principal, project_id, style_id=saved.style.id, version=saved.style.version,
+        instructions="Leave the opening shot uncaptioned.",
+    )
+```
+
+An in-memory project store binds to the first `Projects` environment that uses it and rejects
+composition in another environment. Within one environment, live projects remain scoped by
+account and program. The style store enforces environment scope even when shared.
+
+`save_style` and `list_styles` do not require a project. Both a creator-entered name and an
+accepted suggested name use the same `name` argument; the callable does not generate suggestions.
+Saving and selecting require current editing admission; an owner can still list saved styles,
+read drafts and reopen projects after admission lapses.
+The catalog stores the trimmed NFC-normalized name, exact approved version and guidance, and the
+private reference binding. Only ID, display name, version and guidance are returned for a saved style.
+Name collisions use Unicode compatibility normalization and case folding. A retry with the same
+draft ID, approved version and canonically equivalent display name returns the original entry;
+making a new entry requires approval of the current version. Corrections never mutate saved
+entries. Save and review use the same lock.
+
+Selection accepts a catalog ID, not a proposal ID, and rejects a mismatched version without
+substituting another entry. It acquires the catalog lock before the project publication fence.
+The fence checks the live, owned project is still in `setup` and publishes its immutable
+`style_pin` (style ID, version and optional per-video instructions of up to 4,000 characters)
+in one write. Reopening shows that pin; the identical setup selection is a no-op. Conflicting pins and non-setup selections
+instruct the caller to open the project. Missing and foreign resources have identical recovery
+within each resource type. A successful pin invalidates a previous deletion preview. Deleting a
+project does not delete its catalog entry, and no operation reads reference media, reruns analysis,
+or changes render usage. This is a callable composition only; there is no HTTP/UI, durable catalog,
+style-update workflow or rendering.
 
 ## What is deliberately absent
 
@@ -415,7 +458,7 @@ Run this from the repository root:
     python3 -m unittest -v hosted.test_projects
     python3 -m unittest -v hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests
     python3 -m hosted.test_uploads --require-media
-    python3 -m unittest -v hosted.test_style_drafts hosted.test_style_review
+    python3 -m unittest -v hosted.test_style_drafts hosted.test_style_review hosted.test_named_styles
 
 The first upload suite uses only the standard library, real admission and project stores, and
 private filesystem staging. Its exact-size tests use sparse filesystem writes to avoid allocating

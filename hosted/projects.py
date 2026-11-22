@@ -1,4 +1,4 @@
-"""Claim, reopen and delete private saved projects through the callable application service."""
+"""Claim, reopen and delete private saved projects and publish setup state."""
 from __future__ import annotations
 
 import hashlib
@@ -7,7 +7,7 @@ import json
 import secrets
 from abc import abstractmethod
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from threading import RLock
 
@@ -26,6 +26,8 @@ UNKNOWN_PROJECT = "unknown_project"
 STALE_CONFIRMATION = "stale_confirmation"
 CONFIRMATION_REQUIRED = "confirmation_required"
 DELETE_UNAVAILABLE = "delete_unavailable"
+STYLE_PIN_CONFLICT = "style_pin_conflict"
+PROJECT_NOT_IN_SETUP = "project_not_in_setup"
 
 # What a deletion confirmation explains, and the recovery sentences the failures name.
 DELETE_CONFIRMATION_MESSAGE = (
@@ -62,6 +64,22 @@ class ProjectError(Exception):
 
 
 @dataclass(frozen=True)
+class StylePin:
+    """The explicit saved style version and video-specific instructions for one project."""
+
+    style_id: str
+    version: str
+    instructions: str | None = None
+
+    def __post_init__(self):
+        for value in (self.style_id, self.version):
+            if type(value) is not str or not value.strip():
+                raise ValueError("style id and version must be non-empty strings")
+        if self.instructions is not None and type(self.instructions) is not str:
+            raise ValueError("video instructions must be text or None")
+
+
+@dataclass(frozen=True)
 class Project:
     id: str
     account: str
@@ -72,6 +90,7 @@ class Project:
     instructions: tuple[str, ...] = ()
     source: str | None = None
     results: tuple[str, ...] = ()
+    style_pin: StylePin | None = None
 
     def __post_init__(self):
         for name in ("id", "account", "command", "stage"):
@@ -87,6 +106,8 @@ class Project:
             object.__setattr__(self, name, tuple(refs))
         if self.source is not None and (not isinstance(self.source, str) or not self.source.strip()):
             raise ValueError("source must be a non-empty string or None")
+        if self.style_pin is not None and type(self.style_pin) is not StylePin:
+            raise ValueError("style_pin must be a StylePin or None")
         if not isinstance(self.created_at, datetime):
             raise ValueError("created_at must be a datetime")
         instant = self.created_at
@@ -138,6 +159,7 @@ def _contents_digest(project):
         "instructions": list(project.instructions),
         "source": project.source,
         "results": list(project.results),
+        "style_pin": asdict(project.style_pin) if project.style_pin is not None else None,
     }
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -229,6 +251,10 @@ class ProjectStore(UsageLedger):
             raise ValueError("project entitlement scope must match the admission program")
 
     @abstractmethod
+    def bind_environment(self, environment):
+        """Keep all services sharing this project store in one environment."""
+
+    @abstractmethod
     def create_if_allowed(self, project: NewProject, resolver: Entitlements, at: datetime) -> ClaimResult:
         """Serialize scoped replay lookup, capacity resolution and publication of one record."""
 
@@ -271,10 +297,15 @@ class ProjectStore(UsageLedger):
         deleted project also returns None: the live/tombstone decision is authoritative here.
         """
 
+    @abstractmethod
+    def pin_setup_style(self, account, program, project_id, pin: StylePin) -> Project:
+        """Publish an already authorized catalog selection, under the live project fence."""
+
 
 class InMemoryProjects(ProjectStore):
     def __init__(self, projects=(), *, master_history=None):
         self._lock = RLock()
+        self._environment = None
         self._confirmation_key = secrets.token_bytes(32)
         self._master_history = InMemoryMasterHistory() if master_history is None else master_history
         self._records = {}
@@ -287,6 +318,13 @@ class InMemoryProjects(ProjectStore):
                 raise ValueError("duplicate project id or scoped command")
             commands.add(key)
             self._records[project.id] = project
+
+    def bind_environment(self, environment):
+        with self._lock:
+            if self._environment is None:
+                self._environment = environment
+            elif self._environment != environment:
+                raise ValueError("project store is already bound to a different environment")
 
     def _for_scope(self, account, program):
         return tuple(project for project in self._records.values()
@@ -429,6 +467,22 @@ class InMemoryProjects(ProjectStore):
             self._records[project.id] = candidate
             return candidate
 
+    def pin_setup_style(self, account, program, project_id, pin):
+        if type(pin) is not StylePin:
+            raise ValueError("a StylePin is required")
+        with self.publication_fence(account, program, project_id) as project:
+            if project is None:
+                raise ProjectError(UNKNOWN_PROJECT, "This project is not available. Return to Saved work.")
+            if project.stage != STAGE_SETUP:
+                raise ProjectError(PROJECT_NOT_IN_SETUP, "Open the project to continue from its current stage.")
+            if project.style_pin == pin:
+                return project
+            if project.style_pin is not None:
+                raise ProjectError(STYLE_PIN_CONFLICT, "Open the project to review its saved style and instructions.")
+            candidate = replace(project, style_pin=pin)
+            self._records[candidate.id] = candidate
+            return candidate
+
 
 class Projects:
     """Application service for a trusted Principal resolved by the host's auth boundary.
@@ -440,6 +494,7 @@ class Projects:
 
     def __init__(self, store, admission, entitlements, *, clock=None):
         store.require_resolver(entitlements, admission.program)
+        store.bind_environment(admission.environment)
         self._store = store
         self._admission = admission
         self._entitlements = entitlements
@@ -465,6 +520,11 @@ class Projects:
         if project is None:
             raise ProjectError(UNKNOWN_PROJECT, "this project is not available")
         return project
+
+    def _pin_style(self, principal, project_id, pin):
+        """Trusted style service only: it must verify the exact scoped catalog entry first."""
+        account = self._authenticated(principal)
+        return self._store.pin_setup_style(account, self._admission.program, project_id, pin)
 
     def delete_confirmation(self, principal, project_id):
         """Preview one confirmed deletion: identify the project and explain its effects, without mutation."""

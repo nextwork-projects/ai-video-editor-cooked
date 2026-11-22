@@ -1,4 +1,4 @@
-"""Callable private style-draft intake/review and a separately composed host worker."""
+"""Callable private style drafts and named styles, with a separately composed host worker."""
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -10,9 +10,11 @@ import secrets
 from threading import Lock
 from time import time
 from typing import BinaryIO, ContextManager, Iterable, Protocol
+from unicodedata import category, normalize
 
 from .access import Principal
 from .admission import AdmissionError, PRODUCTION
+from .projects import Project, ProjectError, Projects, StylePin
 from .style_analysis import (AnalysisReport, CAPTIONS, PACING, TRAITS, CaptionGuidance,
                              MediaSource, PacingGuidance, TEARDOWN)
 
@@ -22,6 +24,9 @@ INSTAGRAM_TARGET = 12
 _HANDLE = re.compile(r"[a-zA-Z0-9_](?:[a-zA-Z0-9_.]{0,28}[a-zA-Z0-9_])?")
 _REFERENCE_ID = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}")
 _TOKEN = re.compile(r"[0-9a-f]{32}")
+_STYLE_ID = re.compile(r"style_[0-9a-f]{32}")
+_BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+_INSTRUCTIONS_LIMIT = 4000
 
 
 @dataclass(frozen=True)
@@ -118,6 +123,26 @@ class DraftStatus:
 
 
 @dataclass(frozen=True)
+class SavedStyle:
+    """Public catalog entry. The source draft and reference binding are kept separately."""
+
+    id: str
+    name: str
+    version: str
+    guidance: DraftGuidance
+
+
+@dataclass(frozen=True)
+class NamedStyleResult:
+    outcome: str
+    style: SavedStyle | None = None
+    styles: tuple[SavedStyle, ...] = ()
+    project: Project | None = None
+    reason: str | None = None
+    guidance: str | None = None
+
+
+@dataclass(frozen=True)
 class _Job:
     id: str
     scope: DraftScope
@@ -166,12 +191,22 @@ class _DraftRecord:
     reference_set: _ReferenceSet | None = None
 
 
+@dataclass(frozen=True)
+class _SavedStyleRecord:
+    scope: DraftScope
+    source_draft_id: str
+    view: SavedStyle
+    reference_set: _ReferenceSet = field(repr=False)
+    name_key: str
+
+
 class InMemoryStyleDrafts:
-    """Process-local queue/store. Review and worker transitions share one lock."""
+    """Process-local queue and catalog. Review, worker transitions and style saves share one lock."""
 
     def __init__(self):
         self._jobs = {}
         self._records = {}
+        self._styles = {}
         self._lock = Lock()
 
     def add(self, job):
@@ -255,6 +290,73 @@ class InMemoryStyleDrafts:
             self._records[draft_id] = replace(found, view=updated)
             return updated
 
+    def save_style(self, scope, draft_id, version, name):
+        with self._lock:
+            found = self._records.get(draft_id)
+            if found is None or found.scope != scope:
+                return _style_denied("unknown_draft", "This draft is not available.")
+            display = _style_name(name)
+            if display is None:
+                return _style_denied("invalid_name", "Enter a name of 1–100 characters without control characters.")
+            name_key = normalize("NFKC", normalize("NFKC", display).casefold())
+            existing = next((style for style in self._styles.values()
+                             if style.scope == scope and style.name_key == name_key), None)
+            if (existing is not None and type(version) is str
+                    and (existing.source_draft_id, existing.view.version) == (draft_id, version)
+                    and existing.view.name == display):
+                # A lost reply remains retryable even if the draft has since changed. No new write.
+                return NamedStyleResult("saved", style=existing.view)
+
+            view = found.view
+            if (not view.approved or view.draft is None or found.reference_set is None
+                    or type(version) is not str or version != view.version):
+                return _style_denied("approval_required", "Review and approve the current style proposal.")
+            if existing is not None:
+                return _style_denied("duplicate_name", "Choose another name for this style.")
+
+            id_ = "style_" + secrets.token_hex(16)
+            if id_ in self._styles:
+                raise ValueError("style id already exists")
+            saved = SavedStyle(id_, display, view.version, view.draft)
+            result = NamedStyleResult("saved", style=saved)
+            self._styles[id_] = _SavedStyleRecord(scope, draft_id, saved, found.reference_set, name_key)
+            return result
+
+    def list_styles(self, scope):
+        with self._lock:
+            return NamedStyleResult("listed", styles=tuple(style.view for style in self._styles.values()
+                                                         if style.scope == scope))
+
+    def select_style(self, scope, style_id, version, instructions, pin_project):
+        # Catalog lock before project publication fence; no project operation acquires this lock.
+        with self._lock:
+            saved = self._styles.get(style_id)
+            if saved is None or saved.scope != scope:
+                return _unknown_style()
+            if type(version) is not str or version != saved.view.version:
+                return _style_denied("stale_version", "Reload saved styles and review the version before selecting it.")
+            if instructions is not None and (type(instructions) is not str or len(instructions) > _INSTRUCTIONS_LIMIT):
+                return _style_denied("invalid_instructions",
+                                     "Enter up to 4,000 characters of video instructions or leave them out.")
+            pin = StylePin(saved.view.id, saved.view.version, instructions)
+            return NamedStyleResult("selected", project=pin_project(pin))
+
+
+def _style_name(value):
+    if type(value) is not str or any(char in _BIDI_CONTROLS or category(char) in ("Cc", "Cs") for char in value):
+        return None
+    value = normalize("NFC", value.strip())
+    # A joiner or combining mark may be meaningful in a name but cannot be its only content.
+    return value if len(value) <= 100 and any(category(char)[0] not in "CMZ" for char in value) else None
+
+
+def _style_denied(reason, guidance):
+    return NamedStyleResult("denied", reason=reason, guidance=guidance)
+
+
+def _unknown_style():
+    return _style_denied("unknown_style", "This style is not available. Reload saved styles and choose one.")
+
 
 def _denied(reason, guidance):
     return DraftStatus("denied", reason=reason, guidance=guidance)
@@ -290,10 +392,14 @@ def _reference(port, scope, reference_id):
 class StyleDrafts:
     """Public callable boundary. The host passes a verified Principal, never request identity fields."""
 
-    def __init__(self, store, admission, *, private_references: PrivateReferences | None = None):
+    def __init__(self, store, admission, *, private_references: PrivateReferences | None = None,
+                 projects: Projects | None = None):
+        if projects is not None and projects._admission is not admission:
+            raise ValueError("style selection must share the same Admission instance as Projects")
         self._store, self._admission = store, admission
         self._environment, self._program = admission.environment, admission.program
         self._references = private_references if self._environment != PRODUCTION else None
+        self._projects = projects
 
     def _scope(self, account):
         return DraftScope(self._environment, self._program, account)
@@ -318,7 +424,7 @@ class StyleDrafts:
         if (not 1 <= len(traits) <= len(TRAITS) or any(type(trait) is not str or trait not in TRAITS for trait in traits)
                 or len(set(traits)) != len(traits)):
             return _denied("invalid_traits", "Select captions, pacing, or both.")
-        if type(instructions) is not str or not instructions.strip() or len(instructions) > 4000:
+        if type(instructions) is not str or not instructions.strip() or len(instructions) > _INSTRUCTIONS_LIMIT:
             return _denied("invalid_instructions", "Describe what to study in 1–4,000 characters of plain text.")
         if (instagram_handle is None) == (reference_ids is None):
             return _denied("invalid_source", "Choose one source for the draft.")
@@ -383,6 +489,49 @@ class StyleDrafts:
                 pacing: PacingGuidance | None = None):
         """Apply typed creator overrides without re-analyzing references or changing measured coverage."""
         return self._review(principal, draft_id, version, correction=DraftGuidance(captions, pacing))
+
+    def save_style(self, principal, draft_id, *, version, name):
+        """Save the exact current approved proposal under an explicit name."""
+        try:
+            decision = self._admission.evaluate(principal)
+            if not decision.allowed:
+                return _style_denied(decision.state, decision.guidance)
+            if type(draft_id) is not str or not _TOKEN.fullmatch(draft_id):
+                return _style_denied("unknown_draft", "This draft is not available.")
+            return self._store.save_style(self._scope(decision.account), draft_id, version, name)
+        except AdmissionError:
+            return _style_denied("no_identity_context", "Sign in to save a style.")
+        except Exception:
+            return _style_denied("catalog_unavailable", "Reload saved styles or retry the same save.")
+
+    def list_styles(self, principal):
+        """Read the public catalog for the verified account, program and environment."""
+        try:
+            scope = self._account_scope(principal)
+            if scope is None:
+                return _style_denied("no_identity_context", "Sign in to see your saved styles.")
+            return self._store.list_styles(scope)
+        except Exception:
+            return _style_denied("catalog_unavailable", "Retry when saved styles are available.")
+
+    def select_style(self, principal, project_id, *, style_id, version, instructions=None):
+        """Pin the explicit saved version without reopening its source media."""
+        try:
+            decision = self._admission.evaluate(principal)
+            if not decision.allowed:
+                return _style_denied(decision.state, decision.guidance)
+            if type(style_id) is not str or not _STYLE_ID.fullmatch(style_id):
+                return _unknown_style()
+            if self._projects is None:
+                return _style_denied("selection_unavailable", "Open the project and retry when selection is available.")
+            pin_project = partial(self._projects._pin_style, principal, project_id)
+            return self._store.select_style(self._scope(decision.account), style_id, version, instructions, pin_project)
+        except AdmissionError:
+            return _style_denied("no_identity_context", "Sign in to select a style.")
+        except ProjectError as error:
+            return _style_denied(error.reason, error.message)
+        except Exception:
+            return _style_denied("selection_unavailable", "Open the project to check its style, then retry selection.")
 
 
 class StyleDraftWorker:
