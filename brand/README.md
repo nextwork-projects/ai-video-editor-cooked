@@ -1,15 +1,15 @@
-# kembar — brand assets
+# kembar brand assets
 
 Open `preview.html` in a browser to see every file on dark, light, sky and pink.
 
 ## The name
 
-**kembar** — Indonesian for *twin*. Two versions of the same take: your video, and the one that
+**kembar** means *twin* in Indonesian. Two versions of the same take: your video, and the one that
 looks like you made it.
 
 Lowercase. The period is part of the **wordmark** and belongs only there: the lockups and the page
 title carry `kembar.`, while body copy writes `kembar` with no period, so it reads inside a
-sentence. Do not type the wordmark by hand in a font — use the lockup files.
+sentence. Use the lockup files instead of typing the wordmark by hand in a font.
 
 Tagline in English: **the edit that looks like you.** In Indonesian: **edit yang kelihatan kamu
 yang bikin.**
@@ -37,14 +37,14 @@ made; the front frame is the one you kept.
 |---|---|---|
 | Sky Blue | `#0593C6` | The tile, interactive accents, links, the emphasised word. 5.16:1 on Ink. |
 | Hot Pink | `#D83995` | The second frame, the "after" highlight, emphasis. One per screen. 4.51:1 on Ink. |
-| Pink ink | `#150008` | Text on pink. 5.2:1 — pink is too light to hold white or ink text safely. |
+| Pink ink | `#150008` | Text on pink. 5.2:1, because pink is too light to hold white or ink text safely. |
 | White | `#FCFFFF` | Text on dark, the front frame. |
 | Ink | `#071A24` | Background for dark surfaces, wordmark on light. |
 
 Hot Pink is an accent, not a surface. If a layout has pink in three places, one of them is wrong.
 Because it sits at 4.51:1 on Ink, never put small text in pink.
 
-Do not put the tile version of the mark on a pink background — the back frame disappears into the
+Do not put the tile version of the mark on a pink background: the back frame disappears into the
 field. On pink, use the white lockup or drop the tile.
 
 ## Rules
@@ -53,7 +53,7 @@ field. On pink, use the white lockup or drop the tile.
 - Clear space around the mark: half the tile height on all sides.
 - Never recolour the frames to anything outside the palette, and never rebuild the mark with a
   different play glyph.
-- The wordmark is outlined — it carries no font dependency. Do not retype it in a font.
+- The wordmark is outlined, so it carries no font dependency. Do not retype it in a font.
 
 ## Typography
 
