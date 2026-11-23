@@ -36,13 +36,18 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _progress  # noqa: E402
-from fetch import OUT_ROOT, slug  # noqa: E402
+if __package__:
+    from . import _progress
+    from .fetch import OUT_ROOT, slug
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _progress  # noqa: E402
+    from fetch import OUT_ROOT, slug  # noqa: E402
 
 WORK_W = 720          # analysis width, px (most TikTok and Shorts are 720 or 1080 wide)
 SAMPLE_FPS = 3
@@ -80,17 +85,27 @@ def decode(path, w, h, fps=None, t0=None, dur=None, gray=False):
         cmd += ["-t", f"{dur:.3f}"]
     vf = (f"fps={fps}," if fps else "") + f"scale={w}:{h}"
     c = 1 if gray else 3
-    p = subprocess.Popen(cmd + ["-vf", vf, "-f", "rawvideo", "-pix_fmt", "gray" if gray else "rgb24", "-"],
-                         stdout=subprocess.PIPE)
+    p = subprocess.Popen(cmd + ["-map", "0:v:0", "-vf", vf, "-f", "rawvideo",
+                                "-pix_fmt", "gray" if gray else "rgb24", "-"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if __package__ else None,
+                         stdin=subprocess.DEVNULL if __package__ else None)
     n = w * h * c
-    while True:
-        buf = p.stdout.read(n)
-        if len(buf) < n:
-            break
-        a = np.frombuffer(buf, np.uint8).reshape(h, w, c)
-        yield a[:, :, 0] if gray else a
-    p.stdout.close()
-    p.wait()
+    exhausted = False
+    try:
+        while True:
+            buf = p.stdout.read(n)
+            if len(buf) < n:
+                exhausted = True
+                break
+            a = np.frombuffer(buf, np.uint8).reshape(h, w, c)
+            yield a[:, :, 0] if gray else a
+    finally:
+        p.stdout.close()
+        if not exhausted and p.poll() is None:
+            p.kill()
+        code = p.wait()
+    if code and __package__:
+        raise ValueError("video decode failed")
 
 
 # ---------- engines ----------
@@ -813,12 +828,13 @@ def measure_video(path, words, ocr=None, faces=None, engine="vision", fps=SAMPLE
     em_k = EM_PER_BOX.get(engine, 1.0)
     samples, thumbs = [], []
     dark = np.zeros(H)
-    for i, f in enumerate(decode(path, W, H, fps)):
-        dark += (f.max(axis=2) < 28).mean(axis=1)
-        t = round(i / fps, 3)
-        lines = [{"text": tx, "box": [round(v, 4) for v in b]} for tx, b in (ocr(f, t) if ocr else [])]
-        samples.append({"t": t, "lines": lines, "face": faces(f) if faces else None})
-        thumbs.append(f[::max(1, H // 96), ::max(1, W // 54)].reshape(-1, 3))
+    with closing(decode(path, W, H, fps)) as frames:
+        for i, f in enumerate(frames):
+            dark += (f.max(axis=2) < 28).mean(axis=1)
+            t = round(i / fps, 3)
+            lines = [{"text": tx, "box": [round(v, 4) for v in b]} for tx, b in (ocr(f, t) if ocr else [])]
+            samples.append({"t": t, "lines": lines, "face": faces(f) if faces else None})
+            thumbs.append(f[::max(1, H // 96), ::max(1, W // 54)].reshape(-1, 3))
     n = len(samples)
     if not n:
         raise SystemExit(f"no frames decoded from {path}")

@@ -9,15 +9,15 @@ from datetime import datetime, timedelta, timezone
 from threading import Barrier, Event
 from unittest.mock import patch
 
-from .access import ELIGIBILITY_DENIED, InMemoryWaitlist, Principal, new_access
-from .admission import GRANTED, PAID_ACCESS_PENDING, PAYMENT, PRODUCTION, GrantEvent, new_admission
-from .entitlements import (
+from hosted.access import ELIGIBILITY_DENIED, InMemoryWaitlist, Principal, new_access
+from hosted.admission import GRANTED, PAID_ACCESS_PENDING, PAYMENT, PRODUCTION, GrantEvent, new_admission
+from hosted.entitlements import (
     MASTER_ALLOWANCE_EXHAUSTED, NO_POLICY_CONTEXT, NO_PROJECT_ALLOWED, PROGRAM,
     PROJECT_CAPACITY_REACHED, SCOPE_ACCOUNT, SCOPE_PROGRAM, EntitlementError, Entitlements,
     InMemoryMasterHistory, InMemoryPolicyStore, InMemoryUsageLedger, PolicyRecord,
     seed_early_access_defaults,
 )
-from .projects import (
+from hosted.projects import (
     CONFIRMATION_REQUIRED, CREATED, DELETED, DELETE_UNAVAILABLE, DENIED,
     NO_COMMAND_CONTEXT, NO_IDENTITY_CONTEXT, REPLAYED,
     STALE_CONFIRMATION, UNKNOWN_PROJECT,

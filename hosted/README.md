@@ -229,6 +229,138 @@ Timeout values, container/codec/audio acceptance and upload expiry above demonst
 only and require production composition decisions. Local editor auto-start code is not reused.
 These tests verify the callable service; deployed end-to-end upload has not been verified.
 
+### Private style drafts
+
+`style_drafts.py` is story 2.1. `StyleDrafts.submit` takes a trusted `Principal`, a nonempty list
+of distinct traits (`captions`, `pacing`), a nonblank instructions string, and exactly one source:
+`instagram_handle` (a handle, not a URL) or `reference_ids` (3–6 distinct opaque IDs). It rechecks
+paid admission and returns `pending` with an opaque draft ID. Submission never lists, opens or
+analyzes media. The private fixture route only checks already-validated catalog metadata at intake.
+`status(principal, draft_id)` checks identity and owner, environment and program; an authenticated
+non-owner sees the same response as for a missing draft. An owner can still read a draft after
+paid admission lapses. No project, approved style, render permission or usage is created or changed.
+
+Compose a separate `StyleDraftWorker(store, admission, analyzer, instagram=provider)` with the
+same `InMemoryStyleDrafts` instance and admission environment/program. Only a trusted host
+dispatcher calls `worker.pending_ids()` and `worker.run(draft_id)`. A store claim atomically
+moves pending to running; duplicate deliveries do no work. Completed analyses report `complete`,
+`partial` or `failed`, with target, selected and analyzed counts. `analyzed` counts clips that yielded
+at least one requested measurement. Per-reference positions show which measurements succeeded or
+which media could not be opened or validated, without exposing the source identifiers.
+Complete requires a complete listing and all selected traits measured on all target clips. A measured finding that no
+captions were detected counts; missing OCR, unreadable media, and absent measurements do not.
+The API never publishes source IDs, paths, filenames, bytes, raw OCR/transcripts, the brief, or
+provider errors. Public output is measured caption placement, size, line/word count and case, or
+cuts per minute when selected. These draft suggestions never authorize copying footage, audio,
+voice, identity or branding.
+
+- The injected `InstagramProvider` lists normalized records with an opaque string `id`,
+  `media_type` of `VIDEO` or `REEL` for eligible media, and a publication `timestamp` in Unix
+  seconds. The adapter must list enough candidates to cover the latest dated videos, not already
+  choose by engagement. The worker picks up to 12 distinct dated videos newest first, omitting
+  photos, carousels and undated entries. The provider opens media for an ID from that listing
+  using the same scope and handle. No live provider is selected; a missing or unavailable provider
+  fails with safe coverage and suggests the private-reference route where enabled. A listing
+  interrupted after yielding candidates can produce partial coverage, never a complete draft.
+- Private references are a **non-production fixture only**. Inject the same `PrivateReferences`
+  catalog into the API and worker. The catalog must resolve IDs only under the supplied
+  environment/program/account, return validated immutable `style_reference` records with
+  non-rebinding IDs, and enforce
+  that binding again when it opens their bytes. The worker checks the metadata again before
+  requesting each stream. Both API and worker ignore the catalog in production. This is not an
+  upload endpoint and cannot use raw footage or its project/size policy.
+- Both media ports open private, bounded context-managed binary streams. `TeardownAnalysis`
+  requires host configuration for `max_bytes`, a callable `validate_media(path)` that returns
+  `None` only for validated, self-contained video (otherwise raises), and optionally a private
+  `workspace_root`.
+  It stages to a per-job temporary directory, deletes each clip after measurement, and removes
+  the directory on exit. It calls teardown's OCR/look and cut measurement functions without CLI,
+  browser login, editor caches or frame-sheet exports. Caption detection uses OCR without a speech
+  transcript; cuts per minute measure cuts, not speech tempo. This analyzer measures the explicitly
+  selected traits only; it does not interpret or apply the free-text brief. A future creator-facing
+  form must make that distinction clear and confirm the selected traits before submission.
+
+**Production gates:** approve and integrate a hosted provider with explicit authorization, timeouts
+and bounded listing/reads; bind trusted HTTP/session and worker dispatch separately; and use
+durable private draft/job state with atomic claims, recovery for interrupted workers and retention
+and cleanup policy. Approve byte/media policy (including container, codec, duration, frame rate and
+dimensions) and qualify validation and cleanup for each provider. Run analysis in bounded,
+isolated workers with no access to editor credentials or unrelated storage, and enforce CPU,
+memory, disk, runtime and subprocess limits outside these callable fixtures. In-memory claims do not
+recover a process crash, and temporary-directory cleanup alone does not guarantee crash cleanup.
+Live hosted provider access and production reference upload are not verified or enabled here.
+
+### Style analysis review
+
+Story 2.2 extends the same callable service; it does not add a new transport or style catalog.
+`status` identifies a reviewable result as `kind="style_proposal"` and returns the typed guidance,
+coverage, per-reference measurement flags and an opaque `version`.
+
+- `correct(principal, draft_id, version=version, captions=..., pacing=...)` accepts one or both
+  of `CaptionGuidance` and `PacingGuidance` for already measured traits. Omitted values stay
+  unchanged. A change publishes a new, unapproved version and lists the modified traits in
+  `corrected_traits`. These are creator overrides, not new measurements. Coverage is unchanged
+  and the worker does not reopen references or select a new set of videos.
+- `approve(principal, draft_id, version=version)` explicitly approves that result against its
+  privately recorded reference set. Repeating approval of the current version is idempotent.
+  Both commands are owner-scoped and reject a stale version; the client must reload the current
+  proposal before trying again.
+
+The proposal's `saved` and `selectable` fields remain false even after approval or saving a separate
+catalog entry. Partial results with measured guidance are reviewable in these fixtures; production policy
+for incomplete coverage is still open. A production adapter must preserve the atomic version check
+and approval binding in durable, account-scoped storage and only expose the public projection.
+
+### Named styles and project setup
+
+Story 2.3 adds an in-memory catalog to `InMemoryStyleDrafts`, scoped to the verified account,
+program and environment. Compose alongside `Projects` with the **same** `Admission` instance:
+
+```python
+projects = Projects(project_store, admission, Entitlements(policies, project_store))
+styles = StyleDrafts(draft_store, admission, projects=projects)
+saved = styles.save_style(principal, draft_id, version=approved_version, name="Studio captions")
+catalog = styles.list_styles(principal)
+if saved.outcome == "saved":
+    selection = styles.select_style(
+        principal, project_id, style_id=saved.style.id, version=saved.style.version,
+        instructions="Leave the opening shot uncaptioned.",
+    )
+```
+
+An in-memory project store binds to the first `Projects` environment that uses it and rejects
+composition in another environment. Within one environment, live projects remain scoped by
+account and program. The style store enforces environment scope even when shared.
+
+`save_style` and `list_styles` do not require a project. Both a creator-entered name and an
+accepted suggested name use the same `name` argument; the callable does not generate suggestions.
+Saving and selecting require current editing admission; an owner can still list saved styles,
+read drafts and reopen projects after admission lapses.
+The catalog stores the trimmed NFC-normalized name, exact approved version and guidance, and the
+private reference binding. Only ID, display name, version and guidance are returned for a saved style.
+Name collisions use Unicode compatibility normalization and case folding. A retry with the same
+draft ID, approved version and canonically equivalent display name returns the original entry;
+making a new entry requires approval of the current version. Corrections never mutate saved
+entries. Save and review use the same lock.
+
+Selection accepts a catalog ID, not a proposal ID, and rejects a mismatched version without
+substituting another entry. It acquires the catalog lock before the project publication fence.
+The fence checks the live, owned project is still in `setup` and publishes its immutable
+`style_pin` (style ID, version and optional per-video instructions of up to 4,000 characters)
+in one write. Reopening shows that pin; the identical setup selection is a no-op. Conflicting pins and non-setup selections
+instruct the caller to open the project. Missing and foreign resources have identical recovery
+within each resource type. A successful pin invalidates a previous deletion preview. Deleting a
+project does not delete its catalog entry, and no operation reads reference media, reruns analysis,
+or changes render usage. This is a callable composition only; there is no HTTP/UI, durable catalog,
+style-update workflow or rendering.
+
+The durable project store carries that pin too: migration `002_style_pin_and_environment` adds the
+`style_pin` column, and `SqliteProjects.pin_setup_style` publishes the same immutable record under the
+project transaction, so a restart reopens the exact selected version. The same migration records the
+one environment the database was first composed in; `ProjectStore.bind_environment` (called by
+`Projects`) then refuses a restart under another environment instead of writing one environment's rows
+into another's scope. The style catalog itself still has no durable adapter.
+
 ## What is deliberately absent
 
 There is no ORM, no queue, no production object store, no mail provider, no waitlist provider client,
@@ -295,6 +427,9 @@ database and waitlist. The application layer uses entitlement decisions for gate
   check from the append or append in a later callback. This in-memory fence does not implement a
   render pipeline or make multiple durable stores transactional; real workers and the selected
   database/history adapter must supply that publication transaction before deployment.
+- `ProjectStore.bind_environment(environment)` is called once by `Projects` so every service sharing a
+  store agrees on one environment. The durable adapter persists that binding; a durable adapter added
+  later for another store must do the same rather than keeping the binding in process memory.
 - Master publication (Epic 6) appends a consumption only after a successful render, never for a preview,
   revision, download or failure. The append belongs in the authorized publication transaction, not in a
   worker-success callback that can race or be retried independently.
@@ -343,6 +478,7 @@ Run this from the repository root:
     python3 -m unittest -v hosted.test_projects
     python3 -m unittest -v hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests
     python3 -m hosted.test_uploads --require-media
+    python3 -m unittest -v hosted.test_style_drafts hosted.test_style_review hosted.test_named_styles
 
 The first upload suite uses only the standard library, real admission and project stores, and
 private filesystem staging. Its exact-size tests use sparse filesystem writes to avoid allocating
@@ -352,3 +488,5 @@ invalid, audio-only, corrupted, rejected-container and rejected-codec media, plu
 and probe/decode timeouts. `--require-media` fails if either tool is absent rather than skipping;
 CI runs it on every supported media-equipped OS. Ordinary unittest discovery skips only the
 real-media class when tools are unavailable. The minimum Python 3.9 CI job runs the stdlib checks.
+The style-draft suite exercises the callable API and worker with private fixture providers and
+isolates optional OCR and video tools while verifying calls to the existing teardown functions.

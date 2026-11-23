@@ -20,12 +20,12 @@ from datetime import timedelta
 from threading import Barrier, Event
 from unittest.mock import patch
 
-from .access import InMemoryWaitlist, Principal
-from .admission import PRODUCTION, new_admission
-from .entitlements import PROGRAM, Entitlements
-from .projects import DELETED, DeleteResult, InMemoryProjects, Projects, STALE_CONFIRMATION
-from . import test_projects as project_contract
-from .uploads import (
+from hosted import test_projects as project_contract
+from hosted.access import InMemoryWaitlist, Principal
+from hosted.admission import PRODUCTION, new_admission
+from hosted.entitlements import PROGRAM, Entitlements
+from hosted.projects import DELETED, DeleteResult, InMemoryProjects, Projects, STALE_CONFIRMATION
+from hosted.uploads import (
     MAX_BYTES, FFmpegValidator, MediaConfig, PrivateLocalObjects, UploadError, UploadResult, Uploads,
 )
 

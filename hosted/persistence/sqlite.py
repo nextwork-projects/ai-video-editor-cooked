@@ -35,14 +35,15 @@ from ..access import Account, Accounts, LinkRecord, Links, Session, Sessions
 from ..admission import EventLog, EventRecord, Grant, GrantEvent, Grants
 from ..entitlements import MasterConsumption, PolicyRecord, PolicyStore, PROGRAM
 from ..projects import (
-    CREATED, DELETED, DENIED, REPLAYED, STALE_CONFIRMATION, UNKNOWN_PROJECT,
+    CREATED, DELETED, DENIED, REPLAYED, PROJECT_NOT_IN_SETUP, STAGE_SETUP, STALE_CONFIRMATION,
+    STYLE_PIN_CONFLICT, UNKNOWN_PROJECT,
     DELETE_CONFIRMATION_MESSAGE, DELETE_REPLAYED_GUIDANCE, DELETE_STALE_GUIDANCE,
     ClaimResult, DeleteConfirmation, DeleteResult, NewProject, Project, ProjectError,
-    ProjectStore, SavedWork, Tombstone, _contents_digest,
+    ProjectStore, SavedWork, StylePin, Tombstone, _contents_digest,
 )
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
-SCHEMA_VERSION = "001_initial"
+SCHEMA_VERSION = "002_style_pin_and_environment"
 
 
 def _iso(value):
@@ -422,12 +423,34 @@ class SqliteProjects(ProjectStore):
         self.master_history = master_history
         self._confirmation_key = bytes(confirmation_secret)
 
+    def bind_environment(self, environment):
+        """Keep every service sharing this database in the environment it was first composed in.
+
+        The binding is persisted because the file outlives the process: a restart under another
+        environment raises here instead of writing one environment's rows into another's scope.
+        """
+        if not isinstance(environment, str) or not environment.strip():
+            raise ValueError("an environment is required")
+        with self.db.transaction() as connection:
+            row = connection.execute(
+                "SELECT environment FROM environment_binding WHERE id = 1").fetchone()
+            if row is None:
+                connection.execute(
+                    "INSERT INTO environment_binding (id, environment) VALUES (1, ?)",
+                    (environment,))
+            elif row["environment"] != environment:
+                raise ValueError("project store is already bound to a different environment")
+
     @staticmethod
     def _project(row):
+        pin = None
+        if "style_pin" in row.keys() and row["style_pin"] is not None:
+            stored = json.loads(row["style_pin"])
+            pin = StylePin(stored["style_id"], stored["version"], stored.get("instructions"))
         return Project(row["id"], row["account"], row["program"], row["command"],
                        _moment(row["created_at"]), row["stage"],
                        tuple(json.loads(row["instructions"])), row["source"],
-                       tuple(json.loads(row["results"])))
+                       tuple(json.loads(row["results"])), pin)
 
     def _live(self, connection, account, program, project_id):
         row = connection.execute(
@@ -575,6 +598,28 @@ class SqliteProjects(ProjectStore):
             if project is None or project.source not in (None, source):
                 return None
             connection.execute("UPDATE projects SET source = ? WHERE id = ?", (source, project.id))
+            return self._live(connection, account, program, project_id)
+
+    def pin_setup_style(self, account, program, project_id, pin):
+        if type(pin) is not StylePin:
+            raise ValueError("a StylePin is required")
+        with self.db.transaction() as connection:
+            project = self._live(connection, account, program, project_id)
+            if project is None:
+                raise ProjectError(UNKNOWN_PROJECT,
+                                   "This project is not available. Return to Saved work.")
+            if project.stage != STAGE_SETUP:
+                raise ProjectError(PROJECT_NOT_IN_SETUP,
+                                   "Open the project to continue from its current stage.")
+            if project.style_pin == pin:
+                return project
+            if project.style_pin is not None:
+                raise ProjectError(STYLE_PIN_CONFLICT,
+                                   "Open the project to review its saved style and instructions.")
+            connection.execute(
+                "UPDATE projects SET style_pin = ? WHERE id = ?",
+                (json.dumps({"style_id": pin.style_id, "version": pin.version,
+                             "instructions": pin.instructions}), project.id))
             return self._live(connection, account, program, project_id)
 
 

@@ -18,8 +18,9 @@ from .persistence import (
     SqlitePolicyStore, SqliteProjects, SqliteSessions,
 )
 from .projects import (
-    CREATED, DELETED, DENIED, REPLAYED, STALE_CONFIRMATION,
-    DeleteConfirmation, ProjectError, Projects,
+    CREATED, DELETED, DENIED, REPLAYED, PROJECT_NOT_IN_SETUP, STALE_CONFIRMATION,
+    STYLE_PIN_CONFLICT, UNKNOWN_PROJECT,
+    DeleteConfirmation, ProjectError, Projects, StylePin,
 )
 
 NOW = datetime(2026, 11, 22, 9, tzinfo=timezone.utc)
@@ -98,9 +99,11 @@ class PersistenceTests(unittest.TestCase):
         self.fixture.cleanup()
 
     def test_migrations_are_recorded_and_idempotent(self):
-        self.assertEqual(self.fixture.db.migrations(), ("001_initial",))
+        self.assertEqual(self.fixture.db.migrations(),
+                         ("001_initial", "002_style_pin_and_environment"))
         self.fixture.db.migrate()
-        self.assertEqual(self.fixture.db.migrations(), ("001_initial",))
+        self.assertEqual(self.fixture.db.migrations(),
+                         ("001_initial", "002_style_pin_and_environment"))
 
     def test_policy_versions_are_durable_and_unique(self):
         record = PolicyRecord("v2", SCOPE_ACCOUNT, self.creator.account, 2, 1, NOW)
@@ -229,6 +232,60 @@ class PersistenceTests(unittest.TestCase):
             self.creator.account, PROGRAM, project.id, "raw_" + "d" * 64))
         self.assertIsNone(self.fixture.store.attach_source_if_empty(
             self.creator.account, PROGRAM, "f" * 32, source))
+
+    def test_style_pin_survives_restart_and_is_idempotent(self):
+        project = self.fixture.projects.claim(self.creator, "command-0001").project
+        pin = StylePin("style-1", "v1", "Keep the opening under three seconds.")
+        pinned = self.fixture.store.pin_setup_style(self.creator.account, PROGRAM, project.id, pin)
+        self.assertEqual(pinned.style_pin, pin)
+        # Selecting the same saved version again is stable, not a conflict.
+        self.assertEqual(self.fixture.store.pin_setup_style(
+            self.creator.account, PROGRAM, project.id, pin).style_pin, pin)
+        self.fixture.reopen()
+        reopened = self.fixture.projects.open(self.creator, project.id)
+        self.assertEqual(reopened.style_pin, pin)
+        # Instructions stay on the project, so the pin is compared without them.
+        self.assertEqual(self.fixture.store.pin_setup_style(
+            self.creator.account, PROGRAM, project.id, pin).style_pin, pin)
+
+    def test_a_different_style_pin_is_a_conflict_and_keeps_the_record(self):
+        project = self.fixture.projects.claim(self.creator, "command-0001").project
+        first = StylePin("style-1", "v1")
+        self.fixture.store.pin_setup_style(self.creator.account, PROGRAM, project.id, first)
+        with self.assertRaises(ProjectError) as caught:
+            self.fixture.store.pin_setup_style(
+                self.creator.account, PROGRAM, project.id, StylePin("style-2", "v1"))
+        self.assertEqual(caught.exception.reason, STYLE_PIN_CONFLICT)
+        self.assertEqual(self.fixture.projects.open(self.creator, project.id).style_pin, first)
+
+    def test_style_pin_is_scoped_and_requires_the_setup_stage(self):
+        project = self.fixture.projects.claim(self.creator, "command-0001").project
+        pin = StylePin("style-1", "v1")
+        with self.assertRaises(ProjectError) as caught:
+            self.fixture.store.pin_setup_style(self.creator.account, PROGRAM, "f" * 32, pin)
+        self.assertEqual(caught.exception.reason, UNKNOWN_PROJECT)
+        other = self.fixture.sign_in("other@example.com")
+        self.fixture.grant(other, event_id="local-2")
+        with self.assertRaises(ProjectError) as caught:
+            self.fixture.store.pin_setup_style(other.account, PROGRAM, project.id, pin)
+        self.assertEqual(caught.exception.reason, UNKNOWN_PROJECT)
+        self.assertIsNone(self.fixture.projects.open(self.creator, project.id).style_pin)
+        # Advancing the stage is a later story's write path; prove the guard with the stored row.
+        with self.fixture.db.transaction() as connection:
+            connection.execute("UPDATE projects SET stage = 'editing' WHERE id = ?", (project.id,))
+        with self.assertRaises(ProjectError) as caught:
+            self.fixture.store.pin_setup_style(self.creator.account, PROGRAM, project.id, pin)
+        self.assertEqual(caught.exception.reason, PROJECT_NOT_IN_SETUP)
+        self.assertIsNone(self.fixture.projects.open(self.creator, project.id).style_pin)
+
+    def test_environment_binding_is_durable(self):
+        # Composition already bound the database in Fixture.open.
+        with self.assertRaises(ValueError):
+            self.fixture.store.bind_environment("production")
+        self.fixture.reopen()
+        with self.assertRaises(ValueError):
+            self.fixture.store.bind_environment("production")
+        self.fixture.store.bind_environment(DEVELOPMENT)
 
     def test_publication_fence_blocks_after_deletion(self):
         project = self.fixture.projects.claim(self.creator, "command-0001").project
