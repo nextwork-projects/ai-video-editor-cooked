@@ -1,12 +1,12 @@
 """Durable adapters for the hosted ports (SQLite, single process)."""
 
 from .sqlite import (
-    SCHEMA_VERSION, Database, SqliteAccounts, SqliteEventLog, SqliteGrants, SqliteLinks,
+    SCHEMA_VERSION, Database, SqliteAccounts, SqliteCuts, SqliteEventLog, SqliteGrants, SqliteLinks,
     SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions, open_database,
 )
 
 __all__ = [
-    "SCHEMA_VERSION", "Database", "SqliteAccounts", "SqliteEventLog", "SqliteGrants",
+    "SCHEMA_VERSION", "Database", "SqliteAccounts", "SqliteCuts", "SqliteEventLog", "SqliteGrants",
     "SqliteLinks", "SqliteMasterHistory", "SqlitePolicyStore", "SqliteProjects", "SqliteSessions",
     "open_database",
 ]

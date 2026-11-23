@@ -3,7 +3,7 @@
 A local foundation around the existing hosted cores: configuration, a SQLite persistence layer, a
 small JSON API and four server-rendered pages. It is a **development/staging foundation**, not
 production readiness. Production cannot start: `hosted.config` refuses it until LAUNCH-03 supplies the
-real waitlist and mail adapters, and no payment, object storage or worker contract exists yet.
+real waitlist and mail adapters; production payment, object storage and worker deployment are not implemented.
 
 The stack was chosen for local verification only: Python standard library, SQLite and static
 HTML/CSS/JS. No cloud resource, provider, region or spend is implied, and D-02 remains open.
@@ -53,7 +53,7 @@ Pages (server-rendered, same-origin JavaScript):
 | --- | --- |
 | `/access` | Sign-in request and one-time link handling |
 | `/work` | Saved work: admission state, allowances, project list, deletion preview/confirm |
-| `/work/<id>` | One project record |
+| `/work/<id>` | One project record with private initial-cut review |
 | `/references` | Reference selection check and actual coverage; analysis is **not connected** |
 | `/assets/*`, `/brand/*` | The shared stylesheet/script and the supplied brand SVGs |
 
@@ -70,9 +70,22 @@ API (JSON, `no-store`):
 | `GET /api/work` | session | project collection, project allowance, master allowance |
 | `POST /api/work` | session | `{command}` idempotency key; `created`, `replayed`, `denied` |
 | `GET /api/work/<id>` | session | one owned project, or `404` for missing/foreign/deleted |
+| `POST /api/work/<id>/cut/start` | session, same origin | queue initial intent for a prepared project; JSON `{}` |
+| `GET /api/work/<id>/cut` | session | queued/running/failed/completed/no_change status, current draft transcript, and its short-lived `review.playback` grant |
+| `GET` or `HEAD /api/work/<id>/cut/<revision>/video?playback=<grant>` | owner session and matching grant | private MP4, supports a single byte range |
+| `GET` or `HEAD /api/work/<id>/cut/<revision>/captions?playback=<grant>` | owner session and matching grant | private timed WebVTT in the source language |
+| `POST /api/work/<id>/cut/corrections` | session, same origin | queue correction intent for the current draft; JSON `{ "revision": "...", "text": "..." }` |
+
 | `POST /api/work/<id>/delete-preview` | session | project identity, contents digest, consequence text, signed token |
 | `POST /api/work/<id>/delete` | session | `{contents, token}`; `deleted`, `stale_confirmation`, `delete_unavailable` |
 | `GET /api/references` | session | reference routes, limits, disclosure; analysis `connected: false` |
+
+Cut submissions return `202` with `{ "job_id": "...", "outcome": "queued" }`, or `200` with
+`"outcome": "replayed"` and the existing job ID for the same active intent. Neither means a
+draft changed. A verified revision changes `review.id`; an unchanged pacing rebuild reports
+`state: "no_change"` with the prior review intact. Media requires the owner session and a grant
+for exactly that revision; expired grants return `410`. Fetch status to renew the current
+revision. Changing the grant does not change the revision.
 
 Errors are `{"error": "<code>", "message": "...", "guidance": "..."}` with a truthful status. A
 request without the exact `Origin`, without `Content-Type: application/json`, or over 16 KiB is
@@ -89,6 +102,7 @@ refused before any operation. `POST` is the only mutating method; unknown routes
 | `Accounts`, `Links`, `Sessions` | `accounts`, `links`, `sessions` |
 | `Grants`, `EventLog` | `grants`, `events` |
 | `ProjectStore` | `projects`, `project_tombstones` |
+| Cut dispatch and review | `cut_jobs`, `cut_revisions`, project cut pointer |
 
 Migrations are files in `hosted/persistence/migrations/`, applied in one transaction and recorded in
 `schema_migrations`; `GET /api/readiness` reports the applied set. Project creation, deletion and
@@ -123,7 +137,8 @@ absent waitlist, wrong file mode, bad origin or a production request.
   setup controls, and no endpoint exists for them. `hosted/test_web.py` and `hosted/test_api.py`
   assert both facts.
 * Local mail delivery, the landing waitlist, payment, retention/erasure, TLS, the production database
-  and the media intake/worker contract are not implemented here. They remain LAUNCH-03 onward.
+  and the production media intake/worker deployment are not implemented here. See the
+  [initial cut worker](../README.md#initial-cut-and-private-review-story-31) for local replay.
 * This adapter binds plain HTTP on a loopback address. A staging run needs a TLS terminator in front
   of it; otherwise `Secure` cookies will not be stored and the configured `https` origin will not
   match. Nothing here was run as staging.
@@ -133,5 +148,5 @@ absent waitlist, wrong file mode, bad origin or a production request.
 ## Checks
 
 ```sh
-python3 -m unittest -v hosted.test_config hosted.test_persistence hosted.test_api hosted.test_web
+python3 -m unittest -v hosted.test_config hosted.test_persistence hosted.test_api hosted.test_web hosted.test_cuts
 ```

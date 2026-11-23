@@ -19,6 +19,7 @@ REPLAYED = "replayed"
 DENIED = "denied"
 DELETED = "deleted"
 STAGE_SETUP = "setup"
+STAGE_CUT_REVIEW = "cut_review"
 
 NO_IDENTITY_CONTEXT = "no_identity_context"
 NO_COMMAND_CONTEXT = "no_command_context"

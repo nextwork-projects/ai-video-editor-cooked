@@ -8,6 +8,11 @@ T=plugins/creator-teardown/skills/creator-teardown/scripts
 A=plugins/ai-editor/skills
 L=plugins/ai-editor/lib/ai_editor
 failed=()
+if [[ "${HOSTED_CUT_REQUIRE_FFMPEG:-0}" == 1 ]]; then
+  command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || {
+    echo "Hosted cut integration requires FFmpeg and FFprobe"; exit 1;
+  }
+fi
 for s in "$T/fetch.py demo" "$T/editplan.py demo" "$T/visual.py demo" "$T/graphics.py demo" "$T/sound.py demo" \
   "$T/report.py demo" "$T/match.py demo" "$T/format_check.py demo" "$T/look.py demo" "$T/gemini.py demo" "$T/parallel.py demo" "$T/_progress.py demo" \
   "$A/cut/scripts/test_build_timeline.py" "$A/cut/scripts/test_retakes.py" "$A/cut/scripts/test_media.py" "$A/cut/scripts/verify_cut.py demo" "$A/cut/scripts/hook_check.py demo" "$A/cut/scripts/join.py demo" \
@@ -23,7 +28,7 @@ for s in "$T/fetch.py demo" "$T/editplan.py demo" "$T/visual.py demo" "$T/graphi
   "$A/product-video/scripts/journey.py demo" "$A/product-video/scripts/meter.py demo" "$A/product-video/scripts/sound.py demo" \
   "$A/improve/scripts/improve.py demo" "$A/update/scripts/update.py demo" "hosted/entitlements.py demo" "hosted/access.py demo" "hosted/admission.py demo" \
   "-m unittest -v hosted.test_projects hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests hosted.test_style_drafts hosted.test_style_review hosted.test_named_styles" \
-  "-m unittest -v hosted.test_config hosted.test_persistence hosted.test_api hosted.test_web" \
+  "-m unittest -v hosted.test_config hosted.test_persistence hosted.test_api hosted.test_web hosted.test_cuts" \
   "-m unittest discover -s tests -p test_launch_fixtures.py -v" \
   "-m unittest discover -s hosted/spikes/media_worker -p test_*.py -v" \
   "-m unittest discover -s hosted/spikes/upload_path -p test_*.py -v" \

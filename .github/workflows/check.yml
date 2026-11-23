@@ -67,6 +67,7 @@ jobs:
         run: brew install ffmpeg
       - name: Self-checks
         env:
+          HOSTED_CUT_REQUIRE_FFMPEG: ${{ runner.os != 'Windows' && '1' || '0' }}
           PYTHONUNBUFFERED: "1"   # a script that dies hard still shows what it printed
           PYTHONFAULTHANDLER: "1"
         run: tests/demos.sh
@@ -155,6 +156,28 @@ jobs:
         with:
           name: golden-out
           path: golden-out
+
+  # Browser cut review: opt-in, manual only. It needs a runner with Chrome/Chromium that decodes
+  # H.264/AAC, so normal push/schedule CI stays green where that is unavailable. Set the CHROME_BINARY
+  # repository variable to a Chrome executable to enable it. The smoke asserts the visible draft,
+  # caption track, removals and a correction that produces a new revision.
+  cut-browser:
+    if: github.event_name == 'workflow_dispatch' && vars.CHROME_BINARY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CHROME_BINARY: ${{ vars.CHROME_BINARY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      - name: Browser cut review smoke
+        run: python -m hosted.browser_cut_smoke
 
   # Plugin evals (tests/run_evals.sh): real model calls, so manual only and only when the repo has
   # an ANTHROPIC_API_KEY secret. Without the secret the job is skipped.

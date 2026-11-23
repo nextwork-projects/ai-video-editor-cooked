@@ -27,7 +27,7 @@ import json
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from ..config import Config, ConfigError
 from ..web import PAGES, asset, render
@@ -41,11 +41,14 @@ MIME = {
     ".svg": "image/svg+xml",
 }
 CSP = ("default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; "
-       "img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+       "img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 ASSET_NAMES = ("app.css", "app.js")
 PROJECT_ROUTE = re.compile(r"^/work/([0-9a-f]{32})$")
 DELETE_PREVIEW = re.compile(r"^/api/work/([0-9a-f]{32})/delete-preview$")
 DELETE_PROJECT = re.compile(r"^/api/work/([0-9a-f]{32})/delete$")
+CUT_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/cut$")
+CUT_REQUEST = re.compile(r"^/api/work/([0-9a-f]{32})/cut/(start|corrections)$")
+CUT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/cut/([0-9a-f]{32})/(video|captions)$")
 
 
 class Refused(Exception):
@@ -174,7 +177,43 @@ class Handler(BaseHTTPRequestHandler):
         return (scheme.lower() == "bearer"
                 and hmac.compare_digest(presented.strip().encode("utf-8"), token.encode("utf-8")))
 
+    def _cut_video(self, stream, size):
+        with stream:
+            start, end, status = 0, size - 1, 200
+            headers = {"Accept-Ranges": "bytes", "Cross-Origin-Resource-Policy": "same-origin"}
+            if (value := self.headers.get("Range")) is not None:
+                match = re.fullmatch(r"bytes=([0-9]{0,19})-([0-9]{0,19})", value)
+                if match:
+                    if match[1]:
+                        start = int(match[1])
+                        if match[2]:
+                            end = min(end, int(match[2]))
+                    elif match[2]:
+                        start = max(0, size - int(match[2]))
+                if not match or not any(match.groups()) or start > end:
+                    raise Refused(416, "invalid_range", headers={"Content-Range": f"bytes */{size}"})
+                status = 206
+                headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+            remaining = end - start + 1
+            self._send(status, content_type="video/mp4", headers=headers, length=remaining)
+            if self.command == "HEAD":
+                return
+            stream.seek(start)
+            while remaining:
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    self.close_connection = True
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
     # --------------------------------------------------------------------- GET
+    def do_HEAD(self):
+        if CUT_MEDIA.fullmatch(urlsplit(self.path).path):
+            self.do_GET()
+        else:
+            self._error(Refused(404, "not_found"))
+
     def do_GET(self):
         if not self._host_allowed():
             self._error(Refused(403, "request_forbidden", "This host is not allowed."))
@@ -232,6 +271,24 @@ class Handler(BaseHTTPRequestHandler):
                 principal = self._require_principal()
                 self._json(200, self.app.saved_work(principal))
                 return
+            if match := CUT_STATUS.fullmatch(path):
+                self._json(200, self.app.cut(self._require_principal(), match[1], "status"))
+                return
+            if match := CUT_MEDIA.fullmatch(path):
+                principal = self._require_principal()
+                try:
+                    grant = parse_qs(urlsplit(self.path).query, max_num_fields=8).get("playback", [])
+                except ValueError:
+                    raise Refused(404, "not_found") from None
+                if len(grant) != 1:
+                    raise Refused(404, "not_found")
+                media = self.app.cut(principal, match[1], match[3], revision=match[2], playback=grant[0])
+                if match[3] == "video":
+                    self._cut_video(*media)
+                else:
+                    self._send(200, media.encode("utf-8"), content_type="text/vtt; charset=utf-8",
+                               headers={"Cross-Origin-Resource-Policy": "same-origin"})
+                return
             match = re.match(r"^/api/work/([0-9a-f]{32})$", path)
             if match:
                 principal = self._require_principal()
@@ -250,7 +307,10 @@ class Handler(BaseHTTPRequestHandler):
 
     # -------------------------------------------------------------------- POST
     def do_POST(self):
+        # Several refusals below happen before consuming a request body. In that case, never
+        # reuse the stream: unread request bytes cannot become the next request.
         if not self._host_allowed():
+            self.close_connection = True
             self._error(Refused(403, "request_forbidden", "This host is not allowed."))
             return
         path = urlsplit(self.path).path
@@ -275,6 +335,15 @@ class Handler(BaseHTTPRequestHandler):
                 principal = self._require_principal()
                 self._json(200, self.app.claim(principal, payload.get("command")))
                 return
+            if match := CUT_REQUEST.fullmatch(path):
+                principal = self._require_principal()
+                project, action = match.groups()
+                if set(payload) != ({"revision", "text"} if action == "corrections" else set()):
+                    raise Refused(400, "invalid_request", "Send only the fields for this cut request.")
+                answer = self.app.cut(principal, project, action,
+                                      revision=payload.get("revision"), text=payload.get("text"))
+                self._json(200 if answer["outcome"] == "replayed" else 202, answer)
+                return
             match = DELETE_PREVIEW.match(path)
             if match:
                 principal = self._require_principal()
@@ -290,6 +359,7 @@ class Handler(BaseHTTPRequestHandler):
         except ApiError as error:
             self._json(error.status, error.to_dict())
         except Refused as refused:
+            self.close_connection = True
             self._error(refused)
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True

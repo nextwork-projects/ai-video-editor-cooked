@@ -100,10 +100,10 @@ class PersistenceTests(unittest.TestCase):
 
     def test_migrations_are_recorded_and_idempotent(self):
         self.assertEqual(self.fixture.db.migrations(),
-                         ("001_initial", "002_style_pin_and_environment"))
+                         ("001_initial", "002_style_pin_and_environment", "003_cut_review"))
         self.fixture.db.migrate()
         self.assertEqual(self.fixture.db.migrations(),
-                         ("001_initial", "002_style_pin_and_environment"))
+                         ("001_initial", "002_style_pin_and_environment", "003_cut_review"))
 
     def test_policy_versions_are_durable_and_unique(self):
         record = PolicyRecord("v2", SCOPE_ACCOUNT, self.creator.account, 2, 1, NOW)

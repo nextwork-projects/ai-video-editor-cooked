@@ -5,10 +5,13 @@ if __name__ == "__main__":
 import json
 import os
 import shutil
+import socket
 import tempfile
+import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -16,6 +19,8 @@ from .admission import TEST_GRANT, GrantEvent
 from .api.app import Application, Composition
 from .api.http import KembarServer
 from .config import Config
+from .cut_worker import Worker
+from .test_cuts import HAS_FFMPEG, FixtureEditorial, attach_fixture, fixture_engine, fixture_video
 from .web import PAGE_TITLES
 
 SECRET = "s" * 48
@@ -90,7 +95,8 @@ class ServerFixture:
             with self.opener.open(request, timeout=10) as response:
                 return Response(response.status, dict(response.headers), response.read())
         except HTTPError as error:
-            return Response(error.code, dict(error.headers), error.read())
+            with error:
+                return Response(error.code, dict(error.headers), error.read())
 
     def request_link(self, email):
         return self.call("POST", "/api/access/request", body={"email": email})
@@ -116,6 +122,135 @@ class ServerFixture:
         assert result.outcome == "granted", result.outcome
 
 
+@unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+class CutApiTests(unittest.TestCase):
+    def test_non_admitted_owner_cannot_start_an_eligible_cut(self):
+        fixture = ServerFixture()
+        self.addCleanup(fixture.close)
+        call = fixture.call
+        parts = fixture.composition
+        owner = fixture.sign_in("creator@example.invalid")
+        fixture.grant("creator@example.invalid", "cut-admission-grant")
+        project_id = call("POST", "/api/work", body={"command": "cut-admission-project"},
+                          cookie=owner).json()["project"]["id"]
+        principal = fixture.application.principal_for(owner)
+        attach_fixture(parts, principal, parts.projects.open(principal, project_id),
+                       fixture_video(fixture.root))
+        with patch.object(parts.admission, "evaluate",
+                          return_value=unittest.mock.Mock(allowed=False)):
+            response = call("POST", f"/api/work/{project_id}/cut/start", body={}, cookie=owner)
+        self.assertEqual(response.status, 403)
+        self.assertEqual(response.json()["error"], "cut_not_allowed")
+
+    def test_owned_review_and_video_ranges_with_durable_background_dispatch(self):
+        fixture = ServerFixture()
+        self.addCleanup(fixture.close)
+        call = fixture.call
+        parts = fixture.composition
+        now = int(time.time())
+        parts.cuts.store.clock = lambda: now
+        owner = fixture.sign_in("creator@example.invalid")
+        other = fixture.sign_in("other@example.invalid")
+        fixture.grant("creator@example.invalid", "cut-api-grant")
+        project_id = call("POST", "/api/work", body={"command": "cut-api-project"}, cookie=owner).json()["project"]["id"]
+        base = f"/api/work/{project_id}/cut"
+        self.assertEqual(call("GET", base).status, 401)
+        self.assertEqual(call("GET", base, cookie=other).status, 404)
+        self.assertEqual(call("POST", base + "/start", body={}, cookie=owner).json()["error"], "not_ready")
+        principal = fixture.application.principal_for(owner)
+        attach_fixture(parts, principal, parts.projects.open(principal, project_id), fixture_video(fixture.root))
+        self.assertEqual(call("POST", base + "/start", body={}, cookie=other).status, 404)
+        self.assertEqual(call("POST", base + "/start", body={}, cookie=owner, origin=None).status, 403)
+        self.assertEqual(call("POST", base + "/start", body={"path": "/outside"}, cookie=owner).status, 400)
+        request = call("POST", base + "/start", body={}, cookie=owner)
+        self.assertEqual(request.status, 202)
+        self.assertEqual(request.json()["outcome"], "queued")
+        replay = call("POST", base + "/start", body={}, cookie=owner)
+        self.assertEqual(replay.status, 200)
+        self.assertEqual(replay.json(), {**request.json(), "outcome": "replayed"})
+        self.assertEqual(call("GET", base, cookie=owner).json()["state"], "queued")
+
+        # The worker opens the same file independently; nothing is passed in process memory.
+        worker_parts = Composition.build(fixture.config)
+        self.addCleanup(worker_parts.close)
+        worker = Worker(worker_parts.cuts, FixtureEditorial(), fixture_engine(fixture.root))
+        self.assertTrue(worker.run_once())
+        response = call("GET", base, cookie=owner)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        review = response.json()["review"]
+        self.assertEqual(set(review), {"id", "duration", "source_duration", "tokens", "playback"})
+        self.assertNotIn(str(fixture.root), response.text)
+        self.assertNotIn("raw_", response.text)
+        revision_path = base + "/" + review["id"]
+        query = "?playback=" + review["playback"]
+        url = revision_path + "/video" + query
+        captions = revision_path + "/captions" + query
+        self.assertEqual(call("GET", revision_path + "/video", cookie=owner).status, 404)
+        self.assertEqual(call("GET", url, headers={"Range": "bytes=0-19"}).status, 401)
+        self.assertEqual(call("GET", url, cookie=other).status, 404)
+        self.assertEqual(call("HEAD", url, cookie=other).status, 404)
+        self.assertEqual(call("GET", captions, cookie=other).status, 404)
+        vtt = call("GET", captions, cookie=owner)
+        self.assertEqual(vtt.headers["Content-Type"], "text/vtt; charset=utf-8")
+        self.assertIn("WEBVTT", vtt.text)
+        self.assertIn("Terima kasih.", vtt.text)
+        self.assertNotIn("Wait", vtt.text)
+        self.assertRegex(vtt.text, r"\d{2}:\d{2}:\d{2}\.\d{3} --> ")
+        self.assertEqual(call("GET", base + "/" + "0" * 32 + "/video", cookie=owner).status, 404)
+        whole = call("GET", url, cookie=owner)
+        self.assertEqual(whole.status, 200)
+        self.assertEqual(whole.headers["Content-Type"], "video/mp4")
+        self.assertEqual(whole.headers["Cache-Control"], "no-store")
+        self.assertEqual(whole.body[4:8], b"ftyp")
+        self.assertEqual(call("HEAD", url, cookie=owner).body, b"")
+        partial = call("GET", url, cookie=owner, headers={"Range": "bytes=0-19"})
+        self.assertEqual(partial.status, 206)
+        self.assertEqual(partial.headers["Content-Range"], f"bytes 0-19/{len(whole.body)}")
+        self.assertEqual(partial.body, whole.body[:20])
+        self.assertEqual(call("GET", url, cookie=owner, headers={"Range": "bytes=-20"}).body, whole.body[-20:])
+        self.assertEqual(call("GET", url, cookie=owner, headers={"Range": f"bytes={len(whole.body)}-"}).status, 416)
+
+        correct = base + "/corrections"
+        self.assertEqual(call("POST", correct, body={"text": None, "revision": None}, cookie=owner).status, 422)
+        self.assertEqual(call("POST", correct, body={"text": "put it back", "revision": review["id"]},
+                              cookie=owner).status, 422)
+        self.assertEqual(call("POST", correct, body={"text": 'Keep "Wait, sorry."', "revision": "0" * 32},
+                              cookie=owner).status, 409)
+        pacing = {"text": "leave longer pauses", "revision": review["id"]}
+        self.assertEqual(call("POST", correct, body=pacing, cookie=owner).json()["outcome"], "queued")
+        competing = call("POST", correct, body={"text": 'Keep "Wait, sorry."', "revision": review["id"]},
+                         cookie=owner)
+        self.assertEqual(competing.status, 409)
+        self.assertEqual(competing.json()["error"], "cut_in_progress")
+        self.assertTrue(parts.cuts.store.fail(parts.cuts.store.claim(), "no_change"))
+        unchanged = call("GET", base, cookie=owner).json()
+        self.assertEqual((unchanged["state"], unchanged["error"], unchanged["review"]),
+                         ("no_change", None, review))
+        self.assertEqual(call("POST", correct, body={"text": 'Keep "Wait, sorry."', "revision": review["id"]},
+                              cookie=owner).status, 202)
+        sequence = call("POST", correct, body={"text": "Restore removal 1", "revision": review["id"]}, cookie=owner)
+        self.assertEqual(sequence.status, 200)
+        self.assertEqual(sequence.json()["outcome"], "replayed")
+        self.assertEqual(call("GET", base, cookie=owner).json()["review"], review)
+        self.assertTrue(worker.run_once())
+        second = call("GET", base, cookie=owner).json()
+        self.assertEqual(second["stage"], "cut_review")
+        self.assertNotEqual(second["review"]["id"], review["id"])
+        self.assertEqual(call("GET", url, cookie=owner).body, whole.body)
+        new_path = base + "/" + second["review"]["id"]
+        self.assertEqual(call("GET", new_path + "/video" + query, cookie=owner).status, 404)
+        now += 600
+        self.assertEqual(call("GET", url, cookie=owner).status, 410)
+        self.assertEqual(call("HEAD", captions, cookie=owner).status, 410)
+        renewed = call("GET", base, cookie=owner).json()["review"]
+        self.assertEqual(call("GET", new_path + "/video?playback=" + renewed["playback"], cookie=owner).status, 200)
+        preview = call("POST", f"/api/work/{project_id}/delete-preview", body={}, cookie=owner).json()
+        self.assertEqual(call("POST", f"/api/work/{project_id}/delete",
+                              body={k: preview[k] for k in ("contents", "token")}, cookie=owner).status, 200)
+        self.assertEqual(call("GET", base, cookie=owner).status, 404)
+        self.assertEqual(call("GET", url, cookie=owner).status, 404)
+
+
 class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -129,6 +264,30 @@ class ApiTests(unittest.TestCase):
 
     def call(self, *args, **kwargs):
         return self.fixture.call(*args, **kwargs)
+
+    def test_refused_post_with_unread_body_closes_connection(self):
+        host, port = self.fixture.server._httpd.server_address[:2]
+        with socket.create_connection((host, port), timeout=5) as connection:
+            connection.sendall(
+                f"POST /api/access/request HTTP/1.1\r\nHost: {host}:{port}\r\n".encode()
+                + b"Origin: https://not-the-app.example\r\n"
+                b"Content-Type: application/json\r\n"
+                b"Content-Length: 2\r\n\r\n{}")
+            response = b""
+            while b"\r\n\r\n" not in response:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    break
+                response += chunk
+            head, _, body = response.partition(b"\r\n\r\n")
+            self.assertIn(b"403", head.split(b"\r\n", 1)[0])
+            length = int(next(line.split(b": ", 1)[1] for line in head.split(b"\r\n")
+                              if line.lower().startswith(b"content-length:")))
+            while len(body) < length:
+                body += connection.recv(4096)
+            # The early refusal must not reuse this stream for bytes sent after it.
+            connection.settimeout(2)
+            self.assertEqual(connection.recv(64), b"")
 
     def test_health_and_readiness(self):
         health = self.call("GET", "/api/health")

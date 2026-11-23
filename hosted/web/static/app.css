@@ -252,6 +252,9 @@ button:disabled { cursor: progress; opacity: .72; }
 .project-card h2 { margin-bottom: var(--space-tight); }
 .project-card .actions { display: flex; gap: var(--space-inline); flex-wrap: wrap; }
 
+#cut-video { display: block; max-width: 100%; }
+#cut-transcript { overflow-wrap: anywhere; }
+
 .empty {
   background: var(--panel);
   border: 1px dashed var(--control-outline);

@@ -70,6 +70,7 @@ function formatSize(bytes) {
 
 function stageLabel(stage) {
   if (stage === "setup") return "Setup";
+  if (stage === "cut_review") return "Cut review";
   return stage ? String(stage) : "—";
 }
 
@@ -397,6 +398,7 @@ function startProject() {
       document.getElementById("project-source").textContent = project.has_source ? "Attached" : "Not attached yet";
       body.hidden = false;
       clearStatus(status);
+      startCutReview("/api/work/" + encodeURIComponent(projectId) + "/cut");
     } catch (error) {
       if (error.status === 401) { toSignIn(); return; }
       showInlineFailure(status, (error.payload && error.payload.message) || "This project could not be loaded.", () => load());
@@ -404,6 +406,164 @@ function startProject() {
   }
 
   load();
+}
+
+function startCutReview(endpoint) {
+  const panel = document.getElementById("cut-panel");
+  const status = document.getElementById("cut-status");
+  const start = document.getElementById("cut-start");
+  const review = document.getElementById("cut-review");
+  const version = document.getElementById("cut-version");
+  const video = document.getElementById("cut-video");
+  const playbackError = document.getElementById("cut-playback-error");
+  const refreshPlayback = document.getElementById("cut-refresh-playback");
+  const transcript = document.getElementById("cut-transcript");
+  const form = document.getElementById("cut-correction");
+  const note = document.getElementById("cut-note");
+  const send = document.getElementById("cut-send");
+  let visibleRevision = null;
+  let submittedCorrection = null;
+  let timer;
+  let generation = 0;
+  let submitting = false;
+
+  function timecode(seconds) {
+    const whole = Math.floor(seconds);
+    return String(Math.floor(whole / 60)).padStart(2, "0") + ":" + String(whole % 60).padStart(2, "0");
+  }
+
+  function draw(draft, reloadPlayback) {
+    const changed = visibleRevision !== draft.id;
+    if (!changed && !reloadPlayback) return;
+    playbackError.hidden = true;
+    refreshPlayback.hidden = true;
+    const resource = endpoint + "/" + encodeURIComponent(draft.id);
+    const grant = "?playback=" + encodeURIComponent(draft.playback);
+    const track = el("track", { kind: "captions", srclang: "mul",
+      label: "Original speech (English / Indonesian)", src: resource + "/captions" + grant });
+    track.addEventListener("error", () => {
+      if (video.contains(track)) showPlaybackError();
+    });
+    video.replaceChildren(track);
+    video.src = resource + "/video" + grant;
+    if (!changed) return;
+    if (submittedCorrection && submittedCorrection === visibleRevision) note.value = "";
+    submittedCorrection = null;
+    visibleRevision = draft.id;
+    version.textContent = "Current draft · " + draft.id.slice(0, 8);
+    const lines = document.createDocumentFragment();
+    let line = el("p");
+    let hasTime = false;
+    let removal = null;
+    for (const [i, token] of draft.tokens.entries()) {
+      if (token.kind === "removed") {
+        if (removal !== token.removal) {
+          line.append(el("span", { text: "Removal " + token.removal + " · source " + timecode(token.source_time) + " " }));
+          removal = token.removal;
+        }
+        line.append(el("span", {}, "[Removed: ", el("del", { text: token.text }), "] "));
+      }
+      else if (token.kind === "pause") line.append(el("span", { text: "[Pause trimmed: " + token.seconds + " s] " }));
+      else {
+        if (!hasTime) {
+          const at = timecode(token.time);
+          const seek = el("button", { type: "button", class: "secondary", text: at,
+            "aria-label": "Seek draft to " + at });
+          seek.addEventListener("click", () => { video.currentTime = token.time; });
+          line.append(seek, " ");
+          hasTime = true;
+        }
+        line.append(document.createTextNode(token.text + " "));
+      }
+      if (i % 32 === 31) {
+        lines.append(line);
+        line = el("p");
+        hasTime = false;
+        removal = null;
+      }
+    }
+    if (line.hasChildNodes()) lines.append(line);
+    transcript.replaceChildren(lines);
+    review.hidden = false;
+  }
+
+  async function refresh(requestError, reloadPlayback = false, notice = null) {
+    clearTimeout(timer);
+    const request = ++generation;
+    try {
+      const result = await api(endpoint);
+      if (request !== generation) return;
+      const busy = result.state === "queued" || result.state === "running";
+      document.getElementById("project-stage").textContent = stageLabel(result.stage);
+      start.hidden = !result.can_start || busy;
+      start.disabled = false;
+      start.textContent = result.state === "failed" ? "Retry initial cut" : "Generate cut";
+      send.disabled = busy || !result.review;
+      note.readOnly = busy;
+      if (result.review) draw(result.review, reloadPlayback);
+      if (requestError) setStatus(status, requestError, "error");
+      else if (busy) {
+        setStatus(status, notice || (result.review ? "Correction queued or processing. Your current draft is still available."
+          : "Preparing your draft. You can leave and return to this project."), "muted");
+      } else if (result.state === "no_change") {
+        setStatus(status, "The request did not change the cut. Your current draft is unchanged.", "muted");
+      } else if (result.error) setStatus(status, result.error, "error");
+      else if (result.review) setStatus(status, "Draft ready to review. Not approved.", "muted");
+      else setStatus(status, result.can_start ? "Ready to generate the first draft."
+        : "Attach one source video and pin a style to start.", "muted");
+      if (busy) timer = setTimeout(() => refresh(), 2000);
+    } catch (error) {
+      if (request !== generation) return;
+      if (error.status === 401) { toSignIn(); return; }
+      if (error.status === 404) {
+        review.hidden = true;
+        video.removeAttribute("src");
+        video.replaceChildren();
+        video.load();
+        transcript.replaceChildren();
+        start.hidden = true;
+        setStatus(status, "This cut is not available.", "error");
+        return;
+      }
+      showInlineFailure(status, "The cut status could not be loaded.", () => refresh());
+    }
+  }
+
+  async function submit(action, body) {
+    if (submitting) return;
+    submitting = true;
+    clearTimeout(timer);
+    const request = ++generation;
+    start.disabled = true;
+    send.disabled = true;
+    note.readOnly = true;
+    try {
+      const result = await api(endpoint + "/" + action, { method: "POST", body });
+      if (request !== generation) return;
+      if (action === "corrections") submittedCorrection = body.revision;
+      await refresh(null, false, result.outcome === "replayed" ? "This request is already queued or processing." : null);
+    } catch (error) {
+      if (request !== generation) return;
+      if (error.status === 401) { toSignIn(); return; }
+      await refresh(error.message);
+    } finally {
+      submitting = false;
+    }
+  }
+
+  function showPlaybackError() {
+    playbackError.hidden = false;
+    refreshPlayback.hidden = false;
+  }
+  video.addEventListener("error", () => { if (video.error && video.hasAttribute("src")) showPlaybackError(); });
+  refreshPlayback.addEventListener("click", () => { if (!submitting) refresh(null, true); });
+  start.addEventListener("click", () => submit("start", {}));
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!send.disabled && visibleRevision) submit("corrections", { revision: visibleRevision, text: note.value });
+  });
+  panel.hidden = false;
+  refresh();
 }
 
 /* -------------------------------------------------------------- references */

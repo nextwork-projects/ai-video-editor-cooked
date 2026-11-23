@@ -18,10 +18,11 @@ from pathlib import Path
 from ..access import Access, AccessError, ELIGIBILITY_DENIED, Principal
 from ..admission import PRODUCTION, Admission
 from ..config import Config
+from ..cuts import Cuts, CutError
 from ..entitlements import PROGRAM, SCOPE_PROGRAM, EntitlementError, Entitlements, seed_early_access_defaults
 from ..mailbox import LocalOutbox, OutboxError
 from ..persistence import (
-    SCHEMA_VERSION, Database, SqliteAccounts, SqliteEventLog, SqliteGrants, SqliteLinks,
+    SCHEMA_VERSION, Database, SqliteAccounts, SqliteCuts, SqliteEventLog, SqliteGrants, SqliteLinks,
     SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions, open_database,
 )
 from ..projects import (
@@ -114,6 +115,7 @@ class Composition:
     entitlements: Entitlements
     projects: Projects
     outbox: LocalOutbox
+    cuts: Cuts
 
     def close(self):
         self.database.close()
@@ -133,15 +135,18 @@ class Composition:
         events = SqliteEventLog(database)
         admission = Admission(config.environment, waitlist, accounts, grants, events)
         policies = SqlitePolicyStore(database)
-        if not policies.records(SCOPE_PROGRAM, PROGRAM):
-            seed_early_access_defaults(policies)
+        with database.transaction():  # Web and worker may first boot the same local database together.
+            if not policies.records(SCOPE_PROGRAM, PROGRAM):
+                seed_early_access_defaults(policies)
         master_history = SqliteMasterHistory(database)
         store = SqliteProjects(database, master_history, config.confirmation_secret)
         entitlements = Entitlements(policies, store, program=PROGRAM)
         projects = Projects(store, admission, entitlements)
         outbox = LocalOutbox(config.outbox_path)
         return cls(config, database, waitlist, access, admission, sessions, policies, master_history,
-                   store, entitlements, projects, outbox)
+                   store, entitlements, projects, outbox,
+                   Cuts(projects, admission, config.state_dir, store=SqliteCuts(store),
+                        playback_secret=config.confirmation_secret))
 
 
 class Application:
@@ -245,6 +250,26 @@ class Application:
         except ProjectError:
             raise ApiError(404, "not_found", "That project is not available.") from None
 
+    def cut(self, principal, project_id, action, *, revision=None, text=None, playback=None):
+        self._require(principal)
+        try:
+            if action == "status":
+                return self.parts.cuts.status(principal, project_id)
+            if action == "video":
+                return self.parts.cuts.playback(principal, project_id, revision, playback)
+            if action == "captions":
+                return self.parts.cuts.captions(principal, project_id, revision, playback)
+            if action == "corrections" and (not isinstance(revision, str) or not isinstance(text, str)):
+                raise CutError("ambiguous_correction")
+            job_id, replayed = self.parts.cuts.request(principal, project_id, revision, text)
+            return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
+        except ProjectError:
+            raise ApiError(404, "not_found", "This cut is not available.") from None
+        except CutError as error:
+            status = {"not_found": 404, "playback_expired": 410, "ambiguous_correction": 422,
+                      "cut_not_allowed": 403}.get(error.code, 409)
+            raise ApiError(status, error.code, error.message) from None
+
     def delete_preview(self, principal, project_id):
         self._require(principal)
         if not isinstance(project_id, str) or not PROJECT_ID.match(project_id):
@@ -346,7 +371,7 @@ class Application:
         except OSError:
             record("mail_outbox", False, "local outbox directory missing")
         record("production_adapters", False,
-               "not implemented: landing waitlist, mail delivery, payment activation, object storage, worker contract")
+               "not implemented: landing waitlist, mail delivery, payment activation, object storage, worker deployment")
 
         ready = all(item["ok"] for item in checks if item["name"] != "production_adapters")
         return {

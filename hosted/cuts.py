@@ -1,0 +1,505 @@
+"""Private cut review, revision-scoped corrections, and the publication contract."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import html
+import json
+import os
+import re
+import secrets
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .projects import STAGE_SETUP
+from .uploads import CHUNK_BYTES, MAX_BYTES, PrivateLocalObjects
+
+ID = re.compile(r"[0-9a-f]{32}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+SOURCE = re.compile(r"raw_([0-9a-f]{64})")
+MAX_WORDS = 12000
+MAX_DURATION = 1800
+MAX_QUOTE_WORDS = 100
+MAX_QUOTE_CHARS = 4000
+PLAYBACK_SECONDS = 600
+KINDS = frozenset(("retake", "false_start", "filler", "meta", "alt_hook", "manual"))
+PROVENANCE = frozenset(("engine_commit", "engine_sha256", "runtime", "ffmpeg", "ffprobe", "dependency_lock_sha256",
+                        "asr_engine", "asr_model_sha256",
+                        "asr_runtime", "editorial_provider", "editorial_model", "prompt_sha256", "settings"))
+JOB_FIELDS = ("id", "project_id", "account", "program", "source", "style_pin", "parent", "attempt", "lease")
+SETTINGS = {"pad": 0.1, "pause": None, "crf": 18, "max_short_side": 1080,
+            "video": "libx264", "audio": "aac", "asr_language": "auto"}
+MESSAGES = {
+    "not_found": "This cut is not available.",
+    "cut_not_allowed": "Your account is not currently admitted to start editing.",
+    "not_ready": "Attach one valid source and pin a style before generating a cut.",
+    "source_unavailable": "The source video is unavailable.",
+    "source_too_long": "Choose a source video no longer than 30 minutes.",
+    "multiple_audio_tracks": "Choose a source video with a single audio track.",
+    "playback_expired": "This playback link expired. Refresh the draft to continue.",
+    "queue_expired": "No worker picked up this cut in time. Submit it again.",
+    "stale_revision": "This draft has changed. Reload the current draft before correcting it.",
+    "cut_in_progress": "Wait for the current cut request to finish.",
+    "ambiguous_correction": ('Use one exact quote, e.g. Keep “this line” or Hapus “kalimat ini”. '
+                             'For repeated quotes, specify the occurrence. To change pacing, try tighten pauses.'),
+    "no_speech": "We could not find usable speech in the video.",
+    "provider_unavailable": "The editorial service is unavailable. Try again later.",
+    "provider_decision_invalid": "The editorial service did not return a usable cut plan.",
+    "processing_failed": "The cut could not be rendered or verified. No new draft was published.",
+    "attempts_exhausted": "Processing did not finish. Try again.",
+    "no_change": "That correction did not change the cut.",
+}
+
+
+class CutError(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+        self.message = MESSAGES[code]
+
+
+def binding(job):
+    return {"version": 1, "operation": "correction" if job["parent"] else "initial",
+            **{key: job[key] for key in JOB_FIELDS}}
+
+
+def verification_receipt(job, source_sha, timeline, artifact):
+    """Bind trusted verification to an exact job, source, timeline and byte digest."""
+    evidence = [binding(job), source_sha, timeline, artifact]
+    digest = hashlib.sha256(json.dumps(evidence, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    return {"version": 1, "method": "cooked-speech-diff", "sha256": digest}
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        while chunk := stream.read(CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _text(value, limit=200):
+    return type(value) is str and 0 < len(value.strip()) <= limit and not any(
+        ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF for c in value)
+
+
+def _number(value, lower, upper):
+    return type(value) in (float, int) and lower <= value <= upper
+
+
+def _quote(text):
+    return " ".join(text.casefold().strip().split()).strip(".,!?;:…")
+
+
+def correction_for(request, parent):
+    """Resolve one supported request against the visible revision, before saving it."""
+    if not _text(request, MAX_QUOTE_CHARS + 80) or not parent:
+        raise CutError("ambiguous_correction")
+    text = request.strip()
+    removal = re.fullmatch(r"(?:restore removal|kembalikan potongan)\s+([1-9][0-9]{0,4})[.!]?",
+                           text, re.IGNORECASE)
+    if removal:
+        index = int(removal[1]) - 1
+        if not 0 <= index < len(parent["plan"]):
+            raise CutError("ambiguous_correction")
+        span = parent["plan"][index]
+        return {"restore": [span["first"], span["last"]]}
+    pacing = {
+        "leave longer pauses": 0.6, "keep longer pauses": 0.6, "panjangkan jeda": 0.6,
+        "biarkan jeda lebih panjang": 0.6, "tighten pauses": 0.12, "shorten pauses": 0.12,
+        "pendekkan jeda": 0.12, "persingkat jeda": 0.12,
+    }.get(text.casefold().rstrip(".!"))
+    if pacing is not None:
+        if parent["provenance"]["settings"]["pause"] == pacing:
+            raise CutError("no_change")
+        return {"pause": pacing}
+    match = re.fullmatch(
+        r'(?:please\s+|tolong\s+)?(keep|restore|put back|cut(?: out)?|remove|hapus|buang|potong|'
+        r'kembalikan|pertahankan)\s+(?:"([^"]+)"|“([^”]+)”|\'([^\']+)\')'
+        r'(?:\s+(?:occurrence|kemunculan)\s+([1-9][0-9]{0,3}))?[.!]?',
+        text, re.IGNORECASE)
+    if not match:
+        raise CutError("ambiguous_correction")
+    quote = next(part for part in match.groups()[1:4] if part is not None)
+    hits = quote_hits(quote, parent["raw"])
+    occurrence = int(match[5]) if match[5] else 1 if len(hits) == 1 else 0
+    if not 1 <= occurrence <= len(hits):
+        raise CutError("ambiguous_correction")
+    first, last = hits[occurrence - 1]
+    spans = parent["plan"]
+    if match[1].casefold() in ("keep", "restore", "put back", "kembalikan", "pertahankan"):
+        if not any(span["first"] == first and span["last"] == last for span in spans):
+            raise CutError("ambiguous_correction")
+        return {"restore": [first, last]}
+    if any(first <= span["last"] and span["first"] <= last for span in spans):
+        raise CutError("ambiguous_correction")
+    if any("unheard_s" in word for word in parent["raw"][first:last + 1]):
+        raise CutError("ambiguous_correction")
+    if len(" ".join(w["text"] for w in parent["raw"][first:last + 1])) > MAX_QUOTE_CHARS:
+        raise CutError("ambiguous_correction")
+    if last - first + 1 + sum(s["last"] - s["first"] + 1 for s in spans) >= len(parent["raw"]):
+        raise CutError("ambiguous_correction")
+    return {"cut": [first, last]}
+
+
+def quote_hits(text, words):
+    """Require verbatim text apart from case and surrounding sentence punctuation."""
+    n = len(text.split())
+    if not 0 < n <= MAX_QUOTE_WORDS or len(text) > MAX_QUOTE_CHARS:
+        return []
+    normalized = _quote(text)
+    return [(i, i + n - 1) for i in range(len(words) - n + 1)
+            if _quote(" ".join(w["text"] for w in words[i:i + n])) == normalized]
+
+
+def corrected_plan(parent, change):
+    plan = list(parent["plan"])
+    pause = parent["provenance"]["settings"]["pause"]
+    if "pause" in change:
+        pause = change["pause"]
+    elif "restore" in change:
+        plan = [s for s in plan if [s["first"], s["last"]] != change["restore"]]
+    else:
+        first, last = change["cut"]
+        plan.append({"first": first, "last": last, "kind": "manual",
+                     "quote": " ".join(w["text"] for w in parent["raw"][first:last + 1])})
+    return sorted(plan, key=lambda s: s["first"]), pause
+
+
+def projection(words, timeline, duration, plan):
+    """Map raw-order speech to the cut; gaps shortened in the cut are text, too."""
+    offsets = [0.0]
+    for span in timeline:
+        offsets.append(offsets[-1] + span[1] - span[0])
+
+    def overlaps(a, b, cursor):
+        while cursor < len(timeline) and timeline[cursor][1] < a:
+            cursor += 1
+        hits = []
+        for i in range(cursor, len(timeline)):
+            s, e = timeline[i]
+            if s > b:
+                break
+            hits.append((max(0.0, min(b, e) - max(a, s)), i))
+        return cursor, hits
+
+    tokens, previous, cursor = [], 0.0, 0
+    removals = {i: (s["kind"], n) for n, s in enumerate(plan, 1) for i in range(s["first"], s["last"] + 1)}
+    for index, word in enumerate(words):
+        a, b = word["start"], word["end"]
+        if a > previous:
+            _, gaps = overlaps(previous, a, cursor)
+            removed = a - previous - sum(overlap for overlap, _ in gaps)
+            if removed >= 0.05:
+                tokens.append({"kind": "pause", "seconds": round(removed, 3)})
+        cursor, hits = overlaps(a, b, cursor)
+        kept = hits and sum(overlap for overlap, _ in hits) >= min(0.1, (b - a) / 2)
+        if kept:
+            _, i = max(hits, key=lambda hit: hit[0])
+            at = offsets[i] + max(0.0, a - timeline[i][0])
+            end = offsets[i] + max(0.0, min(b, timeline[i][1]) - timeline[i][0])
+            tokens.append({"kind": "retained", "text": word["text"], "time": round(at, 3), "end": round(end, 3)})
+        else:
+            reason, removal = removals.get(index, (None, None))
+            tokens.append({"kind": "removed", "text": word["text"], "reason": reason, "removal": removal,
+                           "source_time": round(a, 3)})
+        previous = max(previous, b)
+    _, gaps = overlaps(previous, duration, cursor)
+    removed = duration - previous - sum(overlap for overlap, _ in gaps)
+    if removed >= 0.05:
+        tokens.append({"kind": "pause", "seconds": round(removed, 3)})
+    return tokens
+
+
+def media_duration(path):
+    """Require one browser-playable video and one audio stream without secondary protocols."""
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov",
+         "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,pix_fmt",
+         "-of", "json", str(path)], check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, timeout=15, env={"PATH": os.environ.get("PATH", os.defpath)})
+    value = json.loads(result.stdout)
+    streams = value["streams"]
+    video = next(s for s in streams if s["codec_type"] == "video")
+    duration = float(value["format"]["duration"])
+    if (len(streams) != 2 or video["codec_name"] != "h264" or video["pix_fmt"] != "yuv420p"
+            or video["width"] <= 0 or video["height"] <= 0
+            or not any(s["codec_type"] == "audio" and s["codec_name"] == "aac" for s in streams)
+            or "mp4" not in value["format"]["format_name"].split(",")
+            or not _number(duration, 0.001, MAX_DURATION + 1)):
+        raise CutError("processing_failed")
+    return duration
+
+
+def source_duration(path):
+    """Probe only a finalized supported self-contained upload; never follow network media."""
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+         "-format_whitelist", "mov,matroska,avi,flv,mpeg,mpegts,ogg",
+         "-show_entries", "format=duration:stream=codec_type", "-of", "json", str(path)],
+        check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        timeout=15, env={"PATH": os.environ.get("PATH", os.defpath)})
+    media = json.loads(result.stdout)
+    value = float(media["format"]["duration"])
+    if value > MAX_DURATION:
+        raise CutError("source_too_long")
+    audio = sum(stream["codec_type"] == "audio" for stream in media["streams"])
+    if audio > 1:
+        raise CutError("multiple_audio_tracks")
+    if audio == 0:
+        raise CutError("no_speech")
+    if not _number(value, 0.001, MAX_DURATION):
+        raise CutError("processing_failed")
+    return value
+
+
+def _valid_words(words, duration):
+    if type(words) is not list or not 0 < len(words) <= MAX_WORDS:
+        return False
+    previous = 0
+    for word in words:
+        if (type(word) is not dict or not {"start", "end", "text", "type"} <= set(word)
+                or set(word) - {"start", "end", "text", "type", "unheard_s"} or word["type"] != "word"
+                or not _text(word["text"]) or len(word["text"].split()) != 1
+                or not _number(word["start"], previous, duration + 0.1)
+                or not _number(word["end"], word["start"], duration + 0.1)
+                or ("unheard_s" in word and not _number(word["unheard_s"], 0, duration))):
+            return False
+        previous = word["start"]
+    return True
+
+
+def validate_manifest(job, parent, data):
+    """Validate all fields including cross-artifact consistency. Never trust a worker projection."""
+    if set(data) != {"binding", "source_sha256", "source_s", "source_fps", "video_s", "raw", "fitted",
+                     "plan", "timeline", "provenance", "verification", "artifact"} or data["binding"] != binding(job):
+        raise CutError("processing_failed")
+    source_s, video_s, fps = data["source_s"], data["video_s"], data["source_fps"]
+    raw, fitted, timeline, plan = (data[k] for k in ("raw", "fitted", "timeline", "plan"))
+    provenance = data["provenance"]
+    artifact = data["artifact"]
+    valid = (_number(source_s, 0.001, MAX_DURATION) and _number(video_s, 0.001, source_s + 0.25)
+             and _number(fps, 1, 300)
+             and bool(DIGEST.fullmatch(data["source_sha256"]))
+             and _valid_words(raw, source_s) and _valid_words(fitted, source_s)
+             and [w["text"] for w in raw] == [w["text"] for w in fitted]
+             and type(plan) is list and type(timeline) is list and 0 < len(timeline) <= MAX_WORDS
+             and set(provenance) == PROVENANCE
+             and set(artifact) == {"bytes", "sha256"} and type(artifact["bytes"]) is int
+             and 0 < artifact["bytes"] <= MAX_BYTES and bool(DIGEST.fullmatch(artifact["sha256"])))
+    if not valid or data["verification"] != verification_receipt(job, data["source_sha256"], timeline, artifact):
+        raise CutError("processing_failed")
+    settings = provenance["settings"]
+    pause = settings.get("pause")
+    resolved = settings.get("resolved_pause")
+    if (settings != {**SETTINGS, "pause": pause, "resolved_pause": resolved}
+            or pause not in (None, 0.6, 0.12)
+            or resolved not in ((0.15, 0.3) if pause is None else (pause,)) or
+            any(not _text(provenance[k], 2000 if k == "asr_runtime" else 200)
+                for k in PROVENANCE - {"settings"}) or
+            not re.fullmatch(r"[0-9a-f]{40}", provenance["engine_commit"]) or
+            any(not DIGEST.fullmatch(provenance[k]) for k in
+                ("engine_sha256", "asr_model_sha256", "prompt_sha256", "dependency_lock_sha256"))
+            or provenance["asr_engine"] != "whisper"):
+        raise CutError("processing_failed")
+    previous = -1
+    for span in plan:
+        if (set(span) != {"first", "last", "kind", "quote"}
+                or type(span["first"]) is not int or type(span["last"]) is not int
+                or not previous < span["first"] <= span["last"] < len(raw)
+                or span["last"] - span["first"] >= MAX_QUOTE_WORDS or span["kind"] not in KINDS
+                or len(span["quote"]) > MAX_QUOTE_CHARS
+                or span["quote"] != " ".join(w["text"] for w in raw[span["first"]:span["last"] + 1])):
+            raise CutError("processing_failed")
+        previous = span["last"]
+    if parent:
+        change = json.loads(job["correction"])
+        expected, expected_pause = corrected_plan(parent, change)
+        if (data["source_sha256"] != parent["source_sha256"] or raw != parent["raw"]
+                or any(provenance[k] != parent["provenance"][k] for k in
+                       ("asr_model_sha256", "editorial_provider", "editorial_model", "prompt_sha256"))
+                or plan != expected or pause != expected_pause):
+            raise CutError("processing_failed")
+        if timeline == parent["timeline"]:
+            raise CutError("no_change")
+    elif pause is not None or any(s["kind"] == "manual" for s in plan):
+        raise CutError("processing_failed")
+    previous = 0.0
+    for interval in timeline:
+        if (type(interval) is not list or len(interval) != 2
+                or not _number(interval[0], previous, source_s)
+                or not _number(interval[1], interval[0] + 0.000001, source_s + 1 / fps)
+                or any(abs(round(t * fps) - t * fps) > 0.001 for t in interval)):
+            raise CutError("processing_failed")
+        previous = interval[1]
+    if abs(sum(b - a for a, b in timeline) - video_s) > 0.25:
+        raise CutError("processing_failed")
+    tokens = projection(fitted, timeline, source_s, plan)
+    speech = [t for t in tokens if t["kind"] != "pause"]
+    removed = {i for s in plan for i in range(s["first"], s["last"] + 1)}
+    if ({i for i, t in enumerate(speech) if t["kind"] == "removed"} != removed
+            or len(removed) == len(raw)):
+        raise CutError("processing_failed")
+    return tokens
+
+
+def vtt_timestamp(seconds):
+    ms = round(seconds * 1000)
+    return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}.{ms % 1000:03}"
+
+
+def captions_for(tokens, duration):
+    lines = ["WEBVTT", ""]
+    words = sorted((t for t in tokens if t["kind"] == "retained"), key=lambda t: t["time"])
+    i = 0
+    while i < len(words):
+        start = words[i]["time"]
+        j = i + 1
+        while (j < len(words) and j - i < 7 and words[j]["time"] - start < 2.5
+               and not words[j - 1]["text"].endswith((".", "!", "?"))
+               and words[j]["time"] - words[j - 1]["end"] < 0.65):
+            j += 1
+        end = min(words[j]["time"] if j < len(words) else duration,
+                  duration, max(start + 0.25, words[j - 1]["end"]))
+        if end > start:
+            lines.extend((f"{vtt_timestamp(start)} --> {vtt_timestamp(end)}",
+                          html.escape(" ".join(w["text"] for w in words[i:j]), quote=False), ""))
+        i = j
+    return "\n".join(lines) + "\n"
+
+
+class Cuts:
+    def __init__(self, projects, admission, state_dir, *, store, playback_secret):
+        self.projects = projects
+        self.admission = admission
+        self.store = store
+        self._state_dir = state_dir
+        self._playback_secret = playback_secret
+        self.sources = PrivateLocalObjects(state_dir / "objects")
+        self.videos = PrivateLocalObjects(state_dir / "cut-objects")
+
+    def workspace(self):
+        return tempfile.TemporaryDirectory(prefix="cut-attempt-", dir=self._state_dir)
+
+    def _scope(self, principal, project_id):
+        project = self.projects.open(principal, project_id)
+        return project.account, project.program, project.id
+
+    def source_path(self, source):
+        match = SOURCE.fullmatch(source or "")
+        if match is None:
+            raise CutError("not_ready")
+        try:
+            path = self.sources.finalized_path(match[1])
+            if path.stat().st_size > MAX_BYTES:
+                raise CutError("source_unavailable")
+            return path
+        except OSError:
+            raise CutError("source_unavailable") from None
+
+    def request(self, principal, project_id, revision=None, text=None):
+        scope = self._scope(principal, project_id)
+        if not self.admission.evaluate(principal).allowed:
+            raise CutError("cut_not_allowed")
+        if ((revision is None) != (text is None)
+                or (revision is not None and (not isinstance(revision, str) or not ID.fullmatch(revision)))):
+            raise CutError("ambiguous_correction")
+        return self.store.request(scope, revision, lambda parent: correction_for(text, parent), self.source_path)
+
+    def status(self, principal, project_id):
+        scope = self._scope(principal, project_id)
+        manifest, job, stage, ready = self.store.status(scope)
+        no_change = bool(job and job["state"] == "failed" and job["error"] == "no_change")
+        return {
+            "stage": stage, "can_start": stage == STAGE_SETUP and ready,
+            "state": "no_change" if no_change else job["state"] if job else "idle",
+            "error": MESSAGES.get(job["error"]) if job and job["state"] == "failed" and not no_change else None,
+            "review": None if manifest is None else {
+                "id": manifest["id"], "duration": manifest["video_s"], "source_duration": manifest["source_s"],
+                "tokens": manifest["tokens"],
+                "playback": self._playback_grant(scope, manifest["id"]),
+            },
+        }
+
+    def _signature(self, scope, revision, expires):
+        payload = json.dumps(["cut-playback-v1", scope, revision, expires]).encode()
+        return hmac.new(self._playback_secret, payload, hashlib.sha256).hexdigest()
+
+    def _playback_grant(self, scope, revision):
+        expires = int(self.store.clock()) + PLAYBACK_SECONDS
+        return f"{expires}.{self._signature(scope, revision, expires)}"
+
+    def playback_manifest(self, principal, project_id, revision, grant):
+        scope = self._scope(principal, project_id)
+        match = re.fullmatch(r"([0-9]{1,14})\.([a-f0-9]{64})", grant or "")
+        if not match or not hmac.compare_digest(match[2], self._signature(scope, revision, int(match[1]))):
+            raise CutError("not_found")
+        if int(match[1]) <= self.store.clock():
+            raise CutError("playback_expired")
+        manifest = self.store.revision(scope, revision)
+        if manifest is None:
+            raise CutError("not_found")
+        return manifest
+
+    def playback(self, principal, project_id, revision, grant):
+        manifest = self.playback_manifest(principal, project_id, revision, grant)
+        try:
+            stream = self.videos.finalized_path(manifest["artifact"]["key"]).open("rb")
+        except OSError:
+            raise CutError("not_found") from None
+        if os.fstat(stream.fileno()).st_size != manifest["artifact"]["bytes"]:
+            stream.close()
+            raise CutError("not_found")
+        return stream, manifest["artifact"]["bytes"]
+
+    def captions(self, principal, project_id, revision, grant):
+        manifest = self.playback_manifest(principal, project_id, revision, grant)
+        return captions_for(manifest["tokens"], manifest["video_s"])
+
+    def publish(self, job, data, video):
+        current, parent = self.store.work_input(job)
+        if not current:
+            return False
+        try:
+            if (job["parent"] is not None) != (parent is not None):
+                raise CutError("processing_failed")
+            tokens = validate_manifest(job, parent, data)
+            source = self.source_path(job["source"])
+            if (data["source_sha256"] != file_digest(source)
+                    or abs(source_duration(source) - data["source_s"]) > 0.001):
+                raise CutError("processing_failed")
+        except (TypeError, AttributeError, KeyError, ValueError, OverflowError, StopIteration,
+                OSError, subprocess.SubprocessError):
+            raise CutError("processing_failed") from None
+        key, revision = secrets.token_hex(32), secrets.token_hex(16)
+        digest, size = hashlib.sha256(), 0
+        try:
+            with self.videos.create(key) as target, Path(video).open("rb") as source:
+                while chunk := source.read(CHUNK_BYTES):
+                    size += len(chunk)
+                    if size > MAX_BYTES:
+                        raise CutError("processing_failed")
+                    digest.update(chunk)
+                    target.write(chunk)
+                target.flush()
+                os.fsync(target.fileno())
+            if size != data["artifact"]["bytes"] or digest.hexdigest() != data["artifact"]["sha256"]:
+                raise CutError("processing_failed")
+            if abs(media_duration(self.videos.staged_path(key)) - data["video_s"]) > 0.001:
+                raise CutError("processing_failed")
+            self.videos.finalize(key)
+            fd = os.open(self.videos.finalized_path(key).parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except Exception:
+            self.videos.remove(key)
+            raise
+        manifest = {**data, "id": revision, "tokens": tokens, "artifact": {**data["artifact"], "key": key}}
+        # Preserve the object if the commit outcome is uncertain. No raw object route exists.
+        if not self.store.publish(job, manifest):
+            self.videos.remove(key)
+            return False
+        return True

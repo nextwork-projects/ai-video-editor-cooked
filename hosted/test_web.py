@@ -104,3 +104,19 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertIn('aria-live="polite"', page)
         self.assertIn("<dialog", page)
         self.assertIn("Delete project", page)
+
+    def test_cut_review_has_accessible_controls_and_plain_text_removals(self):
+        page = render("project", signed_in=True)
+        self.assertRegex(page, r'<video[^>]*id="cut-video"[^>]*controls')
+        self.assertRegex(page, r'<p[^>]*id="cut-status"[^>]*role="status"[^>]*aria-live="polite"')
+        self.assertIn('label for="cut-note"', page)
+        self.assertIn('aria-describedby="cut-note-help"', page)
+        self.assertIn('id="cut-version"', page)
+        self.assertIn("including removed words", page)
+        script = (STATIC / "app.js").read_text(encoding="utf-8").split("function startCutReview", 1)[1]
+        script = script.split("/*", 1)[0]
+        for snippet in ("[Removed: ", "[Pause trimmed: ", "document.createTextNode(token.text",
+                        "revision: visibleRevision", "Draft ready to review. Not approved.",
+                        'kind: "captions"', "Seek draft to", "request !== generation", 'result.state === "no_change"'):
+            self.assertIn(snippet, script)
+        self.assertNotIn("innerHTML", script)

@@ -11,6 +11,87 @@ not production readiness: production startup is refused until LAUNCH-03 adds the
 mail adapters. See [api/README.md](api/README.md) for configuration, routes, operator commands and
 the checks.
 
+## Initial cut and private review (Story 3.1)
+
+Start the web service as in [api/README.md](api/README.md). The project must already have
+one validated raw upload attached through `Uploads` and a style pinned by the existing
+style-selection service. The local shell does not add browser upload or style setup in this story.
+Compose raw intake with `PrivateLocalObjects(config.state_dir / "objects")`, the same host-private
+directory the cut service uses. The web request only queues work; it does not run FFmpeg or call a
+model. Run `python3 -m hosted.cut_worker` as a separate process on the same host and state directory,
+or use `--once` to process at most one attempt.
+
+**Operator configuration for the worker only:**
+
+| Setting | Requirement |
+| --- | --- |
+| Runtime | Unix with the hosted Python environment, `faster-whisper`, `ffmpeg` with `libx264` and AAC, and `ffprobe` on `PATH`. |
+| `KEMBAR_CUT_WHISPER_DIR` | Absolute path to a provisioned, preferably read-only multilingual CTranslate2 Whisper model directory (`config.json`, `model.bin`, `tokenizer.json`, `vocabulary.txt`). Use the checked cooked. model pin where possible. No model is downloaded during an edit. |
+| `KEMBAR_CUT_EDITORIAL_PROVIDER` | `openai`, explicitly selected. |
+| `KEMBAR_CUT_EDITORIAL_MODEL` | An approved Chat Completions model supporting JSON mode. Select a pinned model revision; the worker also records the model reported in the response. |
+| `KEMBAR_CUT_OPENAI_API_KEY` | Supply through the worker's secret store/environment, not the browser, repository, or web process. |
+| `KEMBAR_CUT_ALLOW_TRANSCRIPT_EGRESS` | `yes` **only** after operator approval of provider credentials, applicable account data controls, permissions and consent for transcript processing. Only the initial cut's compact transcript and candidate evidence are sent to `api.openai.com`, not footage or later correction requests. `store: false` is requested; it does not establish the provider's retention terms. |
+
+Without a usable provider the worker refuses to produce an initial draft. Corrections reuse the
+parent's transcript and editorial plan; they require the same local ASR model and no provider
+credentials or egress. No synthetic provider can be
+selected from the environment or browser. Each attempt uses a private workspace and quiet child
+processes without the editor's desktop profile, cache or provider key. A claim lasts at most 15
+minutes, with at most two attempts per accepted job; the worker never renews an expired lease.
+Unclaimed work (or work waiting to be reclaimed) expires one hour after acceptance, and can be
+submitted again. The worker retries only bounded SQLite `BUSY`/`LOCKED` contention at the loop
+boundary; it does not clear a live lease to recover from contention. An immutable, never-reused
+project ID is the local project generation: the project store rejects even a generated ID that
+matches a tombstone, so deletion and recreation cannot give an old attempt authority.
+
+Verified results are immutable H.264/AAC MP4s. The receipt binds the verification to exact video
+bytes, input digest, timeline and the versioned job binding (including operation and attempt). The
+worker checks the adopted cooked. fork commit `98c0a16f95e5aa66e13856aaf7ac2160ebdf72b0` against
+the expected cut-script/library tree and dependency-lock digests. It records those hashes plus
+the actual Whisper files, installed ASR package versions, Python, FFmpeg/FFprobe, and editorial
+model/prompt. This is staging provenance, not a bit-for-bit production image or a provider guarantee.
+The source must be at most 30 minutes and have one audio track; additional tracks are rejected
+rather than assuming ASR and FFmpeg will pick the same stream.
+
+The authenticated review offers a visible draft ID, seekable cut timecodes, source timecodes for
+removals, and same-revision original-language captions (English or Indonesian, not translations).
+Video byte ranges and captions need an owner session **and** a grant for this revision that expires
+after ten minutes. Refresh playback for a new grant on the current draft. Expiry is checked on
+each new request, not against bytes already received or a stream already in progress. A correction
+leaves the current video, captions and transcript visible until a different draft is verified and
+published. Repeating the same active intent on that revision returns its existing job. There is no approval, quota
+reservation, styling or cross-project preference in this flow.
+
+Supported English/Indonesian requests use an exact quote: `Keep "this line"` or
+`Kembalikan "kalimat ini"` to restore a whole previously removed quote, and `Remove "this line"`
+or `Hapus "kalimat ini"` to cut retained speech. If a quote repeats, append `occurrence 2`
+or `kemunculan 2` (counting from the top of the source transcript, including removed words).
+`Restore removal 2` or `Kembalikan potongan 2` restores the numbered whole removal without requoting
+it. Manual cuts cannot remove words marked as containing unheard speech. `Leave longer pauses`, `Tighten pauses`,
+`Panjangkan jeda` and `Persingkat jeda` choose a pacing preset. Ambiguous or stale requests are
+refused. Acceptance only queues intent, not verified application. A rebuild with an unchanged
+timeline returns `no_change` without publishing. Unresolved speech splices and failed speech
+verification are errors and do not publish.
+
+**Local replay without credentials or network:** Run
+`python3 -m unittest -v hosted.test_cuts hosted.test_api.CutApiTests hosted.test_web`.
+The integration fixture synthesizes a video with silent gaps, injects test-only ASR labels and
+editorial decisions, runs the actual cooked. timeline, FFmpeg render and speech-diff verifier,
+and checks review JSON, captions and authenticated playback over HTTP. For repeatable browser
+coverage, set `CHROME_BINARY` to a local headless-capable Chrome/Chromium executable with H.264/AAC
+support and run `python3 -m hosted.browser_cut_smoke` with Node 22+ and Unix FFmpeg. It uses an
+isolated Chrome profile, a loopback app and the synthetic fixture; it is not run by the CI browser
+matrix. These checks do not prove ASR accuracy or the live editorial provider's behavior.
+
+**Production qualification not performed.** Before enabling live traffic, an operator must verify
+provider permission and retention, provision a sandboxed runtime with read-only inputs and bounded
+resources/network, run consented English and Indonesian takes with the actual model/provider,
+listen for clipped beats or missing speech, and exercise recovery and authenticated playback on
+the deployed worker/storage path. This local SQLite/filesystem adapter does not settle production
+storage, deployment isolation, deletion retention, or reconciliation of orphaned private blobs
+and workspaces after a process crash. Project deletion immediately revokes new review and media
+requests; bytes already sent and any retained storage copies are outside that logical revocation.
+
 ## What is here
 
 `entitlements.py` is story 1.1: project capacity and master-render allowance as effective-dated,
@@ -228,6 +309,12 @@ service receives one binary stream plus its declared count and checks expiry bet
 Timeout values, container/codec/audio acceptance and upload expiry above demonstrate fixtures
 only and require production composition decisions. Local editor auto-start code is not reused.
 These tests verify the callable service; deployed end-to-end upload has not been verified.
+
+### Initial cut modules (Story 3.1)
+
+- `cuts.py` is the cut-review domain boundary: owner-scoped requests, revision-bound manifest validation, immutable revisions and short-lived playback grants.
+- `cut_worker.py` runs the pinned cooked. engine in an isolated workspace and publishes only verified, provenance-bearing results; it fails closed without an approved provider.
+- `browser_cut_smoke.py` is an opt-in local replay that drives the real review in headless Chrome with injected ASR and editorial decisions.
 
 ### Private style drafts
 

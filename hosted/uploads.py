@@ -163,6 +163,13 @@ class PrivateLocalObjects:
     def staged_path(self, key):
         return self._path(key, ".part")
 
+    def finalized_path(self, key):
+        """Resolve an immutable object for a trusted, already authorized consumer."""
+        path = self._path(key, ".blob")
+        if path.is_symlink() or not path.is_file() or path.stat().st_size <= 0:
+            raise FileNotFoundError("private object not available")
+        return path
+
     def finalize(self, key):
         with self._lock:
             staged, final = self._path(key, ".part"), self._path(key, ".blob")

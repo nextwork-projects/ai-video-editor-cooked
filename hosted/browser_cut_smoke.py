@@ -1,0 +1,151 @@
+"""Repeatable local cut review in headless Chrome. Run with CHROME_BINARY and Node 22+."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+from urllib.request import Request, urlopen
+
+from .cut_worker import Worker
+from .test_api import ServerFixture
+from .test_cuts import FixtureEditorial, attach_fixture, fixture_engine, fixture_video
+
+# Use the browser's own CDP endpoint: no package install and no test-only server routes.
+BROWSER = r"""
+const {ws, origin, cookie, project} = JSON.parse(process.argv[2]);
+const socket = new WebSocket(ws);
+await new Promise((ok, fail) => { socket.onopen = ok; socket.onerror = fail; });
+let sequence = 0;
+const pending = new Map();
+socket.onmessage = ({data}) => {
+  const reply = JSON.parse(data);
+  if (pending.has(reply.id)) {
+    pending.get(reply.id)(reply);
+    pending.delete(reply.id);
+  }
+};
+async function send(method, params = {}) {
+  const id = ++sequence;
+  return new Promise((ok, fail) => {
+    pending.set(id, value => value.error ? fail(Error(value.error.message)) : ok(value.result));
+    socket.send(JSON.stringify({id, method, params}));
+  });
+}
+async function evaluate(expression) {
+  const value = await send("Runtime.evaluate", {expression, awaitPromise: true, returnByValue: true});
+  if (value.exceptionDetails) throw Error(JSON.stringify(value.exceptionDetails));
+  return value.result.value;
+}
+async function waitFor(expression) {
+  for (let tries = 0; tries < 100; tries++) {
+    if (await evaluate(expression)) return;
+    await new Promise(ok => setTimeout(ok, 150));
+  }
+  throw Error("Timeout: " + expression);
+}
+const id = name => `document.getElementById('${name}')`;
+const video = id("cut-video"), transcript = id("cut-transcript"), version = id("cut-version");
+await send("Network.enable");
+await send("Network.setCookie", {url: origin, name: "kembar_session", value: cookie, httpOnly: true});
+await send("Page.navigate", {url: `${origin}/work/${project}`});
+await waitFor(`${id("cut-start")} && !${id("cut-start")}.hidden`);
+await evaluate(`${id("cut-start")}.click()`);
+await waitFor(`${transcript}.textContent.includes("[Removed: Wait,]")`);
+await waitFor(`${video}.readyState >= 2`);
+const first = await evaluate(`${video}.src`);
+const firstVersion = await evaluate(`${version}.textContent`);
+await evaluate(`${video}.textTracks[0].mode = "hidden"`);
+await waitFor(`${video}.textTracks[0].cues?.length > 0`);
+const cues = await evaluate(`Array.from(${video}.textTracks[0].cues, cue => cue.text).join(" ")`);
+if (!cues.includes("Today we begin.") || !cues.includes("Terima kasih.") || cues.includes("Wait")) {
+  throw Error("Unexpected initial captions");
+}
+await evaluate(`(async () => { const video = ${video}; video.muted = true; await video.play(); })()`);
+await waitFor(`${video}.currentTime > 0.1`);
+await evaluate(`${transcript}.querySelector('button[aria-label^="Seek draft to"]').click()`);
+if (!(await evaluate(`${transcript}.textContent.includes("Pause trimmed:")`))) throw Error("Missing pause");
+await evaluate(`${id("cut-note")}.value = "Kembalikan potongan 1"; ${id("cut-correction")}.requestSubmit()`);
+if ((await evaluate(`${video}.src`)) !== first || (await evaluate(`${version}.textContent`)) !== firstVersion) {
+  throw Error("Pending correction displaced the prior review");
+}
+await waitFor(`!${transcript}.textContent.includes("[Removed: Wait,]")`);
+await waitFor(`${video}.readyState >= 2`);
+await evaluate(`${video}.textTracks[0].mode = "hidden"`);
+await waitFor(`${video}.textTracks[0].cues?.length > 0`);
+const revised = await evaluate(`${video}.src`);
+const captionURL = await evaluate(`${video}.querySelector("track").src`);
+if (first === revised || (await evaluate(`${version}.textContent`)) === firstVersion
+    || revised.replace("/video?", "/captions?") !== captionURL
+    || !(await evaluate(`Array.from(${video}.textTracks[0].cues).some(c => c.text.includes("Wait,"))`))) {
+  throw Error("Revision, video, captions and transcript are not in sync");
+}
+console.log("Browser cut smoke passed.");
+socket.close();
+"""
+
+
+def main():
+    chrome = os.environ.get("CHROME_BINARY")
+    if not chrome:
+        raise SystemExit("Set CHROME_BINARY to a Chrome or Chromium executable.")
+    fixture = ServerFixture()
+    stop = threading.Event()
+    thread = None
+    try:
+        cookie = fixture.sign_in("creator@example.invalid")
+        fixture.grant("creator@example.invalid", "browser-smoke-grant")
+        principal = fixture.application.principal_for(cookie)
+        parts = fixture.composition
+        project = parts.projects.claim(principal, "cut-browser-smoke").project
+        attach_fixture(parts, principal, project, fixture_video(fixture.root))
+        worker = Worker(parts.cuts, FixtureEditorial(), fixture_engine(fixture.root))
+
+        def process():
+            while not stop.wait(0.5):
+                worker.run_once()
+
+        thread = threading.Thread(target=process)
+        thread.start()
+        with tempfile.TemporaryDirectory(dir=fixture.root) as profile:
+            with subprocess.Popen([str(Path(chrome)), "--headless=new", "--disable-gpu", "--no-first-run",
+                                   "--disable-background-networking", "--remote-debugging-port=0",
+                                   "--user-data-dir=" + profile, "about:blank"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) as browser:
+                # Drain stderr for Chrome's whole lifetime. Reading only until the DevTools line
+                # leaves the pipe unread while the smoke runs, so a chatty browser could fill it
+                # and deadlock both processes.
+                started = threading.Event()
+                endpoint = {}
+
+                def drain():
+                    for line in browser.stderr:
+                        if line.startswith("DevTools listening on ws://"):
+                            address = line.strip().removeprefix("DevTools listening on ").split("/devtools/")[0]
+                            endpoint["debug"] = address.replace("ws://", "http://", 1)
+                            started.set()
+
+                reader = threading.Thread(target=drain, daemon=True)
+                reader.start()
+                try:
+                    if not started.wait(30):
+                        raise RuntimeError("Chrome did not start")
+                    with urlopen(Request(endpoint["debug"] + "/json/new?about:blank", method="PUT"),
+                                 timeout=5) as response:
+                        ws = json.load(response)["webSocketDebuggerUrl"]
+                    config = json.dumps({"ws": ws, "origin": fixture.server.url, "cookie": cookie, "project": project.id})
+                    subprocess.run(["node", "--input-type=module", "-", config], input=BROWSER,
+                                   text=True, check=True, timeout=40)
+                finally:
+                    browser.terminate()
+                    browser.wait(timeout=8)
+                    reader.join(timeout=5)
+    finally:
+        stop.set()
+        if thread:
+            thread.join()
+        fixture.close()
+
+
+if __name__ == "__main__":
+    main()
