@@ -45,7 +45,7 @@ from ..projects import (
 )
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
-SCHEMA_VERSION = "003_cut_review"
+SCHEMA_VERSION = "004_cut_approvals"
 
 
 def _iso(value):
@@ -712,7 +712,64 @@ class SqliteCuts:
             if job and job["state"] == "queued" and job["queued_until"] <= self.clock():
                 job.update(state="failed", error="queue_expired")
             return (self._manifest(connection, project["id"], project["cut_revision"]),
-                    job, project["stage"], bool(project["source"] and project["style_pin"]))
+                    job, project["stage"], bool(project["source"] and project["style_pin"]),
+                    self._approval(connection, project["id"], project["cut_revision"]))
+
+    @staticmethod
+    def _approval(connection, project_id, revision):
+        if revision is None:
+            return None
+        row = connection.execute(
+            "SELECT id, revision, approved_at FROM cut_approvals WHERE project_id = ? AND revision = ?",
+            (project_id, revision)).fetchone()
+        return dict(row) if row else None
+
+    def _require_review(self, connection, scope, revision, now):
+        """Every approval/eligibility decision shares one serialized, current state."""
+        project = self._live(connection, *scope)
+        if project is None:
+            raise CutError("not_found")
+        if project["stage"] != STAGE_CUT_REVIEW:
+            raise CutError("not_ready")
+        if (project["cut_revision"] != revision or not connection.execute(
+                "SELECT 1 FROM cut_revisions WHERE project_id = ? AND id = ?",
+                (project["id"], revision)).fetchone()):
+            raise CutError("stale_revision")
+        self._expire(connection, now, project_id=project["id"])
+        if connection.execute(
+                "SELECT 1 FROM cut_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
+                (project["id"],)).fetchone():
+            raise CutError("cut_in_progress")
+
+    def approve(self, scope, revision):
+        with self.db.transaction() as connection:
+            now = self.clock()
+            self._require_review(connection, scope, revision, now)
+            saved = self._approval(connection, scope[2], revision)
+            if saved is not None:
+                return saved
+            approval = {"id": secrets.token_hex(16), "revision": revision,
+                        "approved_at": _iso(datetime.fromtimestamp(now, timezone.utc))}
+            try:
+                connection.execute(
+                    "INSERT INTO cut_approvals (id, project_id, revision, approved_at) VALUES (?, ?, ?, ?)",
+                    (approval["id"], scope[2], revision, approval["approved_at"]))
+            except sqlite3.IntegrityError:
+                # Another writer committed first; that event is the one to return.
+                return self._approval(connection, scope[2], revision)
+            return approval
+
+    def styling_eligibility(self, scope, revision):
+        with self.db.transaction() as connection:
+            return self.require_styling_approval(connection, scope, revision)
+
+    def require_styling_approval(self, connection, scope, revision):
+        """Check inside the caller's write transaction; returns no reusable token."""
+        self._require_review(connection, scope, revision, self.clock())
+        approval = self._approval(connection, scope[2], revision)
+        if approval is None:
+            raise CutError("cut_not_approved")
+        return approval
 
     def revision(self, scope, revision):
         with self.db.transaction() as connection:

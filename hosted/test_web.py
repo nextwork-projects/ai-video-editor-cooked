@@ -112,11 +112,18 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertIn('label for="cut-note"', page)
         self.assertIn('aria-describedby="cut-note-help"', page)
         self.assertIn('id="cut-version"', page)
+        self.assertRegex(page, r'<p[^>]*id="cut-approval-status"[^>]*role="status"[^>]*aria-live="polite"')
+        self.assertRegex(page, r'<button[^>]*id="cut-approve"[^>]*type="button"[^>]*disabled>Approve cut')
+        self.assertIn('id="cut-replacement"', page)
         self.assertIn("including removed words", page)
+        self.assertIn("Restore pause 2", page)
         script = (STATIC / "app.js").read_text(encoding="utf-8").split("function startCutReview", 1)[1]
         script = script.split("/*", 1)[0]
-        for snippet in ("[Removed: ", "[Pause trimmed: ", "document.createTextNode(token.text",
-                        "revision: visibleRevision", "Draft ready to review. Not approved.",
-                        'kind: "captions"', "Seek draft to", "request !== generation", 'result.state === "no_change"'):
+        for snippet in ("[Removed: ", '"Restore pause " + token.pause', "document.createTextNode(token.text",
+                        '"data-cut-restore": ""', 'submit("approve", { revision: visibleRevision })',
+                        "submittedCorrection.text === note.value", '"This draft replaces "',
+                        '"Previous draft"', '"This draft is not approved."',
+                        'kind: "captions"', "Seek draft to", "request !== generation",
+                        'result.state === "no_change"', "node.textContent !== message"):
             self.assertIn(snippet, script)
         self.assertNotIn("innerHTML", script)

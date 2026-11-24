@@ -24,21 +24,25 @@
   <button id="cut-start" type="button" hidden>Generate cut</button>
   <div id="cut-review" hidden>
     <h3 id="cut-version">Current draft</h3>
+    <p id="cut-replacement" role="status" aria-live="polite" hidden></p>
     <video id="cut-video" controls preload="metadata" width="360" aria-label="Current draft video"></video>
     <p id="cut-playback-error" role="status" hidden>Playback is unavailable or the link expired.</p>
     <button id="cut-refresh-playback" type="button" class="secondary" hidden>Refresh playback</button>
     <h3>Transcript and removals</h3>
-    <p>Regular text is kept. “Removed” marks cut words; pause notes show time trimmed from gaps.</p>
+    <p>Regular text is kept. “Removed” marks cut words; pause notes show time trimmed from gaps.
+      Use the Restore buttons to bring back a removal or a pause.</p>
     <div id="cut-transcript"></div>
     <form id="cut-correction">
       <label for="cut-note">Ask for a correction</label>
       <p id="cut-note-help">Quote the transcript, like Keep “this line” or Hapus “kalimat ini”.
         Count repeated quotes from the top of the full transcript, including removed words, and add
-        “occurrence 2” or “kemunculan 2”. Or say “Restore removal 2” or “Kembalikan potongan 2”
-        using the displayed number. To adjust pacing, try
-        “leave longer pauses” or “persingkat jeda”.</p>
+        “occurrence 2” or “kemunculan 2”. Use “Restore removal 2” / “Kembalikan potongan 2” or
+        “Restore pause 2” / “Kembalikan jeda 2” with the displayed number. To adjust pacing, try
+        “leave longer pauses” / “panjangkan jeda” or “tighten pauses” / “persingkat jeda”.</p>
       <textarea id="cut-note" name="correction" required maxlength="4080" aria-describedby="cut-note-help"></textarea>
       <button id="cut-send" type="submit">Request correction</button>
     </form>
+    <p id="cut-approval-status" role="status" aria-live="polite"></p>
+    <button id="cut-approve" type="button" disabled>Approve cut</button>
   </div>
 </section>

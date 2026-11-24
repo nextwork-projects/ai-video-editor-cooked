@@ -20,7 +20,8 @@ from .admission import TEST_GRANT, GrantEvent
 from .api.app import Composition
 from .config import Config
 from .cut_worker import MODEL_FILES, Engine, OpenAIEditorial, Worker, editorial_plan, load, worker_step
-from .cuts import CutError, binding, correction_for, file_digest, media_duration, source_duration
+from .cuts import (CutError, binding, corrected_plan, correction_for, file_digest, media_duration,
+                   projection, source_duration, verification_receipt)
 from .projects import StylePin
 from .uploads import FFmpegValidator, MediaConfig, Uploads
 
@@ -34,19 +35,19 @@ WORDS = [
 ]
 
 
-def fixture_video(directory):
+def fixture_video(directory, words=WORDS, fps=30):
     """Silent gaps and voiced-tone analogues; no user or repository media."""
     audio = directory / "fixture.wav"
     rate = 16000
     audio_samples = array("h", [0]) * (rate * 7)
-    for word in WORDS:
+    for word in words:
         for n in range(int(word["start"] * rate), int(word["end"] * rate)):
             audio_samples[n] = int(9000 * math.sin(2 * math.pi * 440 * n / rate))
     with wave.open(str(audio), "wb") as wav:
         wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
         wav.writeframes(audio_samples.tobytes())
     video = directory / "fixture.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=160x120:r=30",
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=s=160x120:r={fps}",
                     "-i", str(audio), "-shortest", "-c:v", "libx264", "-c:a", "aac", str(video)],
                    check=True, timeout=30)
     return video
@@ -199,7 +200,7 @@ class CutsTests(unittest.TestCase):
 
     def test_correction_requires_disambiguation_for_repeated_quote(self):
         parent = {
-            "raw": [*WORDS, *WORDS],
+            "raw": [*WORDS, *WORDS], "fitted": [*WORDS, *WORDS], "source_s": 7.0,
             "plan": [{"first": 3, "last": 4, "kind": "meta", "quote": "Wait, sorry."}],
             "provenance": {"settings": {"pause": None}},
         }
@@ -211,6 +212,134 @@ class CutsTests(unittest.TestCase):
         parent["raw"] = [{**WORDS[0], "unheard_s": 1}, *WORDS[1:]]
         with self.assertRaisesRegex(CutError, "ambiguous_correction"):
             correction_for('Remove "Today"', parent)
+
+    def test_restore_subspan_splits_both_sides_without_mutating_parent(self):
+        parent = {
+            "raw": WORDS, "fitted": WORDS, "source_s": 7.0,
+            "plan": [{"first": 0, "last": 2, "kind": "meta", "quote": "Today we begin."}],
+            "provenance": {"settings": {"pause": None}},
+        }
+        change = correction_for('Keep "we"', parent)
+        plan, _, keeps, restored = corrected_plan(parent, change)
+        self.assertEqual(plan, [{"first": 0, "last": 0, "kind": "meta", "quote": "Today"},
+                                {"first": 2, "last": 2, "kind": "meta", "quote": "begin."}])
+        self.assertEqual(restored, [1])
+        self.assertEqual(keeps, [])
+        self.assertEqual(parent["plan"][0]["quote"], "Today we begin.")
+
+    def test_pause_selectors_skip_internal_gaps_and_clamp_legacy_slots(self):
+        words = [{"text": text, "start": start, "end": end}
+                 for text, start, end in (("one", .2, .3), ("two", .55, .65),
+                                         ("three", 1.00, 1.10), ("four", 1.35, 1.45))]
+        parent = {"fitted": words, "timeline": [[0, .1], [.7, .8]], "source_s": 2.0,
+                  "plan": [{"first": 0, "last": 1, "kind": "meta"}]}
+        tokens = projection(words, parent["timeline"], parent["source_s"], parent["plan"])
+        pauses = [token for token in tokens if token["kind"] == "pause"]
+        # Edge and internal gaps reserve ordinals 1 and 2 but are never selectable.
+        self.assertEqual([token["pause"] for token in pauses], [3, 4])
+        for selector in (1, 2, 5):
+            with self.assertRaisesRegex(CutError, "ambiguous_correction"):
+                correction_for(f"Restore pause {selector}", parent)
+        self.assertEqual(correction_for("Restore pause 3", parent), {"restore_pause": [.65, 1.00]})
+
+        # Labels that run past the source cannot create a pause the renderer can emit.
+        beyond = [{**word} for word in words]
+        beyond[2].update(end=2.5)
+        beyond[3].update(start=2.7, end=3.0)
+        clamped = {**parent, "fitted": beyond}
+        pauses = [token for token in projection(beyond, clamped["timeline"], 2.0, clamped["plan"])
+                  if token["kind"] == "pause"]
+        self.assertEqual([token["pause"] for token in pauses], [3])
+        with self.assertRaisesRegex(CutError, "ambiguous_correction"):
+            correction_for("Restore pause 5", clamped)
+
+    def test_legacy_manifest_reprojects_numbered_pauses_without_mutation(self):
+        words = copy.deepcopy(WORDS)
+        plan = [{"first": 3, "last": 4, "kind": "meta", "quote": "Wait, sorry."}]
+        timeline = [[0.45, 1.32], [3.72, 4.62], [5.06, 5.72]]
+        manifest = {
+            "id": "c" * 32, "video_s": 2.43, "source_s": 7.0,
+            "fitted": words, "timeline": timeline, "plan": plan,
+            "tokens": [{"kind": "pause", "seconds": 0.4},
+                       {"kind": "removed", "text": "Wait,", "reason": "meta",
+                        "removal": 1, "source_time": 2.3}],
+        }
+        scope = (self.project.account, self.project.program, self.project.id)
+        with self.parts.database.transaction() as connection:
+            connection.execute(
+                "INSERT INTO cut_revisions (id, project_id, parent, manifest) VALUES (?, ?, NULL, ?)",
+                (manifest["id"], self.project.id, json.dumps(manifest)))
+            connection.execute("UPDATE projects SET stage = 'cut_review', cut_revision = ? WHERE id = ?",
+                               (manifest["id"], self.project.id))
+        review = self.state()["review"]
+        expected = projection(words, timeline, 7.0, plan)
+        self.assertEqual(review["tokens"], expected)
+        self.assertTrue([t for t in expected if t["kind"] == "pause" and "pause" in t])
+        stored = self.store.revision(scope, manifest["id"])
+        self.assertEqual(stored, manifest)
+        self.assertNotIn("pause", stored["tokens"][0])
+
+    def test_overlapping_pause_restore_is_refused_before_queueing(self):
+        words = [
+            {"type": "word", "text": "One", "start": 0.2, "end": 0.3},
+            {"type": "word", "text": "two", "start": 0.6, "end": 0.7},
+            {"type": "word", "text": "three", "start": 0.5, "end": 0.9},
+            {"type": "word", "text": "four", "start": 1.2, "end": 1.3},
+        ]
+        manifest = {
+            "id": "e" * 32, "source_s": 2.0, "video_s": 0.21,
+            "raw": words, "fitted": words, "timeline": [[0.2, 0.3], [1.2, 1.3]],
+            "plan": [{"first": 1, "last": 2, "kind": "meta", "quote": "two three"}],
+            "tokens": [],
+        }
+        self.attach_bytes()
+        scope = (self.project.account, self.project.program, self.project.id)
+        with self.parts.database.transaction() as connection:
+            connection.execute(
+                "INSERT INTO cut_revisions (id, project_id, parent, manifest) VALUES (?, ?, NULL, ?)",
+                (manifest["id"], self.project.id, json.dumps(manifest)))
+            connection.execute("UPDATE projects SET stage = 'cut_review', cut_revision = ? WHERE id = ?",
+                               (manifest["id"], self.project.id))
+        with self.assertRaises(CutError) as caught:
+            self.cuts.request(self.owner, self.project.id, manifest["id"], "Restore pause 2")
+        self.assertEqual(caught.exception.code, "overlapping_removal")
+        self.assertIn("Removal 1", caught.exception.message)
+        self.assertIsNone(self.store.claim())
+
+    def test_overlapping_and_unrestorable_restores_are_refused_before_queueing(self):
+        words = copy.deepcopy(WORDS)
+        # Overlapping fitted labels: neither word can be kept without the other.
+        words[4].update(start=2.35, end=2.5)
+        parent = {
+            "raw": words, "fitted": words, "source_s": 7.0,
+            "plan": [{"first": 3, "last": 4, "kind": "meta", "quote": "Wait, sorry."}],
+            "provenance": {"settings": {"pause": None}},
+        }
+        with self.assertRaises(CutError) as caught:
+            correction_for('Keep "Wait,"', parent)
+        self.assertEqual(caught.exception.code, "overlapping_removal")
+        self.assertIn("Removal 1", caught.exception.message)
+        self.assertIn("Restore Removal 1", caught.exception.guidance)
+        self.assertEqual(correction_for("Restore removal 1", parent), {"restore": [3, 4]})
+
+        point = copy.deepcopy(words)
+        point[4].update(start=2.56, end=2.56)
+        point_parent = {**parent, "raw": point, "fitted": point}
+        with self.assertRaises(CutError) as caught:
+            correction_for('Keep "sorry."', point_parent)
+        self.assertEqual(caught.exception.code, "unrestorable_span")
+        self.assertIn("measurable length", caught.exception.message)
+
+        punctuation = copy.deepcopy(WORDS)
+        punctuation[4]["text"] = "!!"
+        punctuation_parent = {
+            "raw": punctuation, "fitted": punctuation,
+            "plan": [{"first": 3, "last": 4, "kind": "meta", "quote": "Wait, !!"}],
+            "provenance": {"settings": {"pause": None}},
+        }
+        with self.assertRaises(CutError) as caught:
+            correction_for('Keep "Wait,"', punctuation_parent)
+        self.assertEqual(caught.exception.code, "unrestorable_span")
 
     def test_unclaimed_queue_expires_and_accepts_fresh_request(self):
         self.attach_bytes()
@@ -255,6 +384,134 @@ class CutsTests(unittest.TestCase):
                     source_duration(Path("unused"))
 
     @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+    def test_restored_pause_survives_a_later_pacing_rebuild(self):
+        video = fixture_video(self.directory)
+        self.project = attach_fixture(self.parts, self.owner, self.project, video)
+        worker = Worker(self.cuts, FixtureEditorial(), fixture_engine(self.directory))
+        self.start()
+        self.assertTrue(worker.run_once())
+        first = self.state()["review"]
+        scope = self.project.account, self.project.program, self.project.id
+        original = self.store.revision(scope, first["id"])
+        self.assertEqual(original["keeps"], [])
+        index = next(i for i, token in enumerate(first["tokens"]) if token.get("text") == "Terima")
+        pause = first["tokens"][index - 1]
+        self.assertEqual(set(pause), {"kind", "seconds", "pause"})
+        keep = correction_for(f"Kembalikan jeda {pause['pause']}", original)["restore_pause"]
+        self.assertEqual(keep, [WORDS[7]["end"], WORDS[8]["start"]])
+        with self.assertRaisesRegex(CutError, "ambiguous_correction"):
+            correction_for("Restore pause 99999", original)
+
+        self.cuts.request(self.owner, self.project.id, first["id"], f"Restore pause {pause['pause']}")
+        self.assertTrue(worker.run_once())
+        restored = self.state()["review"]
+        self.assertNotEqual(restored["id"], first["id"], self.state())
+        self.assertGreater(restored["duration"], first["duration"])
+        self.assertEqual(restored["tokens"][index - 1]["text"], "Terima")
+        parent = self.store.revision(scope, restored["id"])
+        self.assertEqual(parent["keeps"], [keep])
+        self.assertEqual(self.store.revision(scope, first["id"]), original)
+
+        # The leading and trailing source gaps cannot be emitted by keep ranges,
+        # so they are never offered as selectors. Their ordinals stay reserved.
+        self.assertEqual(restored["tokens"][0]["text"], "Today")
+        with self.assertRaisesRegex(CutError, "ambiguous_correction"):
+            self.cuts.request(self.owner, self.project.id, restored["id"], "Restore pause 1")
+        self.cuts.request(self.owner, self.project.id, restored["id"], "Restore pause 2")
+        self.assertTrue(worker.run_once())
+        restored = self.state()["review"]
+        index = next(i for i, token in enumerate(restored["tokens"]) if token.get("text") == "Wait,")
+        self.assertEqual(restored["tokens"][index - 1]["text"], "begin.")
+        parent = self.store.revision(scope, restored["id"])
+        self.assertEqual(parent["keeps"], [[WORDS[2]["end"], WORDS[3]["start"]], keep])
+
+        self.cuts.request(self.owner, self.project.id, restored["id"], "Tighten pauses")
+        job = self.store.claim()
+        with self.cuts.workspace() as attempt:
+            data, render = worker.engine.run(job, video, parent, Path(attempt), worker.provider, 60)
+            with self.assertRaisesRegex(CutError, "processing_failed"):
+                self.cuts.publish(job, {**data, "keeps": []}, render)
+            # Even a matching receipt cannot make a re-trimmed timeline acceptable.
+            retrimmed = copy.deepcopy(data["timeline"])
+            interval = next(i for i, (start, end) in enumerate(retrimmed)
+                            if start <= keep[0] and end >= keep[1])
+            start, end = retrimmed[interval]
+            retrimmed[interval:interval + 1] = [[start, 4.8], [4.9, end]]
+            receipt = verification_receipt(job, data["source_sha256"], data["source_fps"],
+                                           retrimmed, data["artifact"])
+            with self.assertRaisesRegex(CutError, "processing_failed"):
+                self.cuts.publish(job, {**data, "timeline": retrimmed, "verification": receipt}, render)
+            self.assertEqual(self.state()["review"], restored)
+            self.assertTrue(self.cuts.publish(job, data, render))
+        tightened = self.state()["review"]
+        self.assertNotEqual(tightened["id"], restored["id"])
+        index = next(i for i, token in enumerate(tightened["tokens"]) if token.get("text") == "Terima")
+        self.assertEqual(tightened["tokens"][index - 1]["text"], "detail.")
+        self.assertEqual(tightened["tokens"][0]["text"], "Today")
+        self.assertEqual(self.store.revision(scope, tightened["id"])["keeps"], parent["keeps"])
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+    def test_guarded_keep_does_not_reintroduce_a_short_adjacent_removal(self):
+        words = copy.deepcopy(WORDS)
+        words[4].update(start=2.90, end=2.94)
+        video = fixture_video(self.directory, words, 100)
+        self.project = attach_fixture(self.parts, self.owner, self.project, video)
+        engine = fixture_engine(self.directory,
+                                lambda media: load(media.parent / "words.json")
+                                if media.name == "cut.mp4" else words)
+        worker = Worker(self.cuts, FixtureEditorial(), engine)
+        scope = self.project.account, self.project.program, self.project.id
+        self.start()
+        self.assertTrue(worker.run_once())
+        first = self.state()["review"]
+        self.cuts.request(self.owner, self.project.id, first["id"], 'Keep "sorry."')
+        self.assertTrue(worker.run_once())
+        partial = self.state()["review"]
+        self.assertNotEqual(partial["id"], first["id"], self.state())
+        self.assertEqual([t["text"] for t in partial["tokens"] if t["kind"] == "removed"], ["Wait,"])
+        self.cuts.request(self.owner, self.project.id, partial["id"], 'Keep "Wait,"')
+        self.assertTrue(worker.run_once())
+        restored = self.state()["review"]
+        self.assertNotEqual(restored["id"], partial["id"], self.state())
+        index = next(i for i, token in enumerate(restored["tokens"]) if token.get("text") == "sorry.")
+        pause = restored["tokens"][index - 1]
+        self.assertEqual(pause["kind"], "pause")
+        self.cuts.request(self.owner, self.project.id, restored["id"],
+                          f"Restore pause {pause['pause']}")
+        self.assertTrue(worker.run_once())
+        with_pause = self.state()["review"]
+        self.assertNotEqual(with_pause["id"], restored["id"], self.state())
+        restored = with_pause
+        parent = self.store.revision(scope, restored["id"])
+        self.assertEqual(parent["restored_words"], [3, 4])
+        self.assertEqual(parent["keeps"], [[words[3]["end"], words[4]["start"]]])
+        self.cuts.request(self.owner, self.project.id, restored["id"], 'Remove "sorry."')
+        job = self.store.claim()
+        with self.cuts.workspace() as attempt:
+            data, render = engine.run(job, video, parent, Path(attempt), worker.provider, 60)
+            with self.assertRaisesRegex(CutError, "processing_failed"):
+                self.cuts.publish(job, {**data, "restored_words": []}, render)
+            # Ordinary projection still marks Wait as retained; verified restorations
+            # must reject the same timeline even though the receipt is intact.
+            clipped = copy.deepcopy(data["timeline"])
+            i = next(i for i, (a, b) in enumerate(clipped) if a <= 2.3 and b >= 2.54)
+            a, b = clipped[i]
+            clipped[i:i + 1] = [[a, 2.4], [2.49, b]]
+            tokens = projection(words, clipped, parent["source_s"], data["plan"])
+            self.assertIn("Wait,", [t["text"] for t in tokens if t["kind"] == "retained"])
+            receipt = verification_receipt(job, data["source_sha256"], data["source_fps"],
+                                           clipped, data["artifact"])
+            with self.assertRaisesRegex(CutError, "processing_failed"):
+                self.cuts.publish(job, {**data, "timeline": clipped, "verification": receipt}, render)
+            self.assertTrue(self.cuts.publish(job, data, render))
+        final = self.state()["review"]
+        self.assertNotEqual(final["id"], restored["id"], self.state())
+        self.assertEqual([t["text"] for t in final["tokens"] if t["kind"] == "removed"], ["sorry."])
+        published = self.store.revision(scope, final["id"])
+        self.assertEqual(published["restored_words"], [3])
+        self.assertEqual(published["keeps"], parent["keeps"])
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
     def test_real_encoding_private_revisions_and_correction_matrix(self):
         video = fixture_video(self.directory)
         self.project = attach_fixture(self.parts, self.owner, self.project, video)
@@ -281,7 +538,7 @@ class CutsTests(unittest.TestCase):
                 return hashlib.sha256(b).hexdigest()
 
         first_video = play(first)
-        for text in ("put it back", 'Remove “not found”', 'Keep "Wait"', 'Keep "Today"'):
+        for text in ("put it back", 'Remove “not found”', 'Keep "Wait, sorry. Keep"', 'Keep "Today"'):
             with self.subTest(text=text), self.assertRaisesRegex(CutError, "ambiguous_correction"):
                 self.cuts.request(self.owner, self.project.id, first["id"], text)
         self.assertEqual(self.state()["review"], first)
@@ -316,6 +573,22 @@ class CutsTests(unittest.TestCase):
             bad = {**data, "artifact": {**data["artifact"], "sha256": "0" * 64}}
             with self.assertRaisesRegex(CutError, "processing_failed"):
                 self.cuts.publish(third_job, bad, render)
+            # Frame rate is bound to the unchanged parent and to the receipt: a
+            # correction cannot relax the edge tolerance by reporting a finer grid.
+            tighter = data["source_fps"] * 2
+            with self.assertRaisesRegex(CutError, "processing_failed"):
+                self.cuts.publish(third_job, {**data, "source_fps": tighter}, render)
+            with self.assertRaisesRegex(CutError, "processing_failed"):
+                self.cuts.publish(third_job, {**data, "keeps": [[0.0, 0.1]]}, render)
+            with self.assertRaisesRegex(CutError, "processing_failed"):
+                self.cuts.publish(third_job, {**data, "restored_words": [0]}, render)
+            shifted = copy.deepcopy(data["fitted"])
+            shifted[0]["start"] += 0.01
+            shifted[0]["end"] += 0.01
+            same_receipt = verification_receipt(third_job, data["source_sha256"], data["source_fps"],
+                                                data["timeline"], data["artifact"])
+            with self.assertRaisesRegex(CutError, "processing_failed"):
+                self.cuts.publish(third_job, {**data, "fitted": shifted, "verification": same_receipt}, render)
             replacement = render.with_name("replacement.mp4")
             replacement.write_bytes(render.read_bytes() + b"substituted")
             with self.assertRaisesRegex(CutError, "processing_failed"):

@@ -4,19 +4,25 @@ if __name__ == "__main__":
 
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from threading import Event
+from unittest.mock import patch
 
 from .access import InMemoryWaitlist, LinkRecord, Principal
 from .admission import DEVELOPMENT, GRANTED, TEST_GRANT, EventRecord, Grant, GrantEvent
+from .cuts import CutError
 from .entitlements import (
     PROGRAM, Entitlements, InMemoryUsageLedger, PolicyRecord, SCOPE_ACCOUNT, SCOPE_PROGRAM,
 )
 from .persistence import (
-    Database, SqliteAccounts, SqliteEventLog, SqliteGrants, SqliteLinks, SqliteMasterHistory,
+    Database, SqliteAccounts, SqliteCuts, SqliteEventLog, SqliteGrants, SqliteLinks, SqliteMasterHistory,
     SqlitePolicyStore, SqliteProjects, SqliteSessions,
 )
+from .persistence.sqlite import MIGRATIONS
 from .projects import (
     CREATED, DELETED, DENIED, REPLAYED, PROJECT_NOT_IN_SETUP, STALE_CONFIRMATION,
     STYLE_PIN_CONFLICT, UNKNOWN_PROJECT,
@@ -99,11 +105,103 @@ class PersistenceTests(unittest.TestCase):
         self.fixture.cleanup()
 
     def test_migrations_are_recorded_and_idempotent(self):
-        self.assertEqual(self.fixture.db.migrations(),
-                         ("001_initial", "002_style_pin_and_environment", "003_cut_review"))
+        expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review", "004_cut_approvals")
+        self.assertEqual(self.fixture.db.migrations(), expected)
         self.fixture.db.migrate()
-        self.assertEqual(self.fixture.db.migrations(),
-                         ("001_initial", "002_style_pin_and_environment", "003_cut_review"))
+        self.assertEqual(self.fixture.db.migrations(), expected)
+
+    def test_cut_approval_migration_preserves_legacy_draft_without_approving_it(self):
+        legacy_dir = self.enterContext(tempfile.TemporaryDirectory())
+        legacy_migrations = Path(legacy_dir) / "migrations"
+        legacy_migrations.mkdir()
+        for name in ("001_initial.sql", "002_style_pin_and_environment.sql", "003_cut_review.sql"):
+            (legacy_migrations / name).write_bytes((MIGRATIONS / name).read_bytes())
+        with patch("hosted.persistence.sqlite.MIGRATIONS", legacy_migrations):
+            legacy = Fixture(legacy_dir)
+        self.addCleanup(legacy.close)
+        creator = legacy.sign_in()
+        legacy.grant(creator, "legacy")
+        project = legacy.projects.claim(creator, "legacy-draft").project
+        revision = "a" * 32
+        with legacy.db.transaction() as connection:
+            connection.execute("INSERT INTO cut_revisions (id, project_id, manifest) VALUES (?, ?, ?)",
+                               (revision, project.id, '{"tokens":[]}'))
+            connection.execute("UPDATE projects SET stage = 'cut_review', cut_revision = ? WHERE id = ?",
+                               (revision, project.id))
+        legacy.db.migrate()
+        cuts = SqliteCuts(legacy.store)
+        cuts.clock = lambda: 1000.0
+        scope = (project.account, project.program, project.id)
+        self.assertEqual(cuts.revision(scope, revision), {"tokens": []})
+        self.assertIsNone(cuts.status(scope)[-1])
+        saved = cuts.approve(scope, revision)
+        self.assertEqual(saved["approved_at"], "1970-01-01T00:16:40Z")
+        legacy.reopen()
+        cuts = SqliteCuts(legacy.store)
+        self.assertEqual(cuts.status(scope)[-1], saved)
+        self.assertEqual(cuts.styling_eligibility(scope, revision), saved)
+
+    def test_correction_and_styling_dispatch_serialize_across_connections(self):
+        project = self.fixture.projects.claim(self.creator, "styling-race").project
+        scope = project.account, project.program, project.id
+        revision = "a" * 32
+        db = self.fixture.db
+        cuts = SqliteCuts(self.fixture.store)
+        with db.transaction() as connection:
+            connection.execute("CREATE TABLE test_dispatch (revision TEXT NOT NULL, approval TEXT NOT NULL)")
+            connection.execute("INSERT INTO cut_revisions (id, project_id, manifest) VALUES (?, ?, '{}')",
+                               (revision, project.id))
+            connection.execute(
+                "UPDATE projects SET stage = 'cut_review', source = 'raw', style_pin = '{}', cut_revision = ? "
+                "WHERE id = ?", (revision, project.id))
+        approval = cuts.approve(scope, revision)
+
+        def correction(store):
+            return store.request(scope, revision, lambda parent: {"pause": 0.12}, lambda source: None)
+
+        def record_dispatch(connection, saved):
+            connection.execute("INSERT INTO test_dispatch VALUES (?, ?)", (saved["revision"], saved["id"]))
+            connection.execute("UPDATE projects SET stage = 'styling' WHERE id = ?", (project.id,))
+
+        with closing(Database(self.fixture.path)) as other, ThreadPoolExecutor(max_workers=1) as pool:
+            other_cuts = SqliteCuts(SqliteProjects(other, SqliteMasterHistory(other), SECRET))
+            attempting = Event()
+            with other.transaction() as connection:
+                connection.set_trace_callback(lambda sql: attempting.set() if sql == "BEGIN IMMEDIATE" else None)
+
+            def other_dispatch():
+                with other.transaction() as connection:
+                    saved = other_cuts.require_styling_approval(connection, scope, revision)
+                    record_dispatch(connection, saved)
+
+            # A correction wins the first transaction; dispatch sees pending work.
+            with db.transaction() as connection:
+                job, _ = correction(cuts)
+                contender = pool.submit(other_dispatch)
+                self.assertTrue(attempting.wait(5))
+                self.assertFalse(contender.done())
+            with self.assertRaisesRegex(CutError, "^cut_in_progress$"):
+                contender.result(timeout=5)
+            with db.transaction() as connection:
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM test_dispatch").fetchone()[0], 0)
+            claimed = cuts.claim()
+            self.assertEqual(claimed["id"], job)
+            self.assertTrue(cuts.fail(claimed, "processing_failed"))
+
+            # Dispatch wins the second transaction; the correction sees a new stage.
+            attempting.clear()
+            with db.transaction() as connection:
+                saved = cuts.require_styling_approval(connection, scope, revision)
+                contender = pool.submit(correction, other_cuts)
+                self.assertTrue(attempting.wait(5))
+                self.assertFalse(contender.done())
+                record_dispatch(connection, saved)
+            with self.assertRaisesRegex(CutError, "^not_ready$"):
+                contender.result(timeout=5)
+        with db.transaction() as connection:
+            self.assertEqual([tuple(row) for row in connection.execute("SELECT * FROM test_dispatch")],
+                             [(revision, approval["id"])])
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM cut_jobs").fetchone()[0], 1)
 
     def test_policy_versions_are_durable_and_unique(self):
         record = PolicyRecord("v2", SCOPE_ACCOUNT, self.creator.account, 2, 1, NOW)

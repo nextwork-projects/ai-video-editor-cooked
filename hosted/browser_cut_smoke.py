@@ -14,6 +14,7 @@ from .test_cuts import FixtureEditorial, attach_fixture, fixture_engine, fixture
 # Use the browser's own CDP endpoint: no package install and no test-only server routes.
 BROWSER = r"""
 const {ws, origin, cookie, project} = JSON.parse(process.argv[2]);
+const endpoint = `/api/work/${project}/cut`;
 const socket = new WebSocket(ws);
 await new Promise((ok, fail) => { socket.onopen = ok; socket.onerror = fail; });
 let sequence = 0;
@@ -39,13 +40,27 @@ async function evaluate(expression) {
 }
 async function waitFor(expression) {
   for (let tries = 0; tries < 100; tries++) {
-    if (await evaluate(expression)) return;
+    try {
+      if (await evaluate(expression)) return;
+    } catch (error) {
+      // Navigation can briefly destroy the evaluation context.
+      if (!/Cannot find (?:default )?(?:execution )?context|Execution context was destroyed|target navigated/i.test(error.message)) throw error;
+    }
     await new Promise(ok => setTimeout(ok, 150));
   }
   throw Error("Timeout: " + expression);
 }
 const id = name => `document.getElementById('${name}')`;
 const video = id("cut-video"), transcript = id("cut-transcript"), version = id("cut-version");
+const approval = id("cut-approval-status"), approve = id("cut-approve");
+const note = id("cut-note"), replacement = id("cut-replacement"), status = id("cut-status");
+async function reloadApproved(expectedVersion) {
+  await evaluate('document.documentElement.dataset.cutSmokeBeforeReload = "yes"');
+  await send("Page.reload");
+  await waitFor(`!document.documentElement?.dataset.cutSmokeBeforeReload
+    && ${approval}?.textContent.startsWith("Approved cut") && ${approve}.disabled
+    && ${version}.textContent === ${JSON.stringify(expectedVersion)} && ${video}.readyState >= 2`);
+}
 await send("Network.enable");
 await send("Network.setCookie", {url: origin, name: "kembar_session", value: cookie, httpOnly: true});
 await send("Page.navigate", {url: `${origin}/work/${project}`});
@@ -53,8 +68,8 @@ await waitFor(`${id("cut-start")} && !${id("cut-start")}.hidden`);
 await evaluate(`${id("cut-start")}.click()`);
 await waitFor(`${transcript}.textContent.includes("[Removed: Wait,]")`);
 await waitFor(`${video}.readyState >= 2`);
-const first = await evaluate(`${video}.src`);
 const firstVersion = await evaluate(`${version}.textContent`);
+await waitFor(`!${approve}.disabled && ${approval}.textContent === "This draft is not approved."`);
 await evaluate(`${video}.textTracks[0].mode = "hidden"`);
 await waitFor(`${video}.textTracks[0].cues?.length > 0`);
 const cues = await evaluate(`Array.from(${video}.textTracks[0].cues, cue => cue.text).join(" ")`);
@@ -64,10 +79,33 @@ if (!cues.includes("Today we begin.") || !cues.includes("Terima kasih.") || cues
 await evaluate(`(async () => { const video = ${video}; video.muted = true; await video.play(); })()`);
 await waitFor(`${video}.currentTime > 0.1`);
 await evaluate(`${transcript}.querySelector('button[aria-label^="Seek draft to"]').click()`);
-if (!(await evaluate(`${transcript}.textContent.includes("Pause trimmed:")`))) throw Error("Missing pause");
-await evaluate(`${id("cut-note")}.value = "Kembalikan potongan 1"; ${id("cut-correction")}.requestSubmit()`);
-if ((await evaluate(`${video}.src`)) !== first || (await evaluate(`${version}.textContent`)) !== firstVersion) {
-  throw Error("Pending correction displaced the prior review");
+if (!(await evaluate(`${transcript}.textContent.includes("Pause")`))) throw Error("Missing pause");
+
+// Exact approval, idempotency, reload durability and recovery from a failed refresh.
+await evaluate(`${approve}.click()`);
+await waitFor(`${approval}.textContent.startsWith("Approved cut") && ${approve}.disabled`);
+await reloadApproved(firstVersion);
+await send("Network.setBlockedURLs", {urls: [origin + endpoint]});
+await evaluate(`${id("cut-refresh-playback")}.click()`);
+await waitFor(`${approval}.textContent.includes("unconfirmed") && ${version}.textContent.startsWith("Last loaded draft")
+  && ${approve}.disabled && ${id("cut-send")}.disabled`);
+await send("Network.setBlockedURLs", {urls: []});
+await evaluate(`${status}.querySelector("button").click()`);
+await waitFor(`${approval}.textContent.startsWith("Approved cut") && ${version}.textContent === ${JSON.stringify(firstVersion)}`);
+
+// A restore button on the approved draft queues a replacement without clearing
+// a different, unsent note; approval is disabled while the old preview stays visible.
+const first = await evaluate(`${video}.src`);
+const unsent = 'Remove "Terima kasih."';
+await evaluate(`${note}.value = ${JSON.stringify(unsent)}`);
+const pendingState = await evaluate(`(() => {
+  Array.from(${transcript}.querySelectorAll("button")).find(b => b.textContent === "Restore removal 1").click();
+  return {src: ${video}.src, version: ${version}.textContent,
+    disabled: ${approve}.disabled, note: ${note}.value};
+})()`);
+if (!pendingState.disabled || pendingState.src !== first
+    || pendingState.version !== firstVersion || pendingState.note !== unsent) {
+  throw Error("Approval was not disabled or the prior review was displaced while queuing");
 }
 await waitFor(`!${transcript}.textContent.includes("[Removed: Wait,]")`);
 await waitFor(`${video}.readyState >= 2`);
@@ -80,6 +118,40 @@ if (first === revised || (await evaluate(`${version}.textContent`)) === firstVer
     || !(await evaluate(`Array.from(${video}.textTracks[0].cues).some(c => c.text.includes("Wait,"))`))) {
   throw Error("Revision, video, captions and transcript are not in sync");
 }
+await waitFor(`${approval}.textContent === "This draft is not approved." && !${approve}.disabled`);
+if (!(await evaluate(`${note}.value === ${JSON.stringify(unsent)}
+    && ${replacement}.textContent.includes(${JSON.stringify(firstVersion.split(" · ")[1])})
+    && ${replacement}.textContent.includes("approval does not carry over")`))) {
+  throw Error("Replacing a draft lost an unsent correction or did not announce the replacement");
+}
+const shortened = await evaluate(`${video}.duration`);
+await evaluate(`Array.from(${transcript}.querySelectorAll("button")).find(b => b.textContent === "Restore pause 2").click()`);
+await waitFor(`${video}.src !== ${JSON.stringify(revised)} && ${video}.readyState >= 2`);
+if (!(await evaluate(`${video}.duration > ${shortened}
+    && ${transcript}.textContent.includes("Today we begin.")
+    && ${note}.value === ${JSON.stringify(unsent)}
+    && ${approval}.textContent === "This draft is not approved."`))) {
+  throw Error("Restored pause not reflected in matched review");
+}
+// A concurrent correction from another tab must not inherit this draft's approval.
+const restoredURL = await evaluate(`${video}.src`);
+const restoredRevision = new URL(restoredURL).pathname.split("/").at(-2);
+const queued = await evaluate(`api(${JSON.stringify(endpoint + "/corrections")}, {method: "POST",
+  body: {revision: ${JSON.stringify(restoredRevision)}, text: 'Remove "Terima kasih."'}})`);
+if (queued.outcome !== "queued") throw Error("Concurrent correction was not queued");
+await waitFor(`api(${JSON.stringify(endpoint)}).then(value => value.review.id !== ${JSON.stringify(restoredRevision)})`);
+await evaluate(`${approve}.click()`);
+await waitFor(`${id("cut-status")}.textContent.includes("draft changed")
+  && ${video}.src !== ${JSON.stringify(restoredURL)} && ${video}.readyState >= 2
+  && ${approval}.textContent === "This draft is not approved." && !${approve}.disabled`);
+if (!(await evaluate(`${transcript}.textContent.includes("[Removed: Terima]")
+    && !${transcript}.textContent.includes("[Removed: Wait,]")`))) {
+  throw Error("Quoted removal or prior word restoration missing after stale review recovery");
+}
+const finalVersion = await evaluate(`${version}.textContent`);
+await evaluate(`${approve}.click()`);
+await waitFor(`${approval}.textContent.startsWith("Approved cut")`);
+await reloadApproved(finalVersion);
 console.log("Browser cut smoke passed.");
 socket.close();
 """
@@ -135,7 +207,7 @@ def main():
                         ws = json.load(response)["webSocketDebuggerUrl"]
                     config = json.dumps({"ws": ws, "origin": fixture.server.url, "cookie": cookie, "project": project.id})
                     subprocess.run(["node", "--input-type=module", "-", config], input=BROWSER,
-                                   text=True, check=True, timeout=40)
+                                   text=True, check=True, timeout=90)
                 finally:
                     browser.terminate()
                     browser.wait(timeout=8)

@@ -58,20 +58,35 @@ removals, and same-revision original-language captions (English or Indonesian, n
 Video byte ranges and captions need an owner session **and** a grant for this revision that expires
 after ten minutes. Refresh playback for a new grant on the current draft. Expiry is checked on
 each new request, not against bytes already received or a stream already in progress. A correction
-leaves the current video, captions and transcript visible until a different draft is verified and
-published. Repeating the same active intent on that revision returns its existing job. There is no approval, quota
-reservation, styling or cross-project preference in this flow.
+leaves the current, clearly labeled preview visible until a different draft is verified and published.
+Repeating the same active intent on that revision returns its existing job.
 
 Supported English/Indonesian requests use an exact quote: `Keep "this line"` or
-`Kembalikan "kalimat ini"` to restore a whole previously removed quote, and `Remove "this line"`
-or `Hapus "kalimat ini"` to cut retained speech. If a quote repeats, append `occurrence 2`
-or `kemunculan 2` (counting from the top of the source transcript, including removed words).
-`Restore removal 2` or `Kembalikan potongan 2` restores the numbered whole removal without requoting
-it. Manual cuts cannot remove words marked as containing unheard speech. `Leave longer pauses`, `Tighten pauses`,
-`Panjangkan jeda` and `Persingkat jeda` choose a pacing preset. Ambiguous or stale requests are
-refused. Acceptance only queues intent, not verified application. A rebuild with an unchanged
-timeline returns `no_change` without publishing. Unresolved speech splices and failed speech
-verification are errors and do not publish.
+`Kembalikan "kalimat ini"` to restore a previously removed quote (including a single word inside a
+longer removal), and `Remove "this line"` or `Hapus "kalimat ini"` to cut retained speech. If a quote
+repeats, append `occurrence 2` or `kemunculan 2` (counting from the top of the source transcript,
+including removed words). `Restore removal 2` / `Kembalikan potongan 2` and `Restore pause 2` /
+`Kembalikan jeda 2` restore the numbered removal or pause shown in the review. Pause ordinals are
+derived from the displayed revision, reserve slots for gaps that are not offered, and never come
+from a caller-supplied timestamp. Manual cuts cannot remove words marked as containing unheard
+speech. `Leave longer pauses`, `Tighten pauses`, `Panjangkan jeda` and `Persingkat jeda` choose a
+pacing preset. Ambiguous or stale requests are refused. A restore that would necessarily retain
+audio from an adjacent still-removed word is refused before queueing with a named
+`overlapping_removal` reason and a recovery suggestion; the current revision and its approval stay
+unchanged. Punctuation-only or zero-length labels are likewise refused before queueing with
+`unrestorable_span`. Acceptance only queues intent, not verified application. Restored material is
+carried as explicit, source-time keeps in each immutable manifest and re-verified in the rebuilt
+timeline, so a later, unrelated rebuild cannot re-trim it. A rebuild with an unchanged timeline
+returns `no_change` without publishing. Unresolved speech splices and failed speech verification are
+errors and do not publish.
+
+**Approval (Story 3.2).** `Approve cut` records one idempotent approval event bound to the owner,
+program, project, cut-review stage and the exact reviewed revision. Re-approving returns the same
+event; a reload shows it. A newer draft is unapproved until separately approved: the styling
+eligibility gate checks the current revision inside one transaction and refuses stale, foreign,
+wrong-stage, unapproved and pending-job requests. Approval authorizes styling only. It does **not**
+start styling, render a master, reserve allowance or write sprint status; production provider
+authorization and qualification remain operator actions (Epic 4 owns the styling dispatch).
 
 **Local replay without credentials or network:** Run
 `python3 -m unittest -v hosted.test_cuts hosted.test_api.CutApiTests hosted.test_web`.
@@ -82,6 +97,11 @@ coverage, set `CHROME_BINARY` to a local headless-capable Chrome/Chromium execut
 support and run `python3 -m hosted.browser_cut_smoke` with Node 22+ and Unix FFmpeg. It uses an
 isolated Chrome profile, a loopback app and the synthetic fixture; it is not run by the CI browser
 matrix. These checks do not prove ASR accuracy or the live editorial provider's behavior.
+
+**Worker rollout.** The verification receipt binds `source_fps` and the manifest now carries
+`keeps` and `restored_words`, so an older worker cannot satisfy the upgraded validator. Drain the
+queue and let every in-flight cut job finish (completed or failed) before deploying the upgraded
+app and worker together; do not add compatibility for mixed versions.
 
 **Production qualification not performed.** Before enabling live traffic, an operator must verify
 provider permission and retention, provision a sandboxed runtime with read-only inputs and bounded
@@ -312,9 +332,10 @@ These tests verify the callable service; deployed end-to-end upload has not been
 
 ### Initial cut modules (Story 3.1)
 
-- `cuts.py` is the cut-review domain boundary: owner-scoped requests, revision-bound manifest validation, immutable revisions and short-lived playback grants.
-- `cut_worker.py` runs the pinned cooked. engine in an isolated workspace and publishes only verified, provenance-bearing results; it fails closed without an approved provider.
-- `browser_cut_smoke.py` is an opt-in local replay that drives the real review in headless Chrome with injected ASR and editorial decisions.
+- `cuts.py` is the cut-review domain boundary: owner-scoped requests and approval, revision-bound manifest validation, verified restorations, immutable revisions and short-lived playback grants.
+- `cut_worker.py` runs the pinned cooked. engine in an isolated workspace, clips hosted keep padding at removed speech without modifying the local engine, and publishes only verified, provenance-bearing results; it fails closed without an approved provider.
+- `persistence/migrations/004_cut_approvals.sql` stores one approval per project and revision; the transactional styling gate lives next to the publication fence in `persistence/sqlite.py`.
+- `browser_cut_smoke.py` is an opt-in local replay that drives the real review in headless Chrome: restore, replacement, approval, reload durability, stale-approval recovery and unsent-note preservation.
 
 ### Private style drafts
 

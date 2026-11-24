@@ -259,6 +259,11 @@ class Application:
                 return self.parts.cuts.playback(principal, project_id, revision, playback)
             if action == "captions":
                 return self.parts.cuts.captions(principal, project_id, revision, playback)
+            if action == "approve":
+                return {"approval": self.parts.cuts.approve(principal, project_id, revision)}
+            if action == "styling-eligibility":
+                return {"eligible": True,
+                        "approval": self.parts.cuts.styling_eligibility(principal, project_id, revision)}
             if action == "corrections" and (not isinstance(revision, str) or not isinstance(text, str)):
                 raise CutError("ambiguous_correction")
             job_id, replayed = self.parts.cuts.request(principal, project_id, revision, text)
@@ -267,8 +272,8 @@ class Application:
             raise ApiError(404, "not_found", "This cut is not available.") from None
         except CutError as error:
             status = {"not_found": 404, "playback_expired": 410, "ambiguous_correction": 422,
-                      "cut_not_allowed": 403}.get(error.code, 409)
-            raise ApiError(status, error.code, error.message) from None
+                      "unrestorable_span": 422, "cut_not_allowed": 403}.get(error.code, 409)
+            raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
 
     def delete_preview(self, principal, project_id):
         self._require(principal)

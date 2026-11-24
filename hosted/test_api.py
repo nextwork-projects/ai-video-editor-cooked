@@ -2,6 +2,7 @@
 if __name__ == "__main__":
     raise SystemExit("run this suite with: python3 -m unittest -v hosted.test_api")
 
+import copy
 import json
 import os
 import shutil
@@ -142,6 +143,112 @@ class CutApiTests(unittest.TestCase):
         self.assertEqual(response.status, 403)
         self.assertEqual(response.json()["error"], "cut_not_allowed")
 
+    def test_overlapping_restore_is_refused_over_http_without_queueing(self):
+        fixture = ServerFixture()
+        self.addCleanup(fixture.close)
+        call = fixture.call
+        parts = fixture.composition
+        owner = fixture.sign_in("creator@example.invalid")
+        fixture.grant("creator@example.invalid", "overlap-http-grant")
+        project_id = call("POST", "/api/work", body={"command": "overlap-http-project"},
+                          cookie=owner).json()["project"]["id"]
+        principal = fixture.application.principal_for(owner)
+        project = parts.projects.open(principal, project_id)
+        attach_fixture(parts, principal, project, fixture_video(fixture.root))
+        worker = Worker(parts.cuts, FixtureEditorial(), fixture_engine(fixture.root))
+        self.assertEqual(call("POST", f"/api/work/{project_id}/cut/start", body={}, cookie=owner).status, 202)
+        self.assertTrue(worker.run_once())
+        base = f"/api/work/{project_id}/cut"
+        first = call("GET", base, cookie=owner).json()["review"]
+        scope = (project.account, project.program, project.id)
+        manifest = copy.deepcopy(parts.cuts.store.revision(scope, first["id"]))
+        # Overlapping fitted labels: restoring one word would retain the other.
+        manifest["fitted"][4].update(start=manifest["fitted"][3]["start"] + 0.05,
+                                     end=manifest["fitted"][3]["end"] - 0.05)
+        revision = "b" * 32
+        manifest["id"] = revision
+        with parts.database.transaction() as connection:
+            connection.execute(
+                "INSERT INTO cut_revisions (id, project_id, parent, manifest) VALUES (?, ?, ?, ?)",
+                (revision, project.id, first["id"], json.dumps(manifest)))
+            connection.execute("UPDATE projects SET cut_revision = ? WHERE id = ?", (revision, project.id))
+        denied = call("POST", base + "/corrections",
+                      body={"revision": revision, "text": 'Keep "Wait,"'}, cookie=owner)
+        self.assertEqual((denied.status, denied.json()["error"]), (409, "overlapping_removal"))
+        self.assertIn("Removal 1", denied.json()["message"])
+        self.assertIn("Restore Removal 1", denied.json()["guidance"])
+        self.assertIsNone(parts.cuts.store.claim())
+        self.assertEqual(call("GET", base, cookie=owner).json()["review"]["id"], revision)
+
+    def test_unrestorable_span_is_refused_over_http_without_queueing(self):
+        fixture = ServerFixture()
+        self.addCleanup(fixture.close)
+        call = fixture.call
+        parts = fixture.composition
+        owner = fixture.sign_in("creator@example.invalid")
+        fixture.grant("creator@example.invalid", "unrestorable-http-grant")
+        project_id = call("POST", "/api/work", body={"command": "unrestorable-http-project"},
+                          cookie=owner).json()["project"]["id"]
+        principal = fixture.application.principal_for(owner)
+        project = parts.projects.open(principal, project_id)
+        attach_fixture(parts, principal, project, fixture_video(fixture.root))
+        worker = Worker(parts.cuts, FixtureEditorial(), fixture_engine(fixture.root))
+        self.assertEqual(call("POST", f"/api/work/{project_id}/cut/start", body={}, cookie=owner).status, 202)
+        self.assertTrue(worker.run_once())
+        base = f"/api/work/{project_id}/cut"
+        first = call("GET", base, cookie=owner).json()["review"]
+        scope = (project.account, project.program, project.id)
+        manifest = copy.deepcopy(parts.cuts.store.revision(scope, first["id"]))
+        manifest["fitted"][4].update(end=manifest["fitted"][4]["start"])  # point-length label
+        revision = "d" * 32
+        manifest["id"] = revision
+        with parts.database.transaction() as connection:
+            connection.execute(
+                "INSERT INTO cut_revisions (id, project_id, parent, manifest) VALUES (?, ?, ?, ?)",
+                (revision, project.id, first["id"], json.dumps(manifest)))
+            connection.execute("UPDATE projects SET cut_revision = ? WHERE id = ?", (revision, project.id))
+        denied = call("POST", base + "/corrections",
+                      body={"revision": revision, "text": 'Keep "sorry."'}, cookie=owner)
+        self.assertEqual((denied.status, denied.json()["error"]), (422, "unrestorable_span"))
+        self.assertIsNone(parts.cuts.store.claim())
+        self.assertEqual(call("GET", base, cookie=owner).json()["review"]["id"], revision)
+
+    def test_approval_rejects_a_revision_owned_by_another_project(self):
+        fixture = ServerFixture()
+        self.addCleanup(fixture.close)
+        call = fixture.call
+        parts = fixture.composition
+        owner = fixture.sign_in("creator@example.invalid")
+        fixture.grant("creator@example.invalid", "foreign-revision-grant")
+        project_id = call("POST", "/api/work", body={"command": "revision-owner-project"},
+                          cookie=owner).json()["project"]["id"]
+        principal = fixture.application.principal_for(owner)
+        project = parts.projects.open(principal, project_id)
+        attach_fixture(parts, principal, project, fixture_video(fixture.root))
+        worker = Worker(parts.cuts, FixtureEditorial(), fixture_engine(fixture.root))
+        self.assertEqual(call("POST", f"/api/work/{project_id}/cut/start", body={}, cookie=owner).status, 202)
+        self.assertTrue(worker.run_once())
+        revision = call("GET", f"/api/work/{project_id}/cut", cookie=owner).json()["review"]["id"]
+        other = fixture.sign_in("other@example.invalid")
+        fixture.grant("other@example.invalid", "foreign-revision-other-grant")
+        other_id = call("POST", "/api/work", body={"command": "revision-other-project"},
+                        cookie=other).json()["project"]["id"]
+        other_revision = "e" * 32
+        with parts.database.transaction() as connection:
+            connection.execute(
+                "INSERT INTO cut_revisions (id, project_id, parent, manifest) VALUES (?, ?, NULL, '{}')",
+                (other_revision, other_id))
+            connection.execute("UPDATE projects SET stage = 'cut_review', cut_revision = ? WHERE id = ?",
+                               (other_revision, other_id))
+        other_base = f"/api/work/{other_id}/cut"
+        for action in ("approve", "styling-eligibility"):
+            denied = call("POST", other_base + "/" + action,
+                          body={"revision": revision}, cookie=other)
+            self.assertEqual((denied.status, denied.json()["error"]), (409, "stale_revision"))
+        with parts.database.transaction() as connection:
+            self.assertEqual(connection.execute(
+                "SELECT COUNT(*) FROM cut_approvals WHERE project_id = ?", (other_id,)).fetchone()[0], 0)
+
     def test_owned_review_and_video_ranges_with_durable_background_dispatch(self):
         fixture = ServerFixture()
         self.addCleanup(fixture.close)
@@ -178,7 +285,7 @@ class CutApiTests(unittest.TestCase):
         response = call("GET", base, cookie=owner)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         review = response.json()["review"]
-        self.assertEqual(set(review), {"id", "duration", "source_duration", "tokens", "playback"})
+        self.assertEqual(set(review), {"id", "duration", "source_duration", "tokens", "playback", "approval"})
         self.assertNotIn(str(fixture.root), response.text)
         self.assertNotIn("raw_", response.text)
         revision_path = base + "/" + review["id"]
@@ -211,6 +318,39 @@ class CutApiTests(unittest.TestCase):
         self.assertEqual(call("GET", url, cookie=owner, headers={"Range": f"bytes={len(whole.body)}-"}).status, 416)
 
         correct = base + "/corrections"
+        approve, eligible = base + "/approve", base + "/styling-eligibility"
+        exact = {"revision": review["id"]}
+        self.assertIsNone(review["approval"])
+        for route in (approve, eligible):
+            self.assertEqual(call("POST", route, body=exact).status, 401)
+            self.assertEqual(call("POST", route, body=exact, cookie=other).status, 404)
+            self.assertEqual(call("POST", route, body=exact, cookie=owner, origin=None).status, 403)
+            self.assertEqual(call("POST", route, body={**exact, "start": 0}, cookie=owner).status, 400)
+        denied = call("POST", eligible, body=exact, cookie=owner)
+        self.assertEqual((denied.status, denied.json()["error"]), (409, "cut_not_approved"))
+        self.assertEqual(call("GET", base, cookie=owner).json()["stage"], "cut_review")
+        approved = call("POST", approve, body=exact, cookie=owner)
+        self.assertEqual(approved.status, 200)
+        approval = approved.json()["approval"]
+        self.assertEqual(approval["revision"], review["id"])
+        self.assertEqual(call("POST", approve, body=exact, cookie=owner).body, approved.body)
+        self.assertEqual(call("POST", eligible, body=exact, cookie=owner).json(),
+                         {"eligible": True, "approval": approval})
+        with parts.database.transaction() as connection:
+            connection.execute("UPDATE projects SET stage = 'styling' WHERE id = ?", (project_id,))
+        for route in (approve, eligible):
+            denied = call("POST", route, body=exact, cookie=owner)
+            self.assertEqual((denied.status, denied.json()["error"]), (409, "not_ready"))
+        with parts.database.transaction() as connection:
+            connection.execute("UPDATE projects SET stage = 'cut_review' WHERE id = ?", (project_id,))
+        self.assertIsNone(parts.cuts.store.claim())
+        with parts.database.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM cut_approvals").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM master_consumptions").fetchone()[0], 0)
+        review = call("GET", base, cookie=owner).json()["review"]
+        self.assertEqual(review["approval"], approval)
+        self.assertEqual(call("POST", correct, body={**exact, "start": 2, "end": 3}, cookie=owner).status, 400)
+        self.assertEqual(call("POST", correct, body={**exact, "text": "2.0–3.0"}, cookie=owner).status, 422)
         self.assertEqual(call("POST", correct, body={"text": None, "revision": None}, cookie=owner).status, 422)
         self.assertEqual(call("POST", correct, body={"text": "put it back", "revision": review["id"]},
                               cookie=owner).status, 422)
@@ -232,10 +372,42 @@ class CutApiTests(unittest.TestCase):
         self.assertEqual(sequence.status, 200)
         self.assertEqual(sequence.json()["outcome"], "replayed")
         self.assertEqual(call("GET", base, cookie=owner).json()["review"], review)
+        for route in (approve, eligible):
+            denied = call("POST", route, body=exact, cookie=owner)
+            self.assertEqual((denied.status, denied.json()["error"]), (409, "cut_in_progress"))
         self.assertTrue(worker.run_once())
         second = call("GET", base, cookie=owner).json()
         self.assertEqual(second["stage"], "cut_review")
         self.assertNotEqual(second["review"]["id"], review["id"])
+        self.assertIsNone(second["review"]["approval"])
+        for route in (approve, eligible, correct):
+            stale = call("POST", route, body=exact if route != correct else {
+                **exact, "text": 'Remove "Wait, sorry."'}, cookie=owner)
+            self.assertEqual((stale.status, stale.json()["error"]), (409, "stale_revision"))
+        exact = {"revision": second["review"]["id"]}
+        self.assertEqual(call("POST", eligible, body=exact, cookie=owner).json()["error"], "cut_not_approved")
+        pending = call("POST", correct, body={**exact, "text": "Tighten pauses"}, cookie=owner)
+        self.assertEqual(pending.status, 202)
+        self.assertEqual(call("POST", approve, body=exact, cookie=owner).json()["error"], "cut_in_progress")
+        self.assertTrue(Worker(parts.cuts, None, None).run_once())
+        failed = call("GET", base, cookie=owner).json()
+        self.assertEqual(failed["state"], "failed")
+        self.assertEqual(failed["review"], second["review"])
+        self.assertIn("No new draft was published", failed["error"])
+        self.assertEqual(call("POST", correct, body={**exact, "text": "Tighten pauses"}, cookie=owner).status, 202)
+        self.assertTrue(worker.run_once())
+        third = call("GET", base, cookie=owner).json()["review"]
+        self.assertNotEqual(third["id"], second["review"]["id"])
+        self.assertIsNone(third["approval"])
+        self.assertEqual(call("POST", approve, body={"revision": third["id"]}, cookie=owner).status, 200)
+        self.assertEqual(call("POST", correct, body={"revision": third["id"],
+                                                      "text": 'Remove "Terima kasih."'}, cookie=owner).status, 202)
+        self.assertTrue(worker.run_once())
+        fourth = call("GET", base, cookie=owner).json()["review"]
+        self.assertIsNone(fourth["approval"])
+        self.assertEqual([token["text"] for token in fourth["tokens"] if token["kind"] == "removed"],
+                         ["Terima", "kasih."])
+        self.assertNotEqual(third["id"], fourth["id"])
         self.assertEqual(call("GET", url, cookie=owner).body, whole.body)
         new_path = base + "/" + second["review"]["id"]
         self.assertEqual(call("GET", new_path + "/video" + query, cookie=owner).status, 404)
@@ -243,12 +415,15 @@ class CutApiTests(unittest.TestCase):
         self.assertEqual(call("GET", url, cookie=owner).status, 410)
         self.assertEqual(call("HEAD", captions, cookie=owner).status, 410)
         renewed = call("GET", base, cookie=owner).json()["review"]
-        self.assertEqual(call("GET", new_path + "/video?playback=" + renewed["playback"], cookie=owner).status, 200)
+        self.assertEqual(call("GET", base + "/" + renewed["id"] + "/video?playback=" + renewed["playback"],
+                              cookie=owner).status, 200)
         preview = call("POST", f"/api/work/{project_id}/delete-preview", body={}, cookie=owner).json()
         self.assertEqual(call("POST", f"/api/work/{project_id}/delete",
                               body={k: preview[k] for k in ("contents", "token")}, cookie=owner).status, 200)
         self.assertEqual(call("GET", base, cookie=owner).status, 404)
         self.assertEqual(call("GET", url, cookie=owner).status, 404)
+        with parts.database.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM cut_approvals").fetchone()[0], 0)
 
 
 class ApiTests(unittest.TestCase):

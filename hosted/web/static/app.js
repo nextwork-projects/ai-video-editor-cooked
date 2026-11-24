@@ -414,6 +414,7 @@ function startCutReview(endpoint) {
   const start = document.getElementById("cut-start");
   const review = document.getElementById("cut-review");
   const version = document.getElementById("cut-version");
+  const replacement = document.getElementById("cut-replacement");
   const video = document.getElementById("cut-video");
   const playbackError = document.getElementById("cut-playback-error");
   const refreshPlayback = document.getElementById("cut-refresh-playback");
@@ -421,15 +422,39 @@ function startCutReview(endpoint) {
   const form = document.getElementById("cut-correction");
   const note = document.getElementById("cut-note");
   const send = document.getElementById("cut-send");
+  const approve = document.getElementById("cut-approve");
+  const approvalStatus = document.getElementById("cut-approval-status");
   let visibleRevision = null;
   let submittedCorrection = null;
   let timer;
   let generation = 0;
   let submitting = false;
+  let lastFailure = null;
 
   function timecode(seconds) {
     const whole = Math.floor(seconds);
     return String(Math.floor(whole / 60)).padStart(2, "0") + ":" + String(whole % 60).padStart(2, "0");
+  }
+
+  // Announce a live-region change only when the visible text actually changes.
+  function live(node, message, kind) {
+    if (!node) return;
+    node.hidden = false;
+    if (node.textContent !== message) node.textContent = message;
+    if (kind) node.dataset.kind = kind;
+    else delete node.dataset.kind;
+  }
+
+  function failure(message, retry) {
+    if (lastFailure === message) return;
+    lastFailure = message;
+    showInlineFailure(status, message, retry);
+  }
+
+  function lockCorrections(locked) {
+    send.disabled = locked;
+    note.readOnly = locked;
+    for (const button of transcript.querySelectorAll("[data-cut-restore]")) button.disabled = locked;
   }
 
   function draw(draft, reloadPlayback) {
@@ -447,11 +472,25 @@ function startCutReview(endpoint) {
     video.replaceChildren(track);
     video.src = resource + "/video" + grant;
     if (!changed) return;
-    if (submittedCorrection && submittedCorrection === visibleRevision) note.value = "";
+    // Only clear text the creator actually submitted and that was applied.
+    if (submittedCorrection && submittedCorrection.revision === visibleRevision
+        && submittedCorrection.text === note.value) note.value = "";
     submittedCorrection = null;
+    if (visibleRevision) live(replacement, "This draft replaces " + visibleRevision.slice(0, 8)
+      + ". Review the new cut; approval does not carry over.", "muted");
+    else { replacement.hidden = true; replacement.textContent = ""; }
     visibleRevision = draft.id;
-    version.textContent = "Current draft · " + draft.id.slice(0, 8);
     const lines = document.createDocumentFragment();
+    function restore(label) {
+      const button = el("button", { type: "button", class: "secondary", text: label,
+        "data-cut-restore": "" });
+      button.addEventListener("click", () => {
+        if (!button.disabled && visibleRevision === draft.id && !submitting) {
+          submit("corrections", { revision: draft.id, text: label });
+        }
+      });
+      return button;
+    }
     let line = el("p");
     let hasTime = false;
     let removal = null;
@@ -459,11 +498,15 @@ function startCutReview(endpoint) {
       if (token.kind === "removed") {
         if (removal !== token.removal) {
           line.append(el("span", { text: "Removal " + token.removal + " · source " + timecode(token.source_time) + " " }));
+          if (token.removal) line.append(restore("Restore removal " + token.removal), " ");
           removal = token.removal;
         }
         line.append(el("span", {}, "[Removed: ", el("del", { text: token.text }), "] "));
       }
-      else if (token.kind === "pause") line.append(el("span", { text: "[Pause trimmed: " + token.seconds + " s] " }));
+      else if (token.kind === "pause") {
+        line.append(el("span", { text: "[Pause " + token.pause + " · trimmed: " + token.seconds + " s] " }),
+          restore("Restore pause " + token.pause), " ");
+      }
       else {
         if (!hasTime) {
           const at = timecode(token.time);
@@ -490,6 +533,8 @@ function startCutReview(endpoint) {
   async function refresh(requestError, reloadPlayback = false, notice = null) {
     clearTimeout(timer);
     const request = ++generation;
+    approve.disabled = true;
+    lockCorrections(true);
     try {
       const result = await api(endpoint);
       if (request !== generation) return;
@@ -498,54 +543,84 @@ function startCutReview(endpoint) {
       start.hidden = !result.can_start || busy;
       start.disabled = false;
       start.textContent = result.state === "failed" ? "Retry initial cut" : "Generate cut";
-      send.disabled = busy || !result.review;
-      note.readOnly = busy;
       if (result.review) draw(result.review, reloadPlayback);
-      if (requestError) setStatus(status, requestError, "error");
+      if (result.state === "failed" || result.state === "no_change") submittedCorrection = null;
+      const reviewable = result.stage === "cut_review" && !!result.review
+        && result.state !== "failed" && !busy;
+      const approved = reviewable && !!result.review.approval;
+      lockCorrections(busy || !reviewable);
+      approve.disabled = busy || !reviewable || approved;
+      live(version, (busy ? "Previous draft" : result.state === "failed" ? "Last confirmed draft"
+        : reviewable ? "Current draft" : "Saved draft") + " · " + (result.review
+        ? result.review.id.slice(0, 8) : "—"));
+      live(approvalStatus, !result.review ? "" : !reviewable ? "Cut review is no longer active."
+        : busy ? "Previous draft · approval and styling are paused while the correction is pending."
+        : approved ? "Approved cut · " + result.review.id.slice(0, 8)
+          + ". Approval does not start styling."
+        : "This draft is not approved.");
+      lastFailure = null;
+      if (requestError) live(status, requestError, "error");
       else if (busy) {
-        setStatus(status, notice || (result.review ? "Correction queued or processing. Your current draft is still available."
+        live(status, notice || (result.review
+          ? "Correction queued or processing. The previous preview is still available."
           : "Preparing your draft. You can leave and return to this project."), "muted");
       } else if (result.state === "no_change") {
-        setStatus(status, "The request did not change the cut. Your current draft is unchanged.", "muted");
-      } else if (result.error) setStatus(status, result.error, "error");
-      else if (result.review) setStatus(status, "Draft ready to review. Not approved.", "muted");
-      else setStatus(status, result.can_start ? "Ready to generate the first draft."
-        : "Attach one source video and pin a style to start.", "muted");
+        live(status, "The request did not change the cut. Your current draft is unchanged.", "muted");
+      } else if (result.error) {
+        live(status, result.error + (result.review
+          ? " The draft is unchanged. Review it or retry the correction." : ""), "error");
+      } else if (result.review) {
+        live(status, approved ? "Approval saved for this draft." : "Draft ready to review.", "muted");
+      } else {
+        live(status, result.can_start ? "Ready to generate the first draft."
+          : "Attach one source video and pin a style to start.", "muted");
+      }
       if (busy) timer = setTimeout(() => refresh(), 2000);
     } catch (error) {
       if (request !== generation) return;
       if (error.status === 401) { toSignIn(); return; }
+      start.disabled = true;
+      approve.disabled = true;
+      lockCorrections(true);
       if (error.status === 404) {
         review.hidden = true;
         video.removeAttribute("src");
         video.replaceChildren();
         video.load();
         transcript.replaceChildren();
+        replacement.hidden = true;
         start.hidden = true;
-        setStatus(status, "This cut is not available.", "error");
+        approvalStatus.textContent = "";
+        live(status, "This cut is not available.", "error");
         return;
       }
-      showInlineFailure(status, "The cut status could not be loaded.", () => refresh());
+      if (visibleRevision) {
+        live(version, "Last loaded draft · " + visibleRevision.slice(0, 8));
+        live(approvalStatus, "Current draft and approval status are unconfirmed. Retry to check.");
+      }
+      failure("The cut status could not be loaded.", () => refresh());
     }
   }
 
-  async function submit(action, body) {
+  async function submit(action, body, typed = false) {
     if (submitting) return;
     submitting = true;
     clearTimeout(timer);
     const request = ++generation;
     start.disabled = true;
-    send.disabled = true;
-    note.readOnly = true;
+    approve.disabled = true;
+    lockCorrections(true);
     try {
       const result = await api(endpoint + "/" + action, { method: "POST", body });
       if (request !== generation) return;
-      if (action === "corrections") submittedCorrection = body.revision;
+      if (typed) submittedCorrection = body;
       await refresh(null, false, result.outcome === "replayed" ? "This request is already queued or processing." : null);
     } catch (error) {
       if (request !== generation) return;
       if (error.status === 401) { toSignIn(); return; }
-      await refresh(error.message);
+      await refresh(error.code === "stale_revision"
+        ? "The draft changed before your request could be saved. Review the current draft before trying again."
+        : error.message);
     } finally {
       submitting = false;
     }
@@ -558,9 +633,14 @@ function startCutReview(endpoint) {
   video.addEventListener("error", () => { if (video.error && video.hasAttribute("src")) showPlaybackError(); });
   refreshPlayback.addEventListener("click", () => { if (!submitting) refresh(null, true); });
   start.addEventListener("click", () => submit("start", {}));
+  approve.addEventListener("click", () => {
+    if (!approve.disabled && visibleRevision) submit("approve", { revision: visibleRevision });
+  });
   form.addEventListener("submit", event => {
     event.preventDefault();
-    if (!send.disabled && visibleRevision) submit("corrections", { revision: visibleRevision, text: note.value });
+    if (!send.disabled && visibleRevision) {
+      submit("corrections", { revision: visibleRevision, text: note.value }, true);
+    }
   });
   panel.hidden = false;
   refresh();

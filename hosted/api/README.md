@@ -75,6 +75,8 @@ API (JSON, `no-store`):
 | `GET` or `HEAD /api/work/<id>/cut/<revision>/video?playback=<grant>` | owner session and matching grant | private MP4, supports a single byte range |
 | `GET` or `HEAD /api/work/<id>/cut/<revision>/captions?playback=<grant>` | owner session and matching grant | private timed WebVTT in the source language |
 | `POST /api/work/<id>/cut/corrections` | session, same origin | queue correction intent for the current draft; JSON `{ "revision": "...", "text": "..." }` |
+| `POST /api/work/<id>/cut/approve` | session, same origin | record one approval for the exact reviewed revision; JSON `{ "revision": "..." }`; repeated approval returns the same event |
+| `POST /api/work/<id>/cut/styling-eligibility` | session, same origin | confirm the current revision is approved; JSON `{ "revision": "..." }`; starts no styling and reserves no quota |
 
 | `POST /api/work/<id>/delete-preview` | session | project identity, contents digest, consequence text, signed token |
 | `POST /api/work/<id>/delete` | session | `{contents, token}`; `deleted`, `stale_confirmation`, `delete_unavailable` |
@@ -86,6 +88,14 @@ draft changed. A verified revision changes `review.id`; an unchanged pacing rebu
 `state: "no_change"` with the prior review intact. Media requires the owner session and a grant
 for exactly that revision; expired grants return `410`. Fetch status to renew the current
 revision. Changing the grant does not change the revision.
+
+`GET .../cut` includes `review.approval` (the event for the displayed revision, or `null`).
+Approval and eligibility refuse a stale, wrong-stage or pending-job request with `409`, and a
+foreign or missing project with `404`;
+an unapproved current revision returns `cut_not_approved`. A selective restore that would also keep
+an adjacent removal returns `overlapping_removal` with recovery guidance, and a point-length or
+punctuation-only span returns `unrestorable_span`; neither queues a job nor changes the current
+revision. Approval authorizes styling only: no styling job, master reservation or stage change.
 
 Errors are `{"error": "<code>", "message": "...", "guidance": "..."}` with a truthful status. A
 request without the exact `Origin`, without `Content-Type: application/json`, or over 16 KiB is

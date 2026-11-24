@@ -22,7 +22,7 @@ jobs:
           python hosted/entitlements.py demo
           python hosted/access.py demo
           python hosted/admission.py demo
-          python -m unittest -v hosted.test_projects hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests hosted.test_style_drafts hosted.test_style_review hosted.test_named_styles
+          python -m unittest -v hosted.test_projects hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests hosted.test_style_drafts hosted.test_style_review hosted.test_named_styles hosted.test_cuts hosted.test_persistence
 
   # Manifests, skill and agent frontmatter, the shared contracts copy. Linux only: nothing OS-specific.
   plugins:
@@ -160,7 +160,8 @@ jobs:
   # Browser cut review: opt-in, manual only. It needs a runner with Chrome/Chromium that decodes
   # H.264/AAC, so normal push/schedule CI stays green where that is unavailable. Set the CHROME_BINARY
   # repository variable to a Chrome executable to enable it. The smoke asserts the visible draft,
-  # caption track, removals and a correction that produces a new revision.
+  # caption track, removals, a restore that produces a new revision, approval that survives reload,
+  # recovery from a failed status refresh, unsent-note preservation and stale-approval recovery.
   cut-browser:
     if: github.event_name == 'workflow_dispatch' && vars.CHROME_BINARY != ''
     runs-on: ubuntu-latest

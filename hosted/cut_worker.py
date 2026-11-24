@@ -17,7 +17,7 @@ from time import monotonic, sleep
 
 from .config import Config, ConfigError
 from .cuts import (KINDS, MAX_QUOTE_CHARS, MAX_WORDS, SETTINGS, CutError, binding, corrected_plan,
-                   file_digest, media_duration, quote_hits, source_duration, verification_receipt)
+                   file_digest, media_duration, quote_hits, source_duration, speech_ranges, verification_receipt)
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "ai-editor"
 SCRIPTS = PLUGIN / "skills" / "cut" / "scripts"
@@ -66,6 +66,38 @@ for s in json.loads((d / "plan.json").read_text()):
         sys.exit(1)
     spans.append({"text": s["quote"], "kind": s["kind"], "occurrence": hits.index(selected) + 1})
 (d / "spans.json").write_text(json.dumps(spans))
+"""
+
+# The pinned local engine pads every keep by 50 ms, including across an explicit
+# speech removal. On hosted jobs that padding is clipped at removed labels first,
+# so a restored word can never pull a still-removed neighbor into the timeline.
+# The engine itself is never modified: this wrapper only replaces its carve step.
+GUARDED_TIMELINE = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+import build_timeline as engine
+removed = json.loads((Path(sys.argv[2]) / "removed-ranges.json").read_text())
+carve = engine.carve
+def guarded_carve(cuts, keeps):
+    guarded = []
+    for start, end in keeps:
+        left, right = start - engine.KEEP_PAD_S, end + engine.KEEP_PAD_S
+        for a, b in removed:
+            if b <= left:
+                continue
+            if a >= right:
+                break
+            if left < a:
+                guarded.append((left, a))
+            left = max(left, b)
+            if left >= right:
+                break
+        if left < right:
+            guarded.append((left, right))
+    return carve(cuts, sorted(guarded), pad=0)
+engine.carve = guarded_carve
+engine.main()
 """
 
 
@@ -245,7 +277,7 @@ class Engine:
             if parent["provenance"]["asr_model_sha256"] != asr_model_sha:
                 raise CutError("processing_failed")
             words = parent["raw"]
-            plan, pause = corrected_plan(parent, json.loads(job["correction"]))
+            plan, pause, keeps, restored = corrected_plan(parent, json.loads(job["correction"]))
             editor, model, prompt = (parent["provenance"][k]
                                      for k in ("editorial_provider", "editorial_model", "prompt_sha256"))
         else:
@@ -259,14 +291,22 @@ class Engine:
             decision, model = provider.decide((directory / "transcript.txt").read_text(encoding="utf-8"),
                                               (directory / "candidates.md").read_text(encoding="utf-8"),
                                               remaining())
-            plan, pause = editorial_plan(decision, words), None
+            plan, pause, keeps, restored = editorial_plan(decision, words), None, [], []
             editor, prompt = provider.name, PROMPT_HASH
         dump(raw_path, words)
         dump(directory / "plan.json", plan)
         command(sys.executable, "-c", RESOLVE, SCRIPTS, directory)
         settings = {**SETTINGS, "pause": pause}
         pause_args = [] if pause is None else ["--max-pause", pause]
-        script("build_timeline.py", source, directory, "--pad", settings["pad"], *pause_args)
+        args = (source, directory, "--pad", settings["pad"], *pause_args)
+        if keeps or restored:
+            protected = [*keeps, *speech_ranges(parent["fitted"], restored, source_s)]
+            dump(directory / "keep.json", [{"start": start, "end": end} for start, end in protected])
+            removed = (i for span in plan for i in range(span["first"], span["last"] + 1))
+            dump(directory / "removed-ranges.json", speech_ranges(parent["fitted"], removed, source_s))
+            command(sys.executable, "-c", GUARDED_TIMELINE, SCRIPTS, *args)
+        else:
+            script("build_timeline.py", *args)
         report = load(directory / "report.json")
         if report["splices_in_speech"] or abs(report["duration"] - source_s) > 0.001:
             raise CutError("processing_failed")  # No human splice listener in a background job.
@@ -288,7 +328,7 @@ class Engine:
         if (artifact != {"sha256": file_digest(video), "bytes": video.stat().st_size}
                 or timeline != [[s["start"], s["end"]] for s in load(directory / "decisions.json")]):
             raise CutError("processing_failed")
-        receipt = verification_receipt(job, source_sha, timeline, artifact)
+        receipt = verification_receipt(job, source_sha, report["fps"], timeline, artifact)
         fitted = list(words)
         # labels are engine [start, end] pairs; apply them exactly as build_timeline does.
         for index, (start, end) in report["labels"].items():
@@ -308,7 +348,8 @@ class Engine:
         }
         return {"binding": binding(job), "source_sha256": source_sha, "source_s": source_s, "source_fps": report["fps"],
                 "video_s": media_duration(video), "raw": words, "fitted": fitted, "plan": plan,
-                "timeline": timeline, "provenance": provenance, "verification": receipt, "artifact": artifact}, video
+                "timeline": timeline, "keeps": keeps, "restored_words": restored, "provenance": provenance,
+                "verification": receipt, "artifact": artifact}, video
 
 
 class Worker:

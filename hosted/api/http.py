@@ -47,8 +47,10 @@ PROJECT_ROUTE = re.compile(r"^/work/([0-9a-f]{32})$")
 DELETE_PREVIEW = re.compile(r"^/api/work/([0-9a-f]{32})/delete-preview$")
 DELETE_PROJECT = re.compile(r"^/api/work/([0-9a-f]{32})/delete$")
 CUT_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/cut$")
-CUT_REQUEST = re.compile(r"^/api/work/([0-9a-f]{32})/cut/(start|corrections)$")
+CUT_REQUEST = re.compile(r"^/api/work/([0-9a-f]{32})/cut/(start|corrections|approve|styling-eligibility)$")
 CUT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/cut/([0-9a-f]{32})/(video|captions)$")
+CUT_BODY_FIELDS = {"start": set(), "corrections": {"revision", "text"},
+                   "approve": {"revision"}, "styling-eligibility": {"revision"}}
 
 
 class Refused(Exception):
@@ -338,11 +340,12 @@ class Handler(BaseHTTPRequestHandler):
             if match := CUT_REQUEST.fullmatch(path):
                 principal = self._require_principal()
                 project, action = match.groups()
-                if set(payload) != ({"revision", "text"} if action == "corrections" else set()):
+                if set(payload) != CUT_BODY_FIELDS[action]:
                     raise Refused(400, "invalid_request", "Send only the fields for this cut request.")
                 answer = self.app.cut(principal, project, action,
                                       revision=payload.get("revision"), text=payload.get("text"))
-                self._json(200 if answer["outcome"] == "replayed" else 202, answer)
+                status = 202 if "outcome" in answer and answer["outcome"] == "queued" else 200
+                self._json(status, answer)
                 return
             match = DELETE_PREVIEW.match(path)
             if match:
