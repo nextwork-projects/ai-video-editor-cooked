@@ -80,6 +80,9 @@ API (JSON, `no-store`):
 | `GET /api/work/<id>/edit` | session | styling status, `can_start`, and the current review preview with cut/style identity, provenance and a short-lived `review.playback` grant |
 | `POST /api/work/<id>/edit/start` | session, same origin | queue styling for the exact approved cut revision; JSON `{ "revision": "..." }`; repeated identical active requests replay the same job ID |
 | `POST /api/work/<id>/edit/revise` | session, same origin | interpret one consented change to the current preview; JSON `{ "revision": "...", "text": "...", "consent": true }`; `202` queued / `200` replayed |
+| `POST /api/work/<id>/edit/approve` | session, same origin | approve the exact current published edit; JSON `{ "revision": "..." }`; repeated calls return the same event |
+| `POST /api/work/<id>/edit/learning-prerequisite` | session, same origin | check the current edit approval; JSON `{ "revision": "..." }`; prerequisite only, no learning dispatched |
+| `POST /api/work/<id>/edit/master-prerequisite` | session, same origin | check the current edit approval; JSON `{ "revision": "..." }`; prerequisite only, no render or reservation dispatched |
 | `GET` or `HEAD /api/work/<id>/edit/<revision>/video?playback=<grant>` | owner session and matching grant | private 9:16 edit-preview MP4, supports a single byte range |
 
 | `POST /api/work/<id>/delete-preview` | session | project identity, contents digest, consequence text, signed token |
@@ -103,8 +106,8 @@ revision. Approval authorizes styling only: no styling job, master reservation o
 
 Styling submissions return `202` with `{ "job_id": "...", "outcome": "queued" }`, or `200` with
 `"outcome": "replayed"` for an identical active job. `GET .../edit` reports the immutable preview
-revision, its cut revision, style version and provenance, and `review.approval` is always `null` -
-a preview is not an approval. Starting with an unapproved or superseded cut returns
+revision, its cut revision, style id/version and provenance. `review.approval` is the historical
+approval for that displayed revision or `null`; publication never implies approval. Starting with an unapproved or superseded cut returns
 `cut_not_approved` or `stale_revision`; a missing, unapproved, stale-version or foreign named style
 returns `style_not_selected`, `style_not_approved`, `style_stale_version` or `style_foreign`, each with
 recovery text that says to reselect or approve that style. No style is substituted and no job is
@@ -132,6 +135,23 @@ reset. Only a validated manifest advances the visible result; a failed, stale, t
 cross-account result leaves the last confirmed preview playable. Revision never writes a saved style,
 consumes the master allowance, creates an approval or learning state, or starts a final render.
 
+Edit approval and both prerequisite routes accept exactly `{revision}`. `can_approve`,
+`approval_usable`, `approval_blocker` and `approval_message` describe fresh server eligibility;
+historical approval alone never authorizes an action. A pending cut/edit replacement returns
+`cut_in_progress` / `edit_in_progress` (409), an unapproved current edit returns `edit_not_approved`
+(409), changed inputs or an old revision return `stale_revision` (409), and foreign/deleted projects
+return private `404`. Approval is durable and idempotent, changes no stage and consumes no allowance.
+The prerequisite responses explicitly include `prerequisite_only: true`, `dispatched: false` and the
+exact approved edit/cut/style identity. These responses are informational, never authorization tokens:
+future consumers must invoke the shared `require_edit_approval` guard inside their own dispatch write
+transaction. No Epic 5 learning or Epic 6 master work is implemented here.
+
+Cut corrections also accept the current cut during `edit_review`. Cut and edit jobs exclude one another
+transactionally. A published correction makes the old edit stale; approve the new cut and regenerate
+styling before approving the new edit. Failed/declined edit replacements retain the previous preview
+and historical approval; it becomes usable again only when inputs remain current and no job is pending.
+The browser disables approval on failed refresh, offers retry and preserves unsent change requests.
+
 Errors are `{"error": "<code>", "message": "...", "guidance": "..."}` with a truthful status. A
 request without the exact `Origin`, without `Content-Type: application/json`, or over 16 KiB is
 refused before any operation. `POST` is the only mutating method; unknown routes are `404`.
@@ -149,6 +169,7 @@ refused before any operation. `POST` is the only mutating method; unknown routes
 | `ProjectStore` | `projects`, `project_tombstones` |
 | Cut dispatch and review | `cut_jobs`, `cut_revisions`, project cut pointer |
 | Edit dispatch and published previews | `edit_jobs`, `edit_revisions`, `projects.edit_revision` |
+| Historical exact edit acceptance | `edit_approvals` (migration 007; existing previews stay unapproved) |
 
 Migrations are files in `hosted/persistence/migrations/`, applied in one transaction and recorded in
 `schema_migrations`; `GET /api/readiness` reports the applied set. Project creation, deletion and

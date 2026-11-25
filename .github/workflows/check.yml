@@ -157,17 +157,14 @@ jobs:
           name: golden-out
           path: golden-out
 
-  # Browser cut review: opt-in, manual only. It needs a runner with Chrome/Chromium that decodes
-  # H.264/AAC, so normal push/schedule CI stays green where that is unavailable. Set the CHROME_BINARY
-  # repository variable to a Chrome executable to enable it. The smoke asserts the visible draft,
-  # caption track, removals, a restore that produces a new revision, approval that survives reload,
-  # recovery from a failed status refresh, unsent-note preservation and stale-approval recovery.
+  # Browser review: Ubuntu installs Chromium and runs both real browser journeys. The fixtures use
+  # deterministic ASR/interpreter decisions and an FFmpeg renderer; this verifies browser/HTTP/UI/
+  # SQLite behavior, not production speech recognition or the Remotion renderer.
   cut-browser:
-    if: github.event_name == 'workflow_dispatch' && vars.CHROME_BINARY != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CHROME_BINARY: ${{ vars.CHROME_BINARY }}
+      CHROME_BINARY: /usr/bin/chromium
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -176,9 +173,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: "22"
-      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg chromium
       - name: Browser cut review smoke
         run: python -m hosted.browser_cut_smoke
+      - name: Browser edit approval smoke
+        run: python -m hosted.browser_edit_smoke
 
   # Plugin evals (tests/run_evals.sh): real model calls, so manual only and only when the repo has
   # an ANTHROPIC_API_KEY secret. Without the secret the job is skipped.

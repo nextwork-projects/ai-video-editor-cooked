@@ -157,7 +157,7 @@ socket.close();
 """
 
 
-def main():
+def main(*, browser_script=BROWSER, prepare=None):
     chrome = os.environ.get("CHROME_BINARY")
     if not chrome:
         raise SystemExit("Set CHROME_BINARY to a Chrome or Chromium executable.")
@@ -171,7 +171,8 @@ def main():
         parts = fixture.composition
         project = parts.projects.claim(principal, "cut-browser-smoke").project
         attach_fixture(parts, principal, project, fixture_video(fixture.root))
-        worker = Worker(parts.cuts, FixtureEditorial(), fixture_engine(fixture.root))
+        worker = (prepare(parts, principal, project, fixture.root) if prepare else
+                  Worker(parts.cuts, FixtureEditorial(), fixture_engine(fixture.root)))
 
         def process():
             while not stop.wait(0.5):
@@ -206,7 +207,7 @@ def main():
                                  timeout=5) as response:
                         ws = json.load(response)["webSocketDebuggerUrl"]
                     config = json.dumps({"ws": ws, "origin": fixture.server.url, "cookie": cookie, "project": project.id})
-                    subprocess.run(["node", "--input-type=module", "-", config], input=BROWSER,
+                    subprocess.run(["node", "--input-type=module", "-", config], input=browser_script,
                                    text=True, check=True, timeout=90)
                 finally:
                     browser.terminate()

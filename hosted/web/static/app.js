@@ -383,6 +383,10 @@ function startWork() {
 }
 
 /* ----------------------------------------------------------------- project */
+function notifyReview(source, pending = false) {
+  document.dispatchEvent(new CustomEvent("project-review-change", { detail: { source, pending } }));
+}
+
 function startProject() {
   const status = document.getElementById("project-status");
   const body = document.getElementById("project-body");
@@ -433,6 +437,8 @@ function startCutReview(endpoint) {
   let generation = 0;
   let submitting = false;
   let lastFailure = null;
+
+  let lastState = null;
 
   function timecode(seconds) {
     const whole = Math.floor(seconds);
@@ -548,16 +554,18 @@ function startCutReview(endpoint) {
       start.textContent = result.state === "failed" ? "Retry initial cut" : "Generate cut";
       if (result.review) draw(result.review, reloadPlayback);
       if (result.state === "failed" || result.state === "no_change") submittedCorrection = null;
-      const reviewable = result.stage === "cut_review" && !!result.review
-        && result.state !== "failed" && !busy;
+      const reviewable = result.stage === "cut_review" && !!result.review && !busy;
       const approved = reviewable && !!result.review.approval;
-      lockCorrections(busy || !reviewable);
-      approve.disabled = busy || !reviewable || approved;
+      lockCorrections(busy || !result.can_correct);
+      approve.disabled = busy || result.edit_in_progress || !reviewable || approved;
       live(version, (busy ? "Previous draft" : result.state === "failed" ? "Last confirmed draft"
         : reviewable ? "Current draft" : "Saved draft") + " · " + (result.review
         ? result.review.id.slice(0, 8) : "—"));
-      live(approvalStatus, !result.review ? "" : !reviewable ? "Cut review is no longer active."
+      live(approvalStatus, !result.review ? "" : result.can_correct && result.stage !== "cut_review"
+        ? "Corrections remain available. A changed cut needs regenerated styling."
         : busy ? "Previous draft · approval and styling are paused while the correction is pending."
+        : result.edit_in_progress ? "Corrections are paused while styling replacement is pending."
+        : !reviewable ? "Cut review is no longer active."
         : approved ? "Approved cut · " + result.review.id.slice(0, 8)
           + ". Approval does not start styling."
         : "This draft is not approved.");
@@ -579,6 +587,11 @@ function startCutReview(endpoint) {
           : "Attach one source video and pin a style to start.", "muted");
       }
       if (busy) timer = setTimeout(() => refresh(), 2000);
+      const state = JSON.stringify([result.stage, result.state, result.review && result.review.id,
+        result.review && result.review.approval, result.edit_in_progress]);
+      const changed = lastState !== null && lastState !== state;
+      lastState = state;
+      if (changed) notifyReview("cut");
     } catch (error) {
       if (request !== generation) return;
       if (error.status === 401) { toSignIn(); return; }
@@ -613,6 +626,7 @@ function startCutReview(endpoint) {
     start.disabled = true;
     approve.disabled = true;
     lockCorrections(true);
+    notifyReview("cut", true);
     try {
       const result = await api(endpoint + "/" + action, { method: "POST", body });
       if (request !== generation) return;
@@ -626,6 +640,7 @@ function startCutReview(endpoint) {
         : error.message);
     } finally {
       submitting = false;
+      notifyReview("cut");
     }
   }
 
@@ -645,6 +660,18 @@ function startCutReview(endpoint) {
       submit("corrections", { revision: visibleRevision, text: note.value }, true);
     }
   });
+  document.addEventListener("project-review-change", event => {
+    if (event.detail.source === "cut" || submitting) return;
+    if (event.detail.pending) {
+      ++generation;
+      clearTimeout(timer);
+      start.disabled = true;
+      approve.disabled = true;
+      lockCorrections(true);
+      live(approvalStatus, "Checking current cut and edit status…");
+    } else refresh();
+  });
+  window.addEventListener("focus", () => { if (!submitting) refresh(); });
   panel.hidden = false;
   refresh();
 }
@@ -664,6 +691,9 @@ function startEditReview(endpoint) {
   const result = document.getElementById("edit-result");
   const cutRevision = document.getElementById("edit-cut-revision");
   const styleVersion = document.getElementById("edit-style-version");
+  const styleId = document.getElementById("edit-style-id");
+  const approve = document.getElementById("edit-approve");
+  const approvalStatus = document.getElementById("edit-approval-status");
   const behavior = document.getElementById("edit-behavior");
   const provenance = document.getElementById("edit-provenance");
   const turns = document.getElementById("edit-turns");
@@ -681,9 +711,11 @@ function startEditReview(endpoint) {
   let interpreterAvailable = false;
   let renderedTurns = "";
   let lastFailure = null;
+  let statusConfirmed = false;
+  let lastState = null;
 
   function lockRevision(locked) {
-    send.disabled = locked || !form.dataset.ready || !interpreterAvailable
+    send.disabled = locked || !statusConfirmed || !form.dataset.ready || !interpreterAvailable
       || !visibleRevision || !consent.checked;
     note.readOnly = locked;
     consent.disabled = locked;
@@ -745,9 +777,10 @@ function startEditReview(endpoint) {
       replacement.textContent = "";
     }
     visibleRevision = preview.id;
-    result.textContent = short(preview.id);
-    cutRevision.textContent = short(preview.cut_revision);
-    styleVersion.textContent = short(preview.style_version);
+    result.textContent = preview.id;
+    cutRevision.textContent = preview.cut_revision;
+    styleId.textContent = preview.style_id;
+    styleVersion.textContent = preview.style_version;
     const p = preview.provenance || {};
     behavior.textContent = (preview.captions || "Captions from the selected style.")
       + " " + (preview.cards || "") + " " + (preview.zooms || "")
@@ -763,15 +796,25 @@ function startEditReview(endpoint) {
     clearTimeout(timer);
     const request = ++generation;
     start.disabled = true;
+    approve.disabled = true;
+    statusConfirmed = false;
+    lockRevision(true);
     try {
       const data = await api(endpoint);
       if (request !== generation) return;
       const busy = data.state === "queued" || data.state === "running";
+      statusConfirmed = true;
       document.getElementById("project-stage").textContent = stageLabel(data.stage);
       start.hidden = !data.can_start || busy;
       start.disabled = false;
       start.textContent = data.state === "failed" ? "Retry styling" : "Start styling";
       if (data.review) draw(data.review, reloadPlayback);
+      approve.disabled = !data.can_approve || !data.review || data.review.id !== visibleRevision;
+      live(approvalStatus, !data.review ? "" : data.approval_blocker
+        ? data.approval_message || "Reload the current preview before approving."
+        : data.approval_usable ? "Approved edit · " + data.review.id
+          + ". Approval does not start learning or a master render."
+        : "This edit is not approved. Review this exact revision before approving.");
       drawTurns(data.conversation);
       form.dataset.ready = data.can_revise ? "1" : "";
       interpreterAvailable = !!(data.interpreter && data.interpreter.available);
@@ -786,7 +829,7 @@ function startEditReview(endpoint) {
       lockRevision(revisionSubmitting);
       const identity = data.review
         ? " · result " + data.review.id + " · cut " + data.review.cut_revision
-          + " · style " + data.review.style_version
+          + " · style " + data.review.style_id + " · version " + data.review.style_version
         : "";
       const label = busy ? "Previous preview" : data.review && data.review.stale
         ? "Stale edit preview" : data.review ? "Edit preview" : "No preview yet";
@@ -804,8 +847,11 @@ function startEditReview(endpoint) {
       } else if (data.error) {
         live(status, data.error + (data.review
           ? " The previous preview is unchanged. You can retry." : ""), "error");
-      } else if (data.review && data.review.stale) {
-        live(status, "This preview was made from an older cut. Review the current cut and start styling again.",
+       } else if (data.review && data.review.stale && data.stale_reason === "style") {
+         live(status, "This preview uses an older style input. Reload saved styles and select the current style before styling again.",
+           "error");
+       } else if (data.review && data.review.stale) {
+         live(status, "This preview was made from an older cut. Review the current cut and start styling again.",
           "error");
       } else if (data.review) {
         live(status, "Edit preview ready for review. It is not an approved master.", "muted");
@@ -814,10 +860,19 @@ function startEditReview(endpoint) {
           : "Approve the current cut and select a named style before styling.", "muted");
       }
       if (busy) timer = setTimeout(() => refresh(), 2000);
+      const state = JSON.stringify([data.stage, data.state, data.review && data.review.id,
+        data.approval_blocker, data.approval_usable]);
+      const changed = lastState !== null && lastState !== state;
+      lastState = state;
+      if (changed) notifyReview("edit");
     } catch (error) {
       if (request !== generation) return;
       if (error.status === 401) { toSignIn(); return; }
       start.disabled = true;
+      approve.disabled = true;
+      statusConfirmed = false;
+      lockRevision(true);
+      live(approvalStatus, "Current preview and approval status are unconfirmed. Retry to check.");
       if (error.status === 404) {
         review.hidden = true;
         video.removeAttribute("src");
@@ -847,6 +902,10 @@ function startEditReview(endpoint) {
     clearTimeout(timer);
     const request = ++generation;
     start.disabled = true;
+    approve.disabled = true;
+    statusConfirmed = false;
+    lockRevision(true);
+    notifyReview("edit", true);
     try {
       const cut = await api(endpoint.replace(/\/edit$/, "/cut"));
       const revision = cut.review && cut.review.id;
@@ -863,6 +922,7 @@ function startEditReview(endpoint) {
         : error.message);
     } finally {
       submitting = false;
+      notifyReview("edit");
     }
   }
 
@@ -874,6 +934,8 @@ function startEditReview(endpoint) {
       return;
     }
     revisionSubmitting = true;
+    approve.disabled = true;
+    notifyReview("edit", true);
     const typed = note.value;
     lockRevision(true);
     clearTimeout(timer);
@@ -904,6 +966,30 @@ function startEditReview(endpoint) {
       revisionSubmitting = false;
       if (!accepted) note.value = typed;
       lockRevision(false);
+      notifyReview("edit");
+    }
+  }
+
+  async function approveEdit() {
+    if (submitting || revisionSubmitting || approve.disabled || !statusConfirmed || !visibleRevision) return;
+    submitting = true;
+    const revision = visibleRevision;
+    const request = ++generation;
+    clearTimeout(timer);
+    approve.disabled = true;
+    lockRevision(true);
+    notifyReview("edit", true);
+    try {
+      await api(endpoint + "/approve", { method: "POST", body: { revision } });
+      if (request !== generation) return;
+      await refresh();
+    } catch (error) {
+      if (request !== generation) return;
+      if (error.status === 401) { toSignIn(); return; }
+      await refresh(error.message);
+    } finally {
+      submitting = false;
+      notifyReview("edit");
     }
   }
 
@@ -916,9 +1002,23 @@ function startEditReview(endpoint) {
     if (!submitting && !revisionSubmitting) refresh(null, true);
   });
   start.addEventListener("click", submit);
+  approve.addEventListener("click", approveEdit);
   form.addEventListener("submit", event => { event.preventDefault(); submitRevision(); });
   consent.addEventListener("change", () => lockRevision(revisionSubmitting));
   note.addEventListener("input", () => note.removeAttribute("aria-invalid"));
+  document.addEventListener("project-review-change", event => {
+    if (event.detail.source === "edit" || submitting || revisionSubmitting) return;
+    if (event.detail.pending) {
+      ++generation;
+      clearTimeout(timer);
+      statusConfirmed = false;
+      start.disabled = true;
+      approve.disabled = true;
+      lockRevision(true);
+      live(approvalStatus, "Checking current cut and edit status…");
+    } else refresh();
+  });
+  window.addEventListener("focus", () => { if (!submitting && !revisionSubmitting) refresh(); });
   panel.hidden = false;
   refresh();
 }

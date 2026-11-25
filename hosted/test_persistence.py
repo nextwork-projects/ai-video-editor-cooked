@@ -110,8 +110,8 @@ class PersistenceTests(unittest.TestCase):
 
     def test_migrations_are_recorded_and_idempotent(self):
         expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review",
-                    "004_cut_approvals", "005_styled_previews", "006_edit_revisions")
-        self.assertEqual(SCHEMA_VERSION, "006_edit_revisions")
+                    "004_cut_approvals", "005_styled_previews", "006_edit_revisions", "007_edit_approvals")
+        self.assertEqual(SCHEMA_VERSION, "007_edit_approvals")
         self.assertEqual(self.fixture.db.migrations(), expected)
         self.fixture.db.migrate()
         self.assertEqual(self.fixture.db.migrations(), expected)
@@ -125,6 +125,7 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("edit_jobs", tables)
         self.assertIn("edit_revisions", tables)
         self.assertIn("edit_revision_turns", tables)
+        self.assertIn("edit_approvals", tables)
         for table in ("edit_jobs", "edit_revisions"):
             for column in ("parent", "target", "request", "request_digest", "operation",
                            "decision_digest", "model", "prompt_sha256", "detail", "applied_operations"):
@@ -222,6 +223,73 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual([tuple(row) for row in connection.execute("SELECT * FROM test_dispatch")],
                              [(revision, approval["id"])])
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM cut_jobs").fetchone()[0], 1)
+
+    def test_real_cut_and_edit_dispatches_admit_only_one_replacement_across_connections(self):
+        from .edits import snapshot_style
+
+        project = self.fixture.projects.claim(self.creator, "real-replacement-race").project
+        scope = project.account, project.program, project.id
+        revision = "b" * 32
+        with self.fixture.db.transaction() as connection:
+            connection.execute("INSERT INTO cut_revisions (id, project_id, manifest) VALUES (?, ?, '{}')",
+                               (revision, project.id))
+            connection.execute("INSERT INTO cut_approvals (id, project_id, revision, approved_at) "
+                               "VALUES (?, ?, ?, ?)", ("c" * 32, project.id, revision, "now"))
+            connection.execute(
+                "UPDATE projects SET stage = 'cut_review', source = 'raw', style_pin = ?, cut_revision = ? "
+                "WHERE id = ?", (json.dumps({"style_id": "style", "version": "1", "instructions": None}),
+                                  revision, project.id))
+
+        def resolve(_scope, pin):
+            return snapshot_style(pin, {})
+
+        for edit_first in (False, True):
+            with self.subTest(edit_first=edit_first):
+                with self.fixture.db.transaction() as connection:
+                    connection.execute("DELETE FROM cut_jobs WHERE project_id = ?", (project.id,))
+                    connection.execute("DELETE FROM edit_jobs WHERE project_id = ?", (project.id,))
+                    connection.execute("UPDATE projects SET stage = 'cut_review', edit_revision = NULL WHERE id = ?",
+                                       (project.id,))
+                with closing(Database(self.fixture.path)) as other, ThreadPoolExecutor(1) as pool:
+                    other_projects = SqliteProjects(other, SqliteMasterHistory(other), SECRET)
+                    other_cuts = SqliteCuts(other_projects)
+                    other_edits = SqliteEdits(other_projects, other_cuts)
+                    cuts = SqliteCuts(self.fixture.store)
+                    edits = SqliteEdits(self.fixture.store, cuts)
+                    entered = Event()
+                    with other.transaction() as connection:
+                        connection.set_trace_callback(lambda sql: entered.set()
+                                                      if sql == "BEGIN IMMEDIATE" else None)
+
+                    def local_cut():
+                        return cuts.request(scope, revision, lambda _: {"pause": 0.12}, lambda _: None)
+
+                    def remote_cut():
+                        return other_cuts.request(scope, revision, lambda _: {"pause": 0.12}, lambda _: None)
+
+                    def local_edit():
+                        return edits.request(scope, revision, resolve, lambda *_: None)
+
+                    def remote_edit():
+                        return other_edits.request(scope, revision, resolve, lambda *_: None)
+
+                    first = local_edit if edit_first else local_cut
+                    second = remote_cut if edit_first else remote_edit
+                    with self.fixture.db.transaction():
+                        admitted = first()
+                        contender = pool.submit(second)
+                        self.assertTrue(entered.wait(5))
+                        self.assertFalse(contender.done())
+                    with self.assertRaisesRegex((EditError, CutError),
+                                                "^(cut_in_progress|edit_in_progress)$"):
+                        contender.result(timeout=5)
+                    with self.fixture.db.transaction() as connection:
+                        self.assertEqual(connection.execute(
+                            "SELECT COUNT(*) FROM cut_jobs WHERE project_id = ?", (project.id,)).fetchone()[0],
+                            0 if edit_first else 1)
+                        self.assertEqual(connection.execute(
+                            "SELECT COUNT(*) FROM edit_jobs WHERE project_id = ?", (project.id,)).fetchone()[0],
+                            1 if edit_first else 0)
 
     def test_policy_versions_are_durable_and_unique(self):
         record = PolicyRecord("v2", SCOPE_ACCOUNT, self.creator.account, 2, 1, NOW)
@@ -492,10 +560,195 @@ class StyledPreviewPersistenceTests(unittest.TestCase):
                 "INSERT INTO cut_approvals (id, project_id, revision, approved_at) VALUES (?, ?, ?, ?)",
                 (hashlib.sha256(revision.encode()).hexdigest(), project.id, revision,
                  "1970-01-01T00:00:00Z"))
-            connection.execute("UPDATE projects SET stage = 'cut_review', cut_revision = ? WHERE id = ?",
+            connection.execute("UPDATE projects SET stage = 'cut_review', source = 'raw-fixture', cut_revision = ? WHERE id = ?",
                                (revision, project.id))
         confirmation = self.fixture.projects.delete_confirmation(self.creator, project.id)
         return project, revision, confirmation
+
+    def test_independent_cut_poll_does_not_exhaust_a_three_attempt_edit(self):
+        from .edits import snapshot_style
+
+        project, revision, _ = self.prepare("three-attempt-edit")
+        scope = project.account, project.program, project.id
+        cuts = SqliteCuts(self.fixture.store)
+        edits = SqliteEdits(self.fixture.store, cuts, max_attempts=3)
+        edits.request(scope, revision, lambda _scope, pin: snapshot_style(pin, {}), lambda *_: None)
+        job = edits.claim()
+        self.assertEqual(job["attempt"], 1)
+        with closing(Database(self.fixture.path)) as other:
+            other_cuts = SqliteCuts(SqliteProjects(other, SqliteMasterHistory(other), SECRET))
+            edits.clock = lambda: job["expires"]
+            other_cuts.clock = lambda: job["expires"]
+            other_cuts.status(scope)
+            job = edits.claim()
+            self.assertEqual(job["attempt"], 2)
+            edits.clock = lambda: job["expires"]
+            other_cuts.clock = lambda: job["expires"]
+            other_cuts.status(scope)
+            job = edits.claim()
+            self.assertEqual(job["attempt"], 3)
+
+    def test_cut_poll_expires_only_the_requested_projects_edit_jobs(self):
+        from .edits import snapshot_style
+
+        first, first_cut, _ = self.prepare("scoped-expiry-a")
+        second, second_cut, _ = self.prepare("scoped-expiry-b")
+        cuts = SqliteCuts(self.fixture.store)
+        edits = SqliteEdits(self.fixture.store, cuts, max_attempts=3)
+        resolve = lambda _scope, pin: snapshot_style(pin, {})
+        first_scope = first.account, first.program, first.id
+        second_scope = second.account, second.program, second.id
+        edits.request(first_scope, first_cut, resolve, lambda *_: None)
+        edits.request(second_scope, second_cut, resolve, lambda *_: None)
+        first_job = edits.claim()
+        second_job = edits.claim()
+        self.assertEqual((first_job["project_id"], second_job["project_id"]), (first.id, second.id))
+        future = max(first_job["expires"], second_job["expires"])
+        edits.clock = lambda: future
+        cuts.clock = lambda: future
+        cuts.status(first_scope)
+        with self.fixture.db.transaction() as connection:
+            self.assertEqual(connection.execute(
+                "SELECT state FROM edit_jobs WHERE id = ?", (first_job["id"],)).fetchone()[0], "queued")
+            self.assertEqual(connection.execute(
+                "SELECT state FROM edit_jobs WHERE id = ?", (second_job["id"],)).fetchone()[0], "running")
+
+    def publish_review(self, project, revision, edits=None):
+        from .edits import snapshot_style
+        from .test_edits import synthetic_manifest
+        edits = edits or self.edits
+        scope = project.account, project.program, project.id
+        edits.request(scope, revision, lambda scope, pin: snapshot_style(pin, {}), lambda *_: None)
+        job = edits.claim()
+        preview = hashlib.sha256(project.id.encode()).hexdigest()[:32]
+        self.assertTrue(edits.publish(job, {**synthetic_manifest(job), "id": preview}))
+        return scope, preview
+
+    def test_additive_edit_approval_migration_preserves_preview_and_reopens_stable_event(self):
+        # Build a database at the exact previous schema, with a published preview and no approval.
+        legacy_dir = self.enterContext(tempfile.TemporaryDirectory())
+        migrations = Path(legacy_dir) / "migrations"
+        migrations.mkdir()
+        for source in MIGRATIONS.glob("*.sql"):
+            if source.name < "007":
+                (migrations / source.name).write_bytes(source.read_bytes())
+        with patch("hosted.persistence.sqlite.MIGRATIONS", migrations):
+            legacy = Fixture(legacy_dir)
+        self.addCleanup(legacy.close)
+        owner = legacy.sign_in()
+        legacy.grant(owner)
+        original_fixture, original_cuts, original_edits, original_creator = (
+            self.fixture, self.cuts, self.edits, self.creator)
+        try:
+            self.fixture, self.creator = legacy, owner
+            self.cuts = SqliteCuts(legacy.store)
+            self.edits = SqliteEdits(legacy.store, self.cuts)
+            project, revision, _ = self.prepare("legacy-edit")
+            scope, preview = self.publish_review(project, revision)
+            before = self.edits.revision(scope, preview)
+            legacy.db.migrate()
+            self.assertEqual(self.edits.revision(scope, preview), before)
+            with legacy.db.transaction() as connection:
+                self.assertIsNone(self.edits._approval(connection, project.id, preview))
+            with self.assertRaisesRegex(EditError, "^edit_not_approved$"):
+                self.edits.prerequisite(scope, preview)
+            saved = self.edits.approve(scope, preview)
+            legacy.reopen()
+            reopened = SqliteEdits(legacy.store, SqliteCuts(legacy.store))
+            self.assertEqual(reopened.approve(scope, preview), saved)
+            self.assertEqual(reopened.prerequisite(scope, preview), saved)
+            self.assertEqual(reopened.revision(scope, preview), before)
+        finally:
+            self.fixture, self.cuts, self.edits, self.creator = (
+                original_fixture, original_cuts, original_edits, original_creator)
+
+    def test_duplicate_edit_approval_uses_one_event_across_independent_connections(self):
+        project, revision, _ = self.prepare("duplicate-edit-approval")
+        scope, preview = self.publish_review(project, revision)
+        with closing(Database(self.fixture.path)) as other, ThreadPoolExecutor(2) as pool:
+            projects = SqliteProjects(other, SqliteMasterHistory(other), SECRET)
+            other_edits = SqliteEdits(projects, SqliteCuts(projects))
+            first = pool.submit(self.edits.approve, scope, preview)
+            second = pool.submit(other_edits.approve, scope, preview)
+            self.assertEqual(first.result(timeout=5), second.result(timeout=5))
+        with self.fixture.db.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_approvals").fetchone()[0], 1)
+
+    def test_edit_approval_and_guarded_dispatch_serialize_with_replacement_and_deletion(self):
+        from .edit_interpretation import PROMPT_SHA256, interpreted_action
+        from .edits import detail_from_manifest
+
+        with self.fixture.db.transaction() as connection:
+            connection.execute("CREATE TABLE test_edit_dispatch (revision TEXT, approval TEXT)")
+        for invalidation in ("cut", "edit", "delete"):
+            for consumer in (False, True):
+                for authorize_first in (False, True):
+                    with self.subTest(invalidation=invalidation, consumer=consumer,
+                                      authorize_first=authorize_first):
+                        project, cut, _ = self.prepare(f"race-{invalidation}-{consumer}-{authorize_first}")
+                        scope, preview = self.publish_review(project, cut)
+                        if consumer:
+                            self.edits.approve(scope, preview)
+                        with closing(Database(self.fixture.path)) as other, ThreadPoolExecutor(1) as pool:
+                            projects = SqliteProjects(other, SqliteMasterHistory(other), SECRET)
+                            cuts = SqliteCuts(projects)
+                            edits = SqliteEdits(projects, cuts)
+                            attempting = Event()
+                            with other.transaction() as connection:
+                                connection.set_trace_callback(
+                                    lambda sql: attempting.set() if sql == "BEGIN IMMEDIATE" else None)
+
+                            def authorize(db, store):
+                                with db.transaction() as connection:
+                                    if consumer:
+                                        saved = store.require_edit_approval(connection, scope, preview)
+                                        connection.execute("INSERT INTO test_edit_dispatch VALUES (?, ?)",
+                                                           (preview, saved["id"]))
+                                        return saved
+                                    return store.approve(scope, preview)
+
+                            def invalidate(db, store, cut_store, project_store):
+                                with db.transaction() as connection:
+                                    if invalidation == "delete":
+                                        confirmation = project_store.delete_confirmation(*scope)
+                                        return project_store.delete_project(
+                                            project.account, project.program, confirmation, lambda: NOW)
+                                    if invalidation == "cut":
+                                        return cut_store.request(scope, cut, lambda _: {"pause": 0.12}, lambda _: None)
+                                    manifest = store.revision(scope, preview)
+                                    detail = detail_from_manifest(manifest, {})
+                                    detail["sound"] = "off"
+                                    return store.revise(scope, preview, "no sound",
+                                                        interpreted_action({"action": "sfx_off"}),
+                                                        {"target": "sound", "action": "sfx_off",
+                                                         "detail": detail, "guidance": None},
+                                                        "fixture", PROMPT_SHA256)
+
+                            with self.fixture.db.transaction() as connection:
+                                before = connection.execute("SELECT count(*) FROM test_edit_dispatch").fetchone()[0]
+                                if authorize_first:
+                                    saved = authorize(self.fixture.db, self.edits)
+                                    contender = pool.submit(invalidate, other, edits, cuts, projects)
+                                else:
+                                    invalidate(self.fixture.db, self.edits, self.cuts, self.fixture.store)
+                                    contender = pool.submit(authorize, other, edits)
+                                self.assertTrue(attempting.wait(5))
+                                self.assertFalse(contender.done())
+                            if authorize_first:
+                                contender.result(timeout=5)
+                                self.assertEqual(saved["revision"], preview)
+                            else:
+                                code = {"cut": "cut_in_progress", "edit": "edit_in_progress",
+                                        "delete": "not_found"}[invalidation]
+                                with self.assertRaisesRegex(EditError, "^" + code + "$"):
+                                    contender.result(timeout=5)
+                            with self.fixture.db.transaction() as connection:
+                                count = connection.execute("SELECT count(*) FROM test_edit_dispatch").fetchone()[0]
+                                self.assertEqual(count, before + int(consumer and authorize_first))
+                        if invalidation != "delete":
+                            confirmation = self.fixture.projects.delete_confirmation(self.creator, project.id)
+                            self.assertEqual(self.fixture.projects.delete_project(
+                                self.creator, confirmation).outcome, "deleted")
 
     def test_edit_start_and_deletion_or_cut_publication_commit_in_one_order(self):
         for start_first in (True, False):
@@ -569,14 +822,17 @@ class StyledPreviewPersistenceTests(unittest.TestCase):
         guidance = {"captions": {"present": True, "y_pct": 70, "size_pct": 6.0,
                                  "words_per_caption": 3, "lines": 2, "case": "sentence"}}
         manifest = {"cut_revision": revision, "captions": "3 captions", "cards": "0 cards",
-                    "zooms": "1 zooms", "sfx": "on", "music": "off"}
+                    "zooms": "1 zooms", "sfx": "on", "music": "off",
+                    "style_id": "style", "style_version": "1",
+                    "binding": {"style_pin": json.dumps({"style_id": "style", "version": "1",
+                                                         "instructions": None})}}
         with self.fixture.db.transaction() as connection:
             connection.execute(
                 "INSERT INTO edit_jobs (id, project_id, account, program, cut_revision, style_pin, "
                 "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed')",
                 ("c" * 32, project.id, project.account, project.program, revision,
-                 json.dumps({"style_id": "style", "version": "1"}), "g" * 64, "i" * 64,
+                 manifest["binding"]["style_pin"], "g" * 64, "i" * 64,
                  json.dumps(guidance), json.dumps({"tokens": []}), 0.0))
             connection.execute(
                 "INSERT INTO edit_revisions (id, project_id, cut_revision, manifest) VALUES (?, ?, ?, ?)",

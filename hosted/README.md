@@ -135,8 +135,8 @@ The preview is shown in the project workspace as an **edit preview, never a mast
 version in the stage header, and a textual provenance summary. A short-lived, owner-scoped playback
 grant serves the private `edit-objects` artifact through the project page; missing, expired, foreign
 or wrong-revision grants return a generic not-found. Styling never writes master history, never
-changes a saved named style or its pin, and creates no edit approval, learning proposal or final
-render - those belong to later stories. Media access and commands are account-private.
+changes a saved named style or its pin, and creates no approval implicitly. Learning proposals and
+final renders belong to later stories. Media access and commands are account-private.
 
 Run `python3 -m unittest -v hosted.test_edits hosted.test_api.EditApiTests hosted.test_web` for the
 domain, real-worker/FFmpeg, HTTP and source checks. `python3 -m hosted.edit_worker` runs the separate
@@ -173,10 +173,41 @@ confirmed preview reviewable and the creator can rephrase.
 
 Turns are append-only, scoped to the project and shown as text in the conversation panel. Revision is
 **project-local**: it never writes a saved style, consumes the master allowance, changes the cut
-approval, or creates an edit approval or learning proposal (`review.approval` stays `null` for Story
-4.3). Engine scripts stay read-only; the worker keeps isolated scratch/home and never reads a local
+approval, or creates an edit approval or learning proposal. A newly published edit requires its own
+explicit approval. Engine scripts stay read-only; the worker keeps isolated scratch/home and never reads a local
 profile, taste, preset or review server. A preference like “make all my videos look like this” applies
 to this preview only; learning is deferred to Epic 5.
+
+## Approving the reviewed edit (Story 4.3)
+
+The player identifies the full edit revision, cut revision, selected style id and version. **Approve
+edit** saves one durable event for that exact current preview; repeated calls and reload return the
+same event. Approval stays in `edit_review` and starts no learning, rendering or usage reservation.
+The additive `007_edit_approvals` migration preserves existing previews as unapproved.
+
+Historical approval is audit history, not current authorization. Both queued and running cut/edit
+replacement work pause approval and downstream eligibility. A successful new preview needs a new
+approval. A failed or declined edit revision retains the previous preview and its approval, usable
+again once work settles if its cut and style inputs are still current.
+
+To change an approved edit's cut, use the Initial cut correction controls. Cut and edit replacements
+exclude each other in the same database transaction. The previous preview remains playable; publishing
+the correction returns to cut review and marks that edit stale. Approve the current cut, start styling,
+review the regenerated preview and approve it separately. Old approval remains historical. Failed cut
+corrections leave the existing cut and edit usable. Each panel refreshes after changes in the other;
+a failed status refresh disables approval and revisions until retry, preserving unsent notes.
+
+`Edits.learning_prerequisite` and `Edits.master_prerequisite` are informational checks only: they return
+the exact approved identity with `prerequisite_only: true` and `dispatched: false`. They create no
+learning worker, proposal, render, reservation, saved-style write or usage entry. Future consumers must
+call `SqliteEdits.require_edit_approval(connection, scope, revision)` **inside their dispatch write
+transaction**, sharing its live project, current edit/cut/style and pending-job checks. An earlier HTTP
+response is never a reusable authorization token.
+
+`CHROME_BINARY=/path/to/chrome python3 -m hosted.browser_edit_smoke` runs the executable approval,
+reload, failed-refresh, concurrent-revision, recut/regenerate and mobile-layout checks. It uses fixture
+ASR/interpreter decisions and an FFmpeg preview renderer; it verifies the real browser/HTTP/database
+journey, not speech recognition accuracy or the production Remotion renderer.
 
 ## What is here
 

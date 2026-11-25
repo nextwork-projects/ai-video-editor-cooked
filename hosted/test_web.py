@@ -192,5 +192,24 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertNotIn("innerHTML", flow)
         css = (STATIC / "app.css").read_text(encoding="utf-8")
         for selector in ("#edit-conversation", "#edit-turns", "#edit-revision",
-                         "#edit-clarification", "#edit-interpreter"):
+                          "#edit-clarification", "#edit-interpreter"):
             self.assertIn(selector, css)
+
+    def test_edit_approval_has_exact_identity_accessible_status_and_uncertainty_lock(self):
+        page = render("project", signed_in=True)
+        self.assertRegex(page,
+            r'<p[^>]*id="edit-approval-status"[^>]*role="status"[^>]*aria-live="polite"')
+        self.assertRegex(page,
+            r'<button[^>]*id="edit-approve"[^>]*type="button"[^>]*aria-describedby="edit-approval-status"[^>]*disabled>Approve edit')
+        self.assertIn('id="edit-style-id"', page)
+        self.assertIn("regenerated styling", page)
+        self.assertNotIn("Approving the edit comes later", page)
+        script = (STATIC / "app.js").read_text(encoding="utf-8")
+        flow = script.split("function startEditReview", 1)[1]
+        for snippet in ('endpoint + "/approve"', 'body: { revision }', 'data.can_approve',
+                        'data.approval_blocker', 'data.approval_usable', 'statusConfirmed = false',
+                        'Current preview and approval status are unconfirmed', 'result.textContent = preview.id',
+                        'styleId.textContent = preview.style_id', 'styleVersion.textContent = preview.style_version',
+                        'project-review-change', 'approve.addEventListener("click", approveEdit)'):
+            self.assertIn(snippet, flow)
+        self.assertIn("overflow-wrap: anywhere", (STATIC / "app.css").read_text(encoding="utf-8"))

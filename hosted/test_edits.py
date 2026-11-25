@@ -22,6 +22,7 @@ from .admission import TEST_GRANT, GrantEvent
 from .api.app import Composition
 from .config import Config
 from .cut_worker import Worker as CutWorker
+from .cuts import CutError
 from .edit_worker import Engine as EditEngine, Worker as EditWorker
 from .edit_interpretation import PROMPT_SHA256, Decision, OpenAIInterpreter, interpreted_action
 from .edits import (
@@ -690,6 +691,8 @@ class EditsTests(unittest.TestCase):
 
         job = self.store.claim()
         self.assertEqual(job["parent"], preview)
+        self.assertEqual(self.edits.revise(self.owner, self.project.id, preview,
+                                           "matikan efek suara", True), (first, True))
         self.assertEqual(job["target"], "sound")
         self.assertEqual(job["decision_digest"], interpreted_action({"action": "sfx_off"}).digest)
         self.assertEqual(job["model"], "fixture")
@@ -808,6 +811,7 @@ class EditsTests(unittest.TestCase):
         revision, _ = self.seed_cut()
         self.register_style()
         preview = self.publish_preview(revision)
+        approval = self.edits.approve(self.owner, self.project.id, preview)
         self.use({"matikan efek suara": {"action": "sfx_off"}})
         self.edits.revise(self.owner, self.project.id, preview, "matikan efek suara", True)
         self.assertTrue(EditWorker(self.edits, None).run_once())
@@ -815,7 +819,22 @@ class EditsTests(unittest.TestCase):
         self.assertEqual(status["stage"], STAGE_EDIT_REVIEW)
         self.assertTrue(status["can_revise"])
         self.assertEqual(status["review"]["id"], preview)
+        self.assertEqual(status["review"]["approval"], approval)
+        self.assertTrue(status["approval_usable"])
         self.assertIsNone(self.store.claim())
+
+        # Exhausted running attempts also restore the exact previously accepted identity.
+        self.edits.revise(self.owner, self.project.id, preview, "matikan efek suara", True)
+        for attempt in range(self.store.max_attempts):
+            job = self.store.claim()
+            self.assertEqual(job["attempt"], attempt + 1)
+            self.now = job["expires"]
+        status = self.state()
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["review"]["approval"], approval)
+        self.assertTrue(status["approval_usable"])
+        self.assertEqual(self.edits.learning_prerequisite(
+            self.owner, self.project.id, preview)["approval"], approval)
 
         self.edits.revise(self.owner, self.project.id, preview, "matikan efek suara", True)
         self.now += self.store.queue_seconds
@@ -823,7 +842,212 @@ class EditsTests(unittest.TestCase):
         self.assertEqual(status["stage"], STAGE_EDIT_REVIEW)
         self.assertTrue(status["can_revise"])
         self.assertEqual(status["review"]["id"], preview)
+        self.assertEqual(status["review"]["approval"], approval)
+        self.assertTrue(status["approval_usable"])
         self.assertIsNone(self.store.claim())
+
+    def test_exact_edit_approval_and_prerequisites_do_not_dispatch_or_change_style_or_usage(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision)
+        before = self.parts.store.snapshot(self.owner.account)
+        entries = dict(self.parts.style_catalog._entries)
+        for check in (self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            with self.assertRaisesRegex(EditError, "^edit_not_approved$"):
+                check(self.owner, self.project.id, preview)
+        self.assertTrue(self.state()["can_approve"])
+        saved = self.edits.approve(self.owner, self.project.id, preview)
+        self.assertEqual((saved["revision"], saved["cut_revision"], saved["style_id"], saved["style_version"]),
+                         (preview, revision, "style", "1"))
+        self.assertEqual(self.edits.approve(self.owner, self.project.id, preview), saved)
+        self.assertEqual(self.state()["review"]["approval"], saved)
+        self.assertTrue(self.state()["approval_usable"])
+        self.assertFalse(self.state()["can_approve"])
+        for check in (self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            answer = check(self.owner, self.project.id, preview)
+            self.assertEqual(answer["approval"], saved)
+            self.assertTrue(answer["prerequisite_only"])
+            self.assertFalse(answer["dispatched"])
+            self.assertIn("No downstream action", answer["message"])
+        self.assertEqual(self.parts.store.snapshot(self.owner.account), before)
+        self.assertEqual(self.parts.style_catalog._entries, entries)
+        with self.parts.database.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_jobs").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_approvals").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT count(*) FROM master_consumptions").fetchone()[0], 0)
+
+    def test_edit_approval_privacy_stale_style_and_deleted_subject(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision)
+        for command in (self.edits.approve, self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            with self.assertRaises(ProjectError):
+                command(self.other, self.project.id, preview)
+            for bad in (None, 1, "0" * 32, preview + "\n"):
+                with self.assertRaisesRegex(EditError, "^stale_revision$"):
+                    command(self.owner, self.project.id, bad)
+        self.edits.approve(self.owner, self.project.id, preview)
+        with self.parts.database.transaction() as connection:
+            connection.execute("UPDATE projects SET style_pin = ? WHERE id = ?",
+                               (json.dumps({"style_id": "style", "version": "2"}), self.project.id))
+        self.assertFalse(self.state()["approval_usable"])
+        self.assertEqual(self.state()["stale_reason"], "style")
+        for command in (self.edits.approve, self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            with self.assertRaisesRegex(EditError, "^style_stale_version$"):
+                command(self.owner, self.project.id, preview)
+        confirmation = self.parts.projects.delete_confirmation(self.owner, self.project.id)
+        self.assertEqual(self.parts.projects.delete_project(self.owner, confirmation).outcome, "deleted")
+        for command in (self.edits.approve, self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            with self.assertRaises(ProjectError):
+                command(self.owner, self.project.id, preview)
+        with self.parts.database.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_approvals").fetchone()[0], 0)
+
+    def test_approval_guards_refuse_missing_cut_approval_and_cleared_style(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision)
+        with self.parts.database.transaction() as connection:
+            connection.execute("DELETE FROM cut_approvals WHERE project_id = ? AND revision = ?",
+                               (self.project.id, revision))
+        for command in (self.edits.approve, self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            with self.assertRaisesRegex(EditError, "^cut_not_approved$"):
+                command(self.owner, self.project.id, preview)
+        with self.parts.database.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_approvals").fetchone()[0], 0)
+
+        with self.parts.database.transaction() as connection:
+            for table in ("edit_approvals", "edit_jobs", "edit_revisions", "edit_revision_turns",
+                          "cut_approvals", "cut_revisions"):
+                connection.execute(f"DELETE FROM {table} WHERE project_id = ?", (self.project.id,))
+            connection.execute("UPDATE projects SET stage = 'setup', cut_revision = NULL, "
+                               "edit_revision = NULL, style_pin = NULL WHERE id = ?", (self.project.id,))
+        self.parts.style_catalog._entries.clear()
+        self.parts.cuts.videos.remove("f" * 64)
+        self.parts.edits.videos.remove("9" * 64)
+        revision, _ = self.seed_cut(revision="e" * 32)
+        self.register_style()
+        preview = self.publish_preview(revision)
+        with self.parts.database.transaction() as connection:
+            connection.execute("UPDATE projects SET style_pin = NULL WHERE id = ?", (self.project.id,))
+        for command in (self.edits.approve, self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            with self.assertRaisesRegex(EditError, "^style_not_selected$"):
+                command(self.owner, self.project.id, preview)
+        with self.parts.database.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_approvals").fetchone()[0], 0)
+
+    def test_failed_cut_correction_keeps_current_cut_approval(self):
+        revision, _ = self.seed_cut()
+        scope = self.project.account, self.project.program, self.project.id
+        with self.parts.database.transaction() as connection:
+            connection.execute("UPDATE projects SET source = 'raw-fixture' WHERE id = ?", (self.project.id,))
+        job, _ = self.parts.cuts.store.request(scope, revision, lambda _: {"pause": 0.12}, lambda _: None)
+        claimed = self.parts.cuts.store.claim()
+        self.assertEqual(claimed["id"], job)
+        self.assertTrue(self.parts.cuts.store.fail(claimed, "processing_failed"))
+        cut_status = self.parts.cuts.store.status(scope)
+        self.assertEqual(cut_status[1]["state"], "failed")
+        self.assertEqual(cut_status[0]["id"], revision)
+        cut_approval = self.parts.cuts.approve(self.owner, self.project.id, revision)
+        self.assertEqual(cut_status[-1], cut_approval)
+
+    def test_approved_parent_pending_replacement_and_unapproved_child(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision)
+        saved = self.edits.approve(self.owner, self.project.id, preview)
+        self.use({"no sound": {"action": "sfx_off"}})
+        self.edits.revise(self.owner, self.project.id, preview, "no sound", True)
+        for running in (False, True):
+            job = self.store.claim() if running else None
+            status = self.state()
+            self.assertEqual(status["review"]["approval"], saved)
+            self.assertFalse(status["approval_usable"])
+            self.assertEqual(status["approval_blocker"], "edit_in_progress")
+            for command in (self.edits.approve, self.edits.learning_prerequisite, self.edits.master_prerequisite):
+                with self.assertRaisesRegex(EditError, "^edit_in_progress$"):
+                    command(self.owner, self.project.id, preview)
+            with self.assertRaisesRegex(CutError, "^edit_in_progress$"):
+                self.parts.cuts.request(self.owner, self.project.id, revision, "tighten pauses")
+        cut_sha = hashlib.sha256(b"cut-bytes").hexdigest()
+        manifest = synthetic_revision_manifest(job, cut_sha=cut_sha, cut_bytes=9)
+        child = self.publish_revision(job, manifest, cut_sha)
+        self.assertNotEqual(child["id"], preview)
+        self.assertIsNone(child["approval"])
+        self.assertTrue(self.state()["can_approve"])
+        for check in (self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            with self.assertRaisesRegex(EditError, "^edit_not_approved$"):
+                check(self.owner, self.project.id, child["id"])
+            with self.assertRaisesRegex(EditError, "^stale_revision$"):
+                check(self.owner, self.project.id, preview)
+        with self.parts.database.transaction() as connection:
+            self.assertEqual(self.store._approval(connection, self.project.id, preview), saved)
+
+    def test_declined_clarified_and_no_change_requests_preserve_usable_approval(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision)
+        saved = self.edits.approve(self.owner, self.project.id, preview)
+        self.use({"better": {"clarify": "Which aspect?"},
+                  "voice": {"decline": "Voice changes are unavailable."},
+                  "no music": {"action": "music_off"}})
+        for text, code in (("better", "needs_clarification"), ("voice", "unsupported_revision"),
+                           ("no music", "no_change")):
+            with self.assertRaisesRegex(EditError, "^" + code + "$"):
+                self.edits.revise(self.owner, self.project.id, preview, text, True)
+            self.assertEqual(self.state()["review"]["approval"], saved)
+            self.assertTrue(self.state()["approval_usable"])
+            self.assertIsNone(self.store.claim())
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+    def test_real_approved_edit_recut_reapprove_and_regenerate_journey(self):
+        revision = self.approved_cut(fixture_video(self.directory))
+        self.register_style()
+        cut_worker = CutWorker(self.parts.cuts, FixtureEditorial(), fixture_engine(self.directory))
+        edit_worker = EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer))
+        self.start(revision)
+        self.assertTrue(edit_worker.run_once())
+        first = self.state()["review"]
+        saved = self.edits.approve(self.owner, self.project.id, first["id"])
+        self.use({"no sound": {"action": "sfx_off"}})
+        self.assertTrue(self.parts.cuts.status(self.owner, self.project.id)["can_correct"])
+        # A failed cut replacement changes no accepted inputs and restores eligibility.
+        self.parts.cuts.request(self.owner, self.project.id, revision, "Restore removal 1")
+        failed_cut = self.parts.cuts.store.claim()
+        self.assertFalse(self.state()["approval_usable"])
+        self.assertTrue(self.parts.cuts.store.fail(failed_cut, "processing_failed"))
+        self.assertTrue(self.state()["approval_usable"])
+        self.assertEqual(self.state()["review"]["approval"], saved)
+        self.parts.cuts.request(self.owner, self.project.id, revision, "Restore removal 1")
+        for command in (self.edits.approve, self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            with self.assertRaisesRegex(EditError, "^cut_in_progress$"):
+                command(self.owner, self.project.id, first["id"])
+        with self.assertRaisesRegex(EditError, "^cut_in_progress$"):
+            self.edits.revise(self.owner, self.project.id, first["id"], "no sound", True)
+        self.assertFalse(self.state()["can_start"])
+        self.assertTrue(cut_worker.run_once())
+        current_cut = self.parts.cuts.status(self.owner, self.project.id)["review"]["id"]
+        self.assertNotEqual(current_cut, revision)
+        self.assertTrue(self.state()["review"]["stale"])
+        self.assertEqual(self.state()["review"]["approval"], saved)
+        self.assertFalse(self.state()["approval_usable"])
+        for command in (self.edits.approve, self.edits.learning_prerequisite, self.edits.master_prerequisite):
+            with self.assertRaisesRegex(EditError, "^stale_revision$"):
+                command(self.owner, self.project.id, first["id"])
+        with self.assertRaisesRegex(EditError, "^cut_not_approved$"):
+            self.start(current_cut)
+        self.parts.cuts.approve(self.owner, self.project.id, current_cut)
+        self.assertTrue(self.state()["can_start"])
+        self.start(current_cut)
+        self.assertTrue(edit_worker.run_once())
+        second = self.state()["review"]
+        self.assertEqual(second["cut_revision"], current_cut)
+        self.assertIsNone(second["approval"])
+        self.assertTrue(self.state()["can_approve"])
+        self.edits.approve(self.owner, self.project.id, second["id"])
+        self.assertTrue(self.edits.master_prerequisite(self.owner, self.project.id, second["id"])["eligible"])
+        self.assertEqual(self.parts.store.snapshot(self.owner.account)["masters_consumed"], 0)
+        self.assertEqual(len(self.parts.style_catalog._entries), 1)
 
     @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
     def test_real_worker_revision_chain_carries_earlier_traits_forward(self):

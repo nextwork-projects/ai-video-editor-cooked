@@ -42,6 +42,7 @@ MESSAGES = {
     "queue_expired": "No worker picked up this cut in time. Submit it again.",
     "stale_revision": "This draft has changed. Reload the current draft and review it before trying again.",
     "cut_in_progress": "Wait for the current cut request to finish.",
+    "edit_in_progress": "Wait for the current styling request to finish before changing the cut.",
     "cut_not_approved": "Approve the current draft before styling.",
     "overlapping_removal": "That restore would also keep audio from a neighboring removal that is still cut.",
     "unrestorable_span": "That span cannot be restored from this draft.",
@@ -594,10 +595,13 @@ class Cuts:
 
     def status(self, principal, project_id):
         scope = self._scope(principal, project_id)
-        manifest, job, stage, ready, approval = self.store.status(scope)
+        manifest, job, stage, ready, edit_busy, approval = self.store.status(scope)
         no_change = bool(job and job["state"] == "failed" and job["error"] == "no_change")
         return {
             "stage": stage, "can_start": stage == STAGE_SETUP and ready,
+            "can_correct": bool(manifest and stage in ("cut_review", "edit_review") and not edit_busy
+                                and not (job and job["state"] in ("queued", "running"))),
+            "edit_in_progress": edit_busy,
             "state": "no_change" if no_change else job["state"] if job else "idle",
             "error": MESSAGES.get(job["error"]) if job and job["state"] == "failed" and not no_change else None,
             "review": None if manifest is None else {

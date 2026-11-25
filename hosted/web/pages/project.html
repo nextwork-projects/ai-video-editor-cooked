@@ -60,19 +60,26 @@
         <video id="edit-video" controls preload="metadata" playsinline aria-label="Styled edit preview video"></video>
         <p id="edit-playback-error" role="status" hidden>Playback is unavailable or the link expired.</p>
         <button id="edit-refresh-playback" type="button" class="secondary" hidden>Refresh playback</button>
+        <div class="edit-approval">
+          <p id="edit-approval-status" role="status" aria-live="polite"></p>
+          <button id="edit-approve" type="button" aria-describedby="edit-approval-status" disabled>Approve edit</button>
+        </div>
       </div>
       <div class="preview-details">
         <dl class="facts">
           <div><dt>Result</dt><dd id="edit-result">—</dd></div>
           <div><dt>Cut revision</dt><dd id="edit-cut-revision">—</dd></div>
+          <div><dt>Selected style</dt><dd id="edit-style-id">—</dd></div>
           <div><dt>Style version</dt><dd id="edit-style-version">—</dd></div>
         </dl>
         <h3>What this preview applies</h3>
         <p id="edit-behavior">Captions, visuals and sound come from the selected style and the approved cut.</p>
         <h3>Provenance</h3>
         <p id="edit-provenance" class="meta"></p>
-        <p class="meta">This is an edit preview, not an approved master. Approving the edit comes later; the
-          final render allowance and your saved style are unchanged.</p>
+        <p class="meta">This is an edit preview, not an approved master. Approve the exact preview after review;
+          the final render allowance and your saved style are unchanged.</p>
+        <p class="meta">To change the cut, request a correction in Initial cut above. A changed cut needs
+          approval and regenerated styling before you can approve the edit again.</p>
       </div>
     </div>
     <details id="edit-interpreter" class="meta">

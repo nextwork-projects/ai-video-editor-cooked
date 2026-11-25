@@ -54,6 +54,7 @@ CUT_BODY_FIELDS = {"start": set(), "corrections": {"revision", "text"},
 EDIT_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/edit$")
 EDIT_START = re.compile(r"^/api/work/([0-9a-f]{32})/edit/start$")
 EDIT_REVISE = re.compile(r"^/api/work/([0-9a-f]{32})/edit/revise$")
+EDIT_APPROVAL = re.compile(r"^/api/work/([0-9a-f]{32})/edit/(approve|learning-prerequisite|master-prerequisite)$")
 EDIT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/video$")
 EDIT_BODY_FIELDS = {"start": {"revision"}, "revise": {"revision", "text", "consent"}}
 
@@ -374,6 +375,12 @@ class Handler(BaseHTTPRequestHandler):
                 answer = self.app.edit(principal, match[1], "start", revision=payload.get("revision"))
                 status = 202 if answer["outcome"] == "queued" else 200
                 self._json(status, answer)
+                return
+            if match := EDIT_APPROVAL.fullmatch(path):
+                principal = self._require_principal()
+                if set(payload) != {"revision"} or type(payload["revision"]) is not str:
+                    raise Refused(400, "invalid_request", "Send only the exact edit revision.")
+                self._json(200, self.app.edit(principal, match[1], match[2], revision=payload["revision"]))
                 return
             if match := EDIT_REVISE.fullmatch(path):
                 principal = self._require_principal()

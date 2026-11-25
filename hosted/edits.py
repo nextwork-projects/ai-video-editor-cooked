@@ -74,10 +74,11 @@ MESSAGES = {
     "not_found": "This edit preview is not available.",
     "edit_not_allowed": "Your account is not currently admitted to start styling.",
     "cut_not_approved": "Approve the current draft before styling.",
-    "stale_revision": "This draft has changed. Reload the current draft and approve it before styling again.",
+    "stale_revision": "The cut or edit has changed. Reload and review the current revision; a changed cut needs regenerated styling.",
     "cut_in_progress": "Wait for the current cut request to finish before styling.",
     "cut_unavailable": "The approved cut is unavailable. Reload the draft and try again.",
     "edit_in_progress": "Wait for the current styling request to finish.",
+    "edit_not_approved": "Review and approve the current edit preview before continuing.",
     "style_not_selected": "Select an approved named style for this project before styling.",
     "style_not_approved": "Approve the current version of the named style before styling.",
     "style_stale_version": "Reload your saved styles and select the current version before styling.",
@@ -581,12 +582,26 @@ class Edits:
 
     def status(self, principal, project_id):
         scope = self._scope(principal, project_id)
-        manifest, job, stage, can_start, can_revise, current_cut, turns = self.store.status(scope)
-        busy = bool(job and job["state"] in ("queued", "running"))
+        (manifest, job, stage, can_start, can_revise, current_cut, current_style_pin,
+         turns, approval, blocker, cut_busy) = self.store.status(scope)
+        stale_reason = None
+        if manifest is not None:
+            manifest_style_pin = manifest.get("binding", {}).get("style_pin")
+            if (current_style_pin is None or manifest_style_pin != current_style_pin
+                    or blocker == "style_stale_version"):
+                stale_reason = "style"
+            elif manifest["cut_revision"] != current_cut or blocker == "stale_revision":
+                stale_reason = "cut"
         return {
             "stage": stage,
             "can_start": can_start,
             "can_revise": can_revise,
+            "can_approve": manifest is not None and blocker is None and approval is None,
+            "approval_usable": approval is not None and blocker is None,
+            "approval_blocker": blocker,
+            "approval_message": MESSAGES.get(blocker),
+            "stale_reason": stale_reason,
+            "cut_in_progress": cut_busy,
             "revision_guidance": REVISION_GUIDANCE,
             "interpreter": {"available": self._interpreter is not None,
                             "name": self._interpreter.name if self._interpreter is not None else None},
@@ -613,10 +628,32 @@ class Edits:
                 "decision_digest": manifest.get("decision_digest"),
                 "prompt_sha256": manifest.get("prompt_sha256"),
                 "playback": self._playback_grant(scope, manifest["id"]),
-                "stale": manifest["cut_revision"] != current_cut,
-                "approval": None,  # Story 4.3 owns approval; a preview is never an approval.
+                "stale": stale_reason is not None,
+                "stale_reason": stale_reason,
+                "approval": approval,
             },
         }
+
+    @staticmethod
+    def _exact_revision(revision):
+        if type(revision) is not str or not ID.fullmatch(revision):
+            raise EditError("stale_revision")
+        return revision
+
+    def approve(self, principal, project_id, revision):
+        return self.store.approve(self._scope(principal, project_id), self._exact_revision(revision))
+
+    def _prerequisite(self, principal, project_id, revision, action):
+        approval = self.store.prerequisite(self._scope(principal, project_id), self._exact_revision(revision))
+        return {"eligible": True, "prerequisite_only": True, "dispatched": False,
+                "action": action, "approval": approval,
+                "message": "Prerequisites verified. No downstream action was dispatched."}
+
+    def learning_prerequisite(self, principal, project_id, revision):
+        return self._prerequisite(principal, project_id, revision, "learning")
+
+    def master_prerequisite(self, principal, project_id, revision):
+        return self._prerequisite(principal, project_id, revision, "master")
 
     def _signature(self, scope, revision, expires):
         payload = json.dumps(["edit-playback-v1", scope, revision, expires]).encode()

@@ -264,6 +264,7 @@ button:disabled { cursor: progress; opacity: .72; }
   background: var(--panel-raised);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .preview-grid { display: grid; grid-template-columns: 1fr; gap: var(--space-gutter); }
@@ -384,6 +385,11 @@ dialog::backdrop { background: rgba(7, 26, 36, .78); }
   padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+
+.edit-approval { margin-top: var(--space-panel); }
+.edit-approval p { overflow-wrap: anywhere; }
+.preview-details dd { overflow-wrap: anywhere; }
+.stage-header { overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

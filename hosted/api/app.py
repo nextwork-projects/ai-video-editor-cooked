@@ -312,6 +312,12 @@ class Application:
                 return self.parts.edits.status(principal, project_id)
             if action == "video":
                 return self.parts.edits.playback(principal, project_id, revision, playback)
+            if action == "approve":
+                return {"approval": self.parts.edits.approve(principal, project_id, revision)}
+            if action == "learning-prerequisite":
+                return self.parts.edits.learning_prerequisite(principal, project_id, revision)
+            if action == "master-prerequisite":
+                return self.parts.edits.master_prerequisite(principal, project_id, revision)
             if action == "revise":
                 if (not isinstance(revision, str) or not isinstance(text, str)
                         or type(consent) is not bool):

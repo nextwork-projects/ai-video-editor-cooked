@@ -673,6 +673,106 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/work", body={}, cookie=cookie).status, 400)
 
 
+class EditApprovalApiTests(unittest.TestCase):
+    """Approval routes are fast: their published fixture needs no FFmpeg or provider."""
+
+    def setUp(self):
+        from .projects import StylePin
+        from .test_edits import synthetic_manifest, FixtureInterpreter
+        self.fixture = ServerFixture()
+        self.addCleanup(self.fixture.close)
+        self.owner = self.fixture.sign_in("creator@example.invalid")
+        self.other = self.fixture.sign_in("other@example.invalid")
+        self.fixture.grant("creator@example.invalid", "approval-http")
+        self.principal = self.fixture.application.principal_for(self.owner)
+        self.parts = self.fixture.composition
+        self.project = self.parts.projects.claim(self.principal, "approval-project").project
+        self.parts.store.pin_setup_style(self.project.account, self.project.program, self.project.id,
+                                         StylePin("style", "1"))
+        self.cut = "a" * 32
+        with self.parts.database.transaction() as connection:
+            connection.execute("INSERT INTO cut_revisions (id, project_id, manifest) VALUES (?, ?, '{}')",
+                               (self.cut, self.project.id))
+            connection.execute("UPDATE projects SET cut_revision = ?, stage = 'cut_review' WHERE id = ?",
+                               (self.cut, self.project.id))
+        self.parts.cuts.approve(self.principal, self.project.id, self.cut)
+        self.parts.style_catalog.add(self.project.account, self.project.program, "style", "1", {}, approved=True)
+        # Only setup artifacts are synthetic; approval and prerequisites use the real public commands.
+        with patch.object(self.parts.edits, "_cut_media", return_value=None):
+            self.parts.edits.request(self.principal, self.project.id, self.cut)
+        job = self.parts.edits.store.claim()
+        self.preview = "d" * 32
+        self.assertTrue(self.parts.edits.store.publish(job, {**synthetic_manifest(job), "id": self.preview}))
+        self.parts.edits._interpreter = FixtureInterpreter({"no sound": {"action": "sfx_off"}})
+        self.base = f"/api/work/{self.project.id}/edit"
+
+    def post(self, action, revision=None, **kwargs):
+        return self.fixture.call("POST", self.base + "/" + action,
+                                 body={"revision": revision or self.preview}, cookie=self.owner, **kwargs)
+
+    def test_exact_approval_and_honest_prerequisites_are_private_strict_and_durable(self):
+        before = self.parts.store.snapshot(self.principal.account)
+        entries = dict(self.parts.style_catalog._entries)
+        for action in ("approve", "learning-prerequisite", "master-prerequisite"):
+            route = self.base + "/" + action
+            self.assertEqual(self.fixture.call("POST", route, body={"revision": self.preview}).status, 401)
+            self.assertEqual(self.fixture.call("POST", route, body={"revision": self.preview},
+                                               cookie=self.other).status, 404)
+            self.assertEqual(self.post(action, origin=None).status, 403)
+            self.assertEqual(self.post(action, origin="https://foreign.invalid").status, 403)
+            self.assertEqual(self.post(action, headers={"Content-Type": "text/plain"}).status, 415)
+            self.assertEqual(self.fixture.call("GET", route, cookie=self.owner).status, 404)
+            for body in ({}, {"revision": self.preview, "extra": True}, {"revision": None},
+                         {"revision": 1}, {"revision": []}):
+                self.assertEqual(self.fixture.call("POST", route, body=body,
+                                                   cookie=self.owner).status, 400, body)
+            for revision in ("bad", "0" * 32, self.preview + "\n"):
+                response = self.post(action, revision)
+                self.assertEqual((response.status, response.json()["error"]), (409, "stale_revision"))
+        for action in ("learning-prerequisite", "master-prerequisite"):
+            response = self.post(action)
+            self.assertEqual((response.status, response.json()["error"]), (409, "edit_not_approved"))
+        saved = self.post("approve")
+        self.assertEqual(saved.status, 200)
+        approval = saved.json()["approval"]
+        self.assertEqual(self.post("approve").json()["approval"], approval)
+        status = self.fixture.call("GET", self.base, cookie=self.owner).json()
+        self.assertEqual(status["review"]["approval"], approval)
+        self.assertTrue(status["approval_usable"])
+        self.assertFalse(status["can_approve"])
+        for action in ("learning-prerequisite", "master-prerequisite"):
+            response = self.post(action)
+            self.assertEqual(response.status, 200)
+            result = response.json()
+            self.assertEqual(result["approval"], approval)
+            self.assertTrue(result["prerequisite_only"])
+            self.assertFalse(result["dispatched"])
+            self.assertIn("No downstream action", result["message"])
+        self.assertEqual(self.parts.store.snapshot(self.principal.account), before)
+        self.assertEqual(self.parts.style_catalog._entries, entries)
+
+    def test_pending_replacement_failure_and_deleted_subject_refuse_by_name(self):
+        saved = self.post("approve").json()["approval"]
+        queued = self.fixture.call("POST", self.base + "/revise", cookie=self.owner,
+                                    body={"revision": self.preview, "text": "no sound", "consent": True})
+        self.assertEqual(queued.status, 202)
+        for running in (False, True):
+            job = self.parts.edits.store.claim() if running else None
+            for action in ("approve", "learning-prerequisite", "master-prerequisite"):
+                response = self.post(action)
+                self.assertEqual((response.status, response.json()["error"]), (409, "edit_in_progress"))
+        self.assertTrue(self.parts.edits.store.fail(job, "processing_failed"))
+        self.assertEqual(self.post("approve").json()["approval"], saved)
+        self.assertEqual(self.post("master-prerequisite").status, 200)
+        preview = self.fixture.call("POST", f"/api/work/{self.project.id}/delete-preview",
+                                     body={}, cookie=self.owner).json()
+        self.assertEqual(self.fixture.call("POST", f"/api/work/{self.project.id}/delete",
+                                           body={"contents": preview["contents"], "token": preview["token"]},
+                                           cookie=self.owner).json()["outcome"], "deleted")
+        for action in ("approve", "learning-prerequisite", "master-prerequisite"):
+            self.assertEqual(self.post(action).status, 404)
+
+
 class ReadinessTokenTests(unittest.TestCase):
     def setUp(self):
         self.fixture = ServerFixture(readiness_token="r" * 40)
