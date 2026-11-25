@@ -53,8 +53,9 @@ CUT_BODY_FIELDS = {"start": set(), "corrections": {"revision", "text"},
                    "approve": {"revision"}, "styling-eligibility": {"revision"}}
 EDIT_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/edit$")
 EDIT_START = re.compile(r"^/api/work/([0-9a-f]{32})/edit/start$")
+EDIT_REVISE = re.compile(r"^/api/work/([0-9a-f]{32})/edit/revise$")
 EDIT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/video$")
-EDIT_BODY_FIELDS = {"start": {"revision"}}
+EDIT_BODY_FIELDS = {"start": {"revision"}, "revise": {"revision", "text", "consent"}}
 
 
 class Refused(Exception):
@@ -371,6 +372,15 @@ class Handler(BaseHTTPRequestHandler):
                 if set(payload) != EDIT_BODY_FIELDS["start"]:
                     raise Refused(400, "invalid_request", "Send only the cut revision for this styling request.")
                 answer = self.app.edit(principal, match[1], "start", revision=payload.get("revision"))
+                status = 202 if answer["outcome"] == "queued" else 200
+                self._json(status, answer)
+                return
+            if match := EDIT_REVISE.fullmatch(path):
+                principal = self._require_principal()
+                if set(payload) != EDIT_BODY_FIELDS["revise"]:
+                    raise Refused(400, "invalid_request", "Send only the revision, the request and your consent.")
+                answer = self.app.edit(principal, match[1], "revise", revision=payload.get("revision"),
+                                       text=payload.get("text"), consent=payload.get("consent"))
                 status = 202 if answer["outcome"] == "queued" else 200
                 self._json(status, answer)
                 return

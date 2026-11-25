@@ -36,7 +36,10 @@ from threading import RLock
 from ..access import Account, Accounts, LinkRecord, Links, Session, Sessions
 from ..admission import EventLog, EventRecord, Grant, GrantEvent, Grants
 from ..cuts import CutError, binding
-from ..edits import EditError, binding as edit_binding
+from ..edits import (
+    EditError, binding as edit_binding, canonical, detail_from_manifest,
+    guidance_for_operations, snapshot_style,
+)
 from ..entitlements import MasterConsumption, PolicyRecord, PolicyStore, PROGRAM
 from ..projects import (
     CREATED, DELETED, DENIED, REPLAYED, PROJECT_NOT_IN_SETUP, STAGE_SETUP, STAGE_CUT_REVIEW,
@@ -48,7 +51,7 @@ from ..projects import (
 )
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
-SCHEMA_VERSION = "005_styled_previews"
+SCHEMA_VERSION = "006_edit_revisions"
 
 
 def _iso(value):
@@ -919,7 +922,9 @@ class SqliteEdits:
                 if (working["cut_revision"] == cut_revision
                         and working["style_pin"] == project["style_pin"]
                         and working["guidance_digest"] == snapshot.guidance_digest
-                        and working["instructions_digest"] == snapshot.instructions_digest):
+                        and working["instructions_digest"] == snapshot.instructions_digest
+                        and working["parent"] is None and working["target"] is None
+                        and working["request_digest"] is None and working["decision_digest"] is None):
                     return working["id"], True
                 raise EditError("edit_in_progress")
             # Cut approval, currency, stage and active cut-job absence are checked atomically here.
@@ -945,6 +950,116 @@ class SqliteEdits:
                  now + self.queue_seconds))
             return job_id, False
 
+    def revise_context(self, scope, revision):
+        """Minimal trusted facts about the visible preview, given to the interpreter only."""
+        with self.db.transaction() as connection:
+            project = self._live(connection, *scope)
+            if project is None:
+                raise EditError("not_found")
+            if project["stage"] != STAGE_EDIT_REVIEW or project["edit_revision"] != revision:
+                raise EditError("stale_revision")
+            manifest = self._manifest(connection, project["id"], revision)
+            if manifest is None or manifest.get("cut_revision") != project["cut_revision"]:
+                raise EditError("stale_revision")
+            if not connection.execute(
+                    "SELECT 1 FROM cut_approvals WHERE project_id = ? AND revision = ?",
+                    (project["id"], project["cut_revision"])).fetchone():
+                raise EditError("stale_revision")
+            parent_job = connection.execute(
+                "SELECT guidance, cut_manifest FROM edit_jobs WHERE project_id = ? "
+                "AND state = 'completed' ORDER BY rowid DESC LIMIT 1", (project["id"],)).fetchone()
+            if parent_job is None:
+                raise EditError("stale_revision")
+            guidance = json.loads(parent_job["guidance"])
+            detail = manifest.get("detail") or detail_from_manifest(manifest, guidance)
+            facts = {key: manifest.get(key) for key in
+                     ("captions", "cards", "zooms", "sfx", "music", "aspect")}
+            facts["detail"] = detail
+            return {"facts": facts, "detail": detail, "guidance": guidance}
+
+    def record_turn(self, scope, revision, text, kind, message, model, digest):
+        """Append one conversation turn, fenced by the still-current reviewable revision."""
+        with self.db.transaction() as connection:
+            project = self._live(connection, *scope)
+            if (project is None or project["stage"] != STAGE_EDIT_REVIEW
+                    or project["edit_revision"] != revision):
+                raise EditError("stale_revision")
+            connection.execute(
+                "INSERT INTO edit_revision_turns (id, project_id, account, parent, request, kind, "
+                "message, model, decision_digest, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (secrets.token_hex(16), project["id"], project["account"], revision, text.strip(),
+                 kind, str(message)[:400], model, digest, _iso(datetime.now(timezone.utc))))
+
+    def revise(self, scope, revision, text, decision, operation, model, prompt_sha256):
+        """Queue one validated, parent-linked revision inside the currency transaction."""
+        with self.db.transaction() as connection:
+            project = self._live(connection, *scope)
+            if project is None:
+                raise EditError("not_found")
+            if project["stage"] != STAGE_EDIT_REVIEW or project["edit_revision"] != revision:
+                raise EditError("stale_revision")
+            parent = self._manifest(connection, project["id"], revision)
+            if parent is None or parent.get("cut_revision") != project["cut_revision"]:
+                raise EditError("stale_revision")
+            if not connection.execute(
+                    "SELECT 1 FROM cut_approvals WHERE project_id = ? AND revision = ?",
+                    (project["id"], project["cut_revision"])).fetchone():
+                raise EditError("stale_revision")
+            parent_job = connection.execute(
+                "SELECT guidance, cut_manifest, applied_operations FROM edit_jobs WHERE project_id = ? "
+                "AND state = 'completed' ORDER BY rowid DESC LIMIT 1", (project["id"],)).fetchone()
+            if parent_job is None:
+                raise EditError("stale_revision")
+            try:
+                applied = json.loads(parent_job["applied_operations"] or "[]")
+            except (TypeError, ValueError):
+                applied = []
+            request_digest = canonical({"request": text.strip(), "decision": decision.digest,
+                                        "model": model, "prompt_sha256": prompt_sha256})
+            now = self.clock()
+            self._expire(connection, now)
+            working = connection.execute(
+                "SELECT * FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
+                (project["id"],)).fetchone()
+            if working is not None:
+                if (working["parent"] == revision and working["target"] == operation["target"]
+                        and working["request_digest"] == request_digest
+                        and working["decision_digest"] == decision.digest
+                        and working["cut_revision"] == project["cut_revision"]
+                        and working["style_pin"] == project["style_pin"]):
+                    return working["id"], True
+                raise EditError("edit_in_progress")
+
+            applied_operations = [*applied, operation]
+            parent_guidance = json.loads(parent_job["guidance"])
+            guidance_text = json.dumps(guidance_for_operations(parent_guidance, [operation]),
+                                       sort_keys=True)
+            pin = json.loads(project["style_pin"])
+            snapshot = snapshot_style(_Pin(pin["style_id"], pin["version"], pin.get("instructions")),
+                                      json.loads(guidance_text))
+            parent_detail = parent.get("detail") or detail_from_manifest(parent, parent_guidance)
+            job_id = secrets.token_hex(16)
+            connection.execute(
+                "INSERT INTO edit_jobs (id, project_id, account, program, cut_revision, style_pin, "
+                "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state, "
+                "parent, target, request, request_digest, operation, decision_digest, model, "
+                "prompt_sha256, detail, applied_operations) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (job_id, project["id"], project["account"], project["program"], project["cut_revision"],
+                 project["style_pin"], snapshot.guidance_digest, snapshot.instructions_digest,
+                 guidance_text, parent_job["cut_manifest"], now + self.queue_seconds, revision,
+                 operation["target"], text.strip(), request_digest,
+                 json.dumps(operation, sort_keys=True), decision.digest, model, prompt_sha256,
+                 json.dumps(parent_detail, sort_keys=True),
+                 json.dumps(applied_operations, sort_keys=True)))
+            connection.execute(
+                "INSERT INTO edit_revision_turns (id, project_id, account, parent, request, kind, "
+                "message, model, decision_digest, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (secrets.token_hex(16), project["id"], project["account"], revision, text.strip(),
+                 "revision", "Change request accepted. The preview stays available until the new one is ready.",
+                 model, decision.digest, _iso(datetime.now(timezone.utc))))
+            return job_id, False
+
     def status(self, scope):
         with self.db.transaction() as connection:
             now = self.clock()
@@ -957,17 +1072,25 @@ class SqliteEdits:
                 "WHERE project_id = ? ORDER BY rowid DESC LIMIT 1",
                 (project["id"],)).fetchone()
             job = dict(latest) if latest else None
+            busy = connection.execute(
+                "SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
+                (project["id"],)).fetchone()
+            approved_cut = connection.execute(
+                "SELECT 1 FROM cut_approvals WHERE project_id = ? AND revision = ?",
+                (project["id"], project["cut_revision"])).fetchone()
             can_start = bool(
                 project["stage"] == STAGE_CUT_REVIEW and project["cut_revision"]
-                and project["style_pin"] is not None
-                and not connection.execute(
-                    "SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
-                    (project["id"],)).fetchone()
-                and connection.execute(
-                    "SELECT 1 FROM cut_approvals WHERE project_id = ? AND revision = ?",
-                    (project["id"], project["cut_revision"])).fetchone())
-            return (self._manifest(connection, project["id"], project["edit_revision"]),
-                    job, project["stage"], can_start, project["cut_revision"])
+                and project["style_pin"] is not None and not busy and approved_cut)
+            manifest = self._manifest(connection, project["id"], project["edit_revision"])
+            can_revise = bool(
+                project["stage"] == STAGE_EDIT_REVIEW and manifest is not None and not busy
+                and manifest.get("cut_revision") == project["cut_revision"] and approved_cut)
+            turns = [dict(row) for row in connection.execute(
+                "SELECT id, parent, request, kind, message, model, decision_digest, at "
+                "FROM edit_revision_turns WHERE project_id = ? AND parent = ? ORDER BY rowid",
+                (project["id"], project["edit_revision"]))]
+            return (manifest, job, project["stage"], can_start, can_revise,
+                    project["cut_revision"], turns)
 
     def revision(self, scope, revision):
         with self.db.transaction() as connection:
@@ -987,11 +1110,14 @@ class SqliteEdits:
         connection.execute(
             "UPDATE edit_jobs SET state = 'failed', error = 'queue_expired', lease = NULL, expires = NULL "
             "WHERE state = 'queued' AND queued_until <= ?", (now,))
-        # Return any project whose only job just expired to cut review.
+        # Return a project whose only job just expired to the stage of its latest attempt: a failed
+        # revision leaves the previous preview reviewable instead of sending the creator to cut review.
         connection.execute(
-            "UPDATE projects SET stage = ? WHERE stage = ? AND id NOT IN "
+            "UPDATE projects SET stage = CASE WHEN (SELECT parent FROM edit_jobs WHERE project_id = "
+            "projects.id ORDER BY rowid DESC LIMIT 1) IS NOT NULL THEN ? ELSE ? END "
+            "WHERE stage = ? AND id NOT IN "
             "(SELECT project_id FROM edit_jobs WHERE state IN ('queued', 'running'))",
-            (STAGE_CUT_REVIEW, STAGE_STYLING))
+            (STAGE_EDIT_REVIEW, STAGE_CUT_REVIEW, STAGE_STYLING))
 
     def claim(self):
         with self.db.transaction() as connection:
@@ -1007,8 +1133,8 @@ class SqliteEdits:
                 "UPDATE edit_jobs SET state = 'running', attempt = attempt + 1, lease = ?, expires = ?, "
                 "error = NULL WHERE id = ?", (lease, expires, row["id"]))
             connection.execute(
-                "UPDATE projects SET stage = ? WHERE id = ? AND stage = ?",
-                (STAGE_STYLING, row["project_id"], STAGE_CUT_REVIEW))
+                "UPDATE projects SET stage = ? WHERE id = ? AND stage IN (?, ?)",
+                (STAGE_STYLING, row["project_id"], STAGE_CUT_REVIEW, STAGE_EDIT_REVIEW))
             return {**dict(row), "state": "running", "attempt": row["attempt"] + 1, "lease": lease,
                     "expires": expires, "error": None}
 
@@ -1020,6 +1146,8 @@ class SqliteEdits:
         if (project is None or project["cut_revision"] != row["cut_revision"]
                 or project["style_pin"] != row["style_pin"]
                 or project["stage"] not in (STAGE_CUT_REVIEW, STAGE_STYLING)):
+            return None
+        if row["parent"] is not None and project["edit_revision"] != row["parent"]:
             return None
         return project
 
@@ -1036,9 +1164,11 @@ class SqliteEdits:
                 "UPDATE edit_jobs SET state = ?, error = ?, lease = NULL, expires = NULL WHERE id = ?",
                 (state, error, job["id"]))
             connection.execute(
-                "UPDATE projects SET stage = ? WHERE id = ? AND stage = ? AND NOT EXISTS "
+                "UPDATE projects SET stage = CASE WHEN ? IS NOT NULL THEN ? ELSE ? END "
+                "WHERE id = ? AND stage = ? AND NOT EXISTS "
                 "(SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running'))",
-                (STAGE_CUT_REVIEW, job["project_id"], STAGE_STYLING, job["project_id"]))
+                (job["parent"], STAGE_EDIT_REVIEW, STAGE_CUT_REVIEW, job["project_id"],
+                 STAGE_STYLING, job["project_id"]))
             return True
 
     def publish(self, job, manifest):
@@ -1049,9 +1179,16 @@ class SqliteEdits:
                 if project is None or manifest.get("binding") != edit_binding(job):
                     return False
                 revision = manifest["id"]
+                detail = manifest.get("detail")
                 connection.execute(
-                    "INSERT INTO edit_revisions (id, project_id, cut_revision, manifest) VALUES (?, ?, ?, ?)",
-                    (revision, project["id"], job["cut_revision"], encoded))
+                    "INSERT INTO edit_revisions (id, project_id, cut_revision, manifest, parent, target, "
+                    "request_digest, operation, decision_digest, model, prompt_sha256, detail, "
+                    "applied_operations) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (revision, project["id"], job["cut_revision"], encoded, job["parent"],
+                     job["target"], job["request_digest"], job["operation"],
+                     job["decision_digest"], job["model"], job["prompt_sha256"],
+                     json.dumps(detail, sort_keys=True) if detail is not None else None,
+                     job["applied_operations"]))
                 connection.execute(
                     "UPDATE projects SET edit_revision = ?, stage = ? WHERE id = ?",
                     (revision, STAGE_EDIT_REVIEW, project["id"]))

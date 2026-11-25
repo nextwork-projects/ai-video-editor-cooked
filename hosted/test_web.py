@@ -163,3 +163,34 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertIn(".preview-grid", css)
         self.assertIn("aspect-ratio: 9 / 16", css)
         self.assertIn("@media (min-width: 900px) { .preview-grid", css)
+
+    def test_edit_revision_composer_is_labelled_consented_and_disclosed(self):
+        page = render("project", signed_in=True)
+        for identifier in ("edit-conversation", "edit-turns", "edit-revision", "edit-note",
+                           "edit-note-help", "edit-consent", "edit-send", "edit-clarification",
+                           "edit-interpreter"):
+            self.assertIn(f'id="{identifier}"', page, identifier)
+        self.assertIn('<label for="edit-note"', page)
+        self.assertIn('<label for="edit-consent"', page)
+        self.assertIn('aria-describedby="edit-note-help edit-clarification"', page)
+        self.assertIn('maxlength="200"', page)
+        self.assertIn('type="checkbox"', page)
+        self.assertRegex(page,
+            r'<p[^>]*id="edit-clarification"[^>]*role="status"[^>]*aria-live="polite"[^>]*hidden')
+        self.assertIn("matikan efek suara", page)
+        self.assertIn("<summary>How change requests are interpreted</summary>", page)
+        script = (STATIC / "app.js").read_text(encoding="utf-8")
+        flow = script.split("function startEditReview", 1)[1]
+        for snippet in ('endpoint + "/revise"', "revision: visibleRevision", "text: typed",
+                        "consent: true", "revisionSubmitting", "lockRevision", "note.value = typed",
+                        "note.setAttribute(\"aria-invalid\", \"true\")", "error.payload.guidance",
+                        '"This change request is already queued or processing."', 'data.can_revise',
+                        "drawTurns(data.conversation)", "data.interpreter.available",
+                        "turn.request", "turn.message", 'form.addEventListener("submit"',
+                        "consent.addEventListener(\"change\"", "note.readOnly"):
+            self.assertIn(snippet, flow, snippet)
+        self.assertNotIn("innerHTML", flow)
+        css = (STATIC / "app.css").read_text(encoding="utf-8")
+        for selector in ("#edit-conversation", "#edit-turns", "#edit-revision",
+                         "#edit-clarification", "#edit-interpreter"):
+            self.assertIn(selector, css)

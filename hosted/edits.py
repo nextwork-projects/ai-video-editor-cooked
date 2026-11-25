@@ -8,6 +8,7 @@ approval, never consumes the master allowance, and never writes a saved style.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -27,6 +28,21 @@ KEY = re.compile(r"[0-9a-f]{64}")
 TEXT = re.compile(r"[^\x00-\x1f]+")
 JOB_FIELDS = ("id", "project_id", "account", "program", "cut_revision", "style_pin",
               "guidance_digest", "instructions_digest", "attempt", "lease")
+# The closed vocabulary an interpreter may propose. A model never decides identity or policy: it
+# names one action; the trusted application maps it to a target and validates the result.
+ACTIONS = frozenset(("caption_size_up", "captions_hide", "caption_words_down",
+                     "zoom_off", "cards_more", "cards_fewer",
+                     "music_on", "music_off", "sfx_off", "sfx_on"))
+ACTION_TARGET = {action: target for target, names in {
+    "captions": ("caption_size_up", "captions_hide", "caption_words_down"),
+    "visuals": ("zoom_off", "cards_more", "cards_fewer"),
+    "music": ("music_on", "music_off"),
+    "sound": ("sfx_off", "sfx_on"),
+}.items() for action in names}
+TARGETS = frozenset(("captions", "visuals", "music", "sound"))
+# Initial 4.1 jobs carry NULL for these, so their binding stays byte-for-byte the original one and
+# stored manifests remain valid. Revision attempts add immutable decision identity.
+REVISION_FIELDS = ("parent", "target", "request_digest", "decision_digest", "model", "prompt_sha256")
 PROVENANCE = frozenset((
     "engine_commit", "engine_sha256", "dependency_lock_sha256", "runtime", "ffmpeg", "ffprobe",
     "renderer", "aspect", "captions", "cards", "zooms", "sfx", "music", "style_id", "style_version",
@@ -39,7 +55,20 @@ MANIFEST_FIELDS = frozenset((
     "guidance_digest", "instructions_digest", "video_s", "provenance", "verification", "artifact",
     "captions", "cards", "zooms", "sfx", "music", "aspect",
 ))
+# A revision manifest extends the 4.1 shape; every earlier manifest stays exactly as it was.
+REVISION_MANIFEST_FIELDS = frozenset((
+    "parent", "target", "request_digest", "operation", "decision_digest", "model",
+    "prompt_sha256", "detail", "applied_operations",
+))
+DETAIL_FIELDS = frozenset(("captions", "visuals", "music", "sound"))
+REVISION_PROVENANCE = frozenset(("interpreter_model", "prompt_sha256", "decision_digest", "parent"))
 PLAYBACK_SECONDS = 600
+REVISION_GUIDANCE = (
+    "Ask for one change in plain English or Indonesian, for example: make the captions bigger, "
+    "hide captions, no zoom, more cards, add music, no music, or matikan efek suara. Your words "
+    "are sent for interpretation only after you consent, and the interpreter may ask a question "
+    "or decline instead of changing the preview."
+)
 
 MESSAGES = {
     "not_found": "This edit preview is not available.",
@@ -59,6 +88,21 @@ MESSAGES = {
     "lease_expired": "The styling attempt expired and is being retried.",
     "processing_failed": "The styled preview could not be rendered or verified. No new preview was published.",
     "attempts_exhausted": "Styling did not finish. Try again.",
+    "needs_clarification": "The interpreter needs one more detail before it can change the preview.",
+    "unsupported_revision": "That change is not available for this preview.",
+    "revision_egress_not_consented": "Your request was not sent anywhere: interpretation needs your consent.",
+    "interpretation_unavailable": "Request interpretation is not configured here. Nothing was changed.",
+    "provider_decision_invalid": "The interpretation could not be validated. Nothing was changed.",
+    "no_change": "That request would not change the current preview.",
+}
+
+REVISION_GUIDANCE_BY_CODE = {
+    "needs_clarification": "Name one aspect to change: captions, visuals, music or sound effects.",
+    "unsupported_revision": "Ask only about captions, visuals, music or sound effects.",
+    "revision_egress_not_consented": "Turn on consent for this request, then send it again. Without it, your words are never sent to a model.",
+    "interpretation_unavailable": "Ask the workspace operator to configure an interpreter. You can keep reviewing the current preview.",
+    "provider_decision_invalid": "Rephrase the request, or name one of captions, visuals, music or sound effects.",
+    "no_change": "The named trait already has that value; ask for a different change.",
 }
 
 # Named refusals that tell the creator whether to select or approve the named style.
@@ -73,7 +117,7 @@ class EditError(Exception):
         super().__init__(code)
         self.code = code
         self.message = MESSAGES[code] + (" " + detail if detail else "")
-        self.guidance = guidance or (STYLE_GUIDANCE.get(code) if code in STYLE_RECOVERY else None)
+        self.guidance = guidance or STYLE_GUIDANCE.get(code) or REVISION_GUIDANCE_BY_CODE.get(code)
 
 
 STYLE_GUIDANCE = {
@@ -86,9 +130,16 @@ STYLE_GUIDANCE = {
 
 
 def binding(job):
-    """Immutable identity of one attempt. A worker result bound to anything else is refused."""
-    return {"version": CONTRACT, "operation": "styled_preview",
-            **{key: job[key] for key in JOB_FIELDS}}
+    """Immutable identity of one attempt. A worker result bound to anything else is refused.
+
+    Initial styling keeps the original 4.1 binding so stored manifests stay reviewable. A revision
+    adds its parent and decision identity, which also separates its operation from a first preview.
+    """
+    out = {"version": CONTRACT, "operation": "revision" if job.get("parent") else "styled_preview",
+           **{key: job[key] for key in JOB_FIELDS}}
+    if job.get("parent") is not None:
+        out.update({key: job.get(key) for key in REVISION_FIELDS})
+    return out
 
 
 def file_digest(path):
@@ -117,6 +168,127 @@ def _text(value, limit=200):
 
 def _number(value, lower, upper):
     return type(value) in (float, int) and not isinstance(value, bool) and lower <= value <= upper
+
+
+def detail_from_manifest(manifest, guidance=None):
+    """The closed effective traits of a preview, from trusted snapshot/manifest data."""
+
+    def count(key):
+        match = re.match(r"\s*(\d+)", str((manifest or {}).get(key, "")))
+        return int(match.group(1)) if match else 0
+
+    def state(key):
+        return "on" if str((manifest or {}).get(key, "off")).strip().casefold() == "on" else "off"
+
+    cap = {}
+    if isinstance(guidance, dict) and isinstance(guidance.get("captions"), dict):
+        cap = guidance["captions"]
+    return {
+        "captions": {
+            "present": bool(cap.get("present", True)),
+            "size_pct": cap.get("size_pct") if isinstance(cap.get("size_pct"), (int, float))
+                        and not isinstance(cap.get("size_pct"), bool) else None,
+            "words_per_caption": cap.get("words_per_caption") if type(cap.get("words_per_caption")) is int else None,
+        },
+        "visuals": {"zooms": count("zooms"), "cards": count("cards")},
+        "music": state("music"),
+        "sound": state("sfx"),
+    }
+
+
+def revision_detail(plan):
+    """The same closed traits computed from a freshly built engine plan (no engine calls)."""
+    cap = ((plan or {}).get("captions") or {}).get("style") or {}
+    return {
+        "captions": {
+            "present": bool(cap.get("present", True)),
+            "size_pct": cap.get("size_pct") if isinstance(cap.get("size_pct"), (int, float))
+                        and not isinstance(cap.get("size_pct"), bool) else None,
+            "words_per_caption": cap.get("words_per_caption") if type(cap.get("words_per_caption")) is int else None,
+        },
+        "visuals": {"zooms": len((plan or {}).get("zooms") or []), "cards": len((plan or {}).get("cards") or [])},
+        "music": "on" if (plan or {}).get("music") else "off",
+        "sound": "on" if (plan or {}).get("sfx") else "off",
+    }
+
+
+def guidance_with_operation(guidance, action):
+    """Apply a caption action to a closed guidance dict; return a new dict (never mutate input)."""
+    cap = copy.deepcopy(guidance or {})
+    current = cap.get("captions") if isinstance(cap.get("captions"), dict) else {}
+    if action == "caption_size_up":
+        size = current.get("size_pct")
+        new_size = (min(100, max(1, round(size * 1.5)))
+                    if isinstance(size, (int, float)) and not isinstance(size, bool) else 8.0)
+        if new_size == size:
+            new_size = min(100, size + 1)
+        cap["captions"] = {**current, "size_pct": new_size}
+    elif action == "captions_hide":
+        cap["captions"] = {"present": False}
+    elif action == "caption_words_down":
+        words = current.get("words_per_caption")
+        new_words = max(1, words - 1) if type(words) is int else 2
+        cap["captions"] = {**current, "words_per_caption": new_words}
+    else:
+        raise EditError("provider_decision_invalid")
+    return cap
+
+
+def resolve_action(decision, detail, guidance):
+    """Map one validated AI action to a bounded operation over the parent's effective state.
+
+    This is the trusted half of interpretation: the decision came from an untrusted model, but the
+    target, the bounds and the no-change check are decided here, never by the model.
+    """
+    action = decision.action
+    if type(action) is not str or action not in ACTIONS:
+        raise EditError("provider_decision_invalid")
+    target = ACTION_TARGET[action]
+    expected = copy.deepcopy(detail)
+    new_guidance = None
+    if target == "captions":
+        if not detail["captions"]["present"]:
+            # Hidden captions stay hidden: never merge a caption change into closed guidance, which
+            # would fail style validation after a job was queued.
+            raise EditError("unsupported_revision", detail="Captions are hidden on this preview.")
+        new_guidance = guidance_with_operation(guidance, action)
+        cap = new_guidance["captions"]
+        if action == "captions_hide":
+            expected["captions"] = {"present": False, "size_pct": None, "words_per_caption": None}
+        elif action == "caption_size_up":
+            expected["captions"]["size_pct"] = cap["size_pct"]
+        else:
+            expected["captions"]["words_per_caption"] = cap["words_per_caption"]
+    elif target == "visuals":
+        current = detail["visuals"]
+        if action == "zoom_off":
+            if current["zooms"] <= 0:
+                raise EditError("no_change")
+            expected["visuals"]["zooms"] = 0
+        elif action == "cards_fewer":
+            if current["cards"] <= 0:
+                raise EditError("no_change")
+            expected["visuals"]["cards"] = current["cards"] - 1
+        else:
+            if current["cards"] <= 0:
+                raise EditError("no_change")
+            expected["visuals"]["cards"] = current["cards"] + 1
+    elif target == "music":
+        expected["music"] = "on" if action == "music_on" else "off"
+    else:
+        expected["sound"] = "on" if action == "sfx_on" else "off"
+    if expected == detail:
+        raise EditError("no_change")
+    return {"target": target, "action": action, "detail": expected, "guidance": new_guidance}
+
+
+def guidance_for_operations(guidance, operations):
+    """Replay caption operations in fixed order so a child job carries cumulative guidance."""
+    out = copy.deepcopy(guidance or {})
+    for operation in operations or []:
+        if operation.get("target") == "captions":
+            out = guidance_with_operation(out, operation["action"])
+    return out
 
 
 def guidance_dict(value):
@@ -235,7 +407,9 @@ class _Pin:
 
 def validate_manifest(job, data):
     """Validate every field of a worker result. Never trust a worker's view of identity."""
-    if type(data) is not dict or set(data) != MANIFEST_FIELDS:
+    revision = job.get("parent") is not None
+    expected = MANIFEST_FIELDS | REVISION_MANIFEST_FIELDS if revision else MANIFEST_FIELDS
+    if type(data) is not dict or set(data) != expected:
         raise EditError("processing_failed")
     if data["binding"] != binding(job) or data["cut_revision"] != job["cut_revision"]:
         raise EditError("processing_failed")
@@ -258,8 +432,10 @@ def validate_manifest(job, data):
             or not _text(data["aspect"], 16) or data["aspect"] != "9:16"):
         raise EditError("processing_failed")
     provenance = data["provenance"]
-    if (type(provenance) is not dict or set(provenance) != PROVENANCE
-            or any(not _text(provenance[key], 2000 if key == "runtime" else 200) for key in PROVENANCE)
+    expected_provenance = PROVENANCE | REVISION_PROVENANCE if revision else PROVENANCE
+    if (type(provenance) is not dict or set(provenance) != expected_provenance
+            or any(not _text(provenance[key], 2000 if key == "runtime" else 200)
+                   for key in expected_provenance)
             or any(not DIGEST.fullmatch(provenance[key]) for key in DIGEST_FIELDS & set(provenance))
             or provenance["cut_revision"] != job["cut_revision"]
             or provenance["cut_sha256"] != data["cut_sha256"]
@@ -278,6 +454,49 @@ def validate_manifest(job, data):
         raise EditError("processing_failed")
     if not style_pin or type(data["captions"]) is not str:
         raise EditError("processing_failed")
+    if revision:
+        if (provenance["interpreter_model"] != job["model"]
+                or provenance["prompt_sha256"] != job["prompt_sha256"]
+                or provenance["decision_digest"] != job["decision_digest"]
+                or provenance["parent"] != job["parent"]):
+            raise EditError("processing_failed")
+        if (data["parent"] != job["parent"] or data["target"] != job["target"]
+                or data["request_digest"] != job["request_digest"]
+                or data["decision_digest"] != job["decision_digest"] or data["model"] != job["model"]
+                or data["prompt_sha256"] != job["prompt_sha256"]
+                or data["operation"] != job["operation"]
+                or data["applied_operations"] != job["applied_operations"]):
+            raise EditError("processing_failed")
+        if (not ID.fullmatch(data["parent"] or "") or data["target"] not in TARGETS
+                or not DIGEST.fullmatch(data["decision_digest"] or "")
+                or not DIGEST.fullmatch(data["prompt_sha256"] or "")
+                or not DIGEST.fullmatch(data["request_digest"] or "")
+                or not _text(data["model"], 120)):
+            raise EditError("processing_failed")
+        operation = json.loads(job["operation"])
+        detail = data["detail"]
+        if (type(detail) is not dict or set(detail) != DETAIL_FIELDS
+                or detail != operation["detail"]):
+            raise EditError("processing_failed")
+        try:
+            applied = json.loads(data["applied_operations"])
+        except (TypeError, ValueError):
+            raise EditError("processing_failed") from None
+        if (type(applied) is not list or not applied
+                or any(type(item) is not dict or set(item) != {"target", "action", "detail", "guidance"}
+                       for item in applied)
+                or applied[-1] != operation):
+            raise EditError("processing_failed")
+        # Published counters must agree with the closed detail the operation promised.
+        cap = detail["captions"]
+        cards = detail["visuals"]["cards"]
+        zooms = detail["visuals"]["zooms"]
+        if (type(cards) is not int or type(zooms) is not int or cards < 0 or zooms < 0
+                or data["cards"] != f"{cards} cards" or data["zooms"] != f"{zooms} zooms"
+                or data["music"] != detail["music"] or data["sfx"] != detail["sound"]
+                or (not cap["present"] and data["captions"] != "0 captions")
+                or (cap["present"] and data["captions"] == "0 captions")):
+            raise EditError("processing_failed")
     return True
 
 
@@ -289,7 +508,8 @@ def _style_field(job, name):
 class Edits:
     """Application service for a trusted Principal. `styles` and `cut_media` are host-bound ports."""
 
-    def __init__(self, projects, admission, state_dir, *, store, playback_secret, styles, cut_media):
+    def __init__(self, projects, admission, state_dir, *, store, playback_secret, styles, cut_media,
+                 interpreter=None):
         self.projects = projects
         self.admission = admission
         self.store = store
@@ -297,6 +517,7 @@ class Edits:
         self._playback_secret = playback_secret
         self._styles = styles
         self._cut_media = cut_media
+        self._interpreter = interpreter  # opt-in port; None means no egress and a named refusal
         self.videos = edit_objects(self._state_dir)
 
     def workspace(self):
@@ -314,14 +535,63 @@ class Edits:
             raise EditError("stale_revision")
         return self.store.request(scope, revision, self._styles.resolve, self._cut_media)
 
+    def revise(self, principal, project_id, revision, text, consent=False):
+        """Interpret one consented casual request, then queue it against the visible preview.
+
+        The model sees only the request text and minimal preview facts. Its decision is untrusted:
+        it is validated into a closed action, mapped to a target and bounded here before any job is
+        queued. Clarifications, declines and no-change requests are recorded as turns and refused
+        by name; the current preview is never replaced until a validated manifest commits.
+        """
+        scope = self._scope(principal, project_id)
+        if not self.admission.evaluate(principal).allowed:
+            raise EditError("edit_not_allowed")
+        if not isinstance(revision, str) or not ID.fullmatch(revision):
+            raise EditError("stale_revision")
+        if not _text(text, 200):
+            raise EditError("needs_clarification", detail="Write a short request.",
+                            guidance=REVISION_GUIDANCE_BY_CODE["needs_clarification"])
+        if consent is not True:
+            raise EditError("revision_egress_not_consented")
+        if self._interpreter is None:
+            raise EditError("interpretation_unavailable")
+        context = self.store.revise_context(scope, revision)
+        raw, model = self._interpreter.decide(text, context["facts"], 60)
+        from .edit_interpretation import interpreted_action
+        decision = interpreted_action(raw)
+        if decision.kind == "clarify":
+            self.store.record_turn(scope, revision, text, "clarification", decision.message,
+                                   model, decision.digest)
+            raise EditError("needs_clarification", detail=decision.message,
+                            guidance=REVISION_GUIDANCE_BY_CODE["needs_clarification"])
+        if decision.kind == "decline":
+            self.store.record_turn(scope, revision, text, "decline", decision.message,
+                                   model, decision.digest)
+            raise EditError("unsupported_revision", detail=decision.message,
+                            guidance=REVISION_GUIDANCE_BY_CODE["unsupported_revision"])
+        try:
+            operation = resolve_action(decision, context["detail"], context["guidance"])
+        except EditError as error:
+            if error.code == "no_change":
+                self.store.record_turn(scope, revision, text, "no_change", MESSAGES["no_change"],
+                                       model, decision.digest)
+            raise
+        return self.store.revise(scope, revision, text, decision, operation, model,
+                                 self._interpreter.prompt_sha256)
+
     def status(self, principal, project_id):
         scope = self._scope(principal, project_id)
-        manifest, job, stage, can_start, current_cut = self.store.status(scope)
+        manifest, job, stage, can_start, can_revise, current_cut, turns = self.store.status(scope)
         busy = bool(job and job["state"] in ("queued", "running"))
         return {
             "stage": stage,
             "can_start": can_start,
-            "state": "no_change" if job and job["error"] == "no_change" else job["state"] if job else "idle",
+            "can_revise": can_revise,
+            "revision_guidance": REVISION_GUIDANCE,
+            "interpreter": {"available": self._interpreter is not None,
+                            "name": self._interpreter.name if self._interpreter is not None else None},
+            "conversation": turns,
+            "state": job["state"] if job else "idle",
             "error": MESSAGES.get(job["error"]) if job and job["state"] == "failed" and job["error"] in MESSAGES else None,
             "review": None if manifest is None else {
                 "id": manifest["id"],
@@ -336,6 +606,12 @@ class Edits:
                 "sfx": manifest["sfx"],
                 "music": manifest["music"],
                 "aspect": manifest["aspect"],
+                "parent": manifest.get("parent"),
+                "target": manifest.get("target"),
+                "detail": manifest.get("detail"),
+                "model": manifest.get("model"),
+                "decision_digest": manifest.get("decision_digest"),
+                "prompt_sha256": manifest.get("prompt_sha256"),
                 "playback": self._playback_grant(scope, manifest["id"]),
                 "stale": manifest["cut_revision"] != current_cut,
                 "approval": None,  # Story 4.3 owns approval; a preview is never an approval.

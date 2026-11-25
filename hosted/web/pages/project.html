@@ -75,5 +75,27 @@
           final render allowance and your saved style are unchanged.</p>
       </div>
     </div>
+    <details id="edit-interpreter" class="meta">
+      <summary>How change requests are interpreted</summary>
+      <p id="edit-interpreter-detail">A change request is sent to a configured interpreter only after you
+        consent for that request. The interpreter can ask a question or decline; without consent or a
+        configured service, nothing is sent and the preview is unchanged.</p>
+    </details>
+    <section id="edit-conversation" aria-labelledby="edit-conversation-title">
+      <h3 id="edit-conversation-title">Change requests</h3>
+      <ol id="edit-turns" class="turns" hidden></ol>
+      <form id="edit-revision">
+        <label for="edit-note">Ask for a change</label>
+        <p id="edit-note-help" class="field-note">Describe one thing to change in plain English or
+          Indonesian, for example “make the captions bigger”, “no zoom”, “add music” or
+          “matikan efek suara”. Only that aspect changes in the next preview.</p>
+        <textarea id="edit-note" name="revision" required maxlength="200"
+                  aria-describedby="edit-note-help edit-clarification"></textarea>
+        <label for="edit-consent" class="check"><input id="edit-consent" name="consent" type="checkbox">
+          Send my words to the configured interpreter for this request</label>
+        <p id="edit-clarification" class="status" role="status" aria-live="polite" hidden></p>
+        <button id="edit-send" type="submit" disabled>Request change</button>
+      </form>
+    </section>
   </div>
 </section>

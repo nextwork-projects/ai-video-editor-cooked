@@ -79,6 +79,7 @@ API (JSON, `no-store`):
 | `POST /api/work/<id>/cut/styling-eligibility` | session, same origin | confirm the current revision is approved; JSON `{ "revision": "..." }`; starts no styling and reserves no quota |
 | `GET /api/work/<id>/edit` | session | styling status, `can_start`, and the current review preview with cut/style identity, provenance and a short-lived `review.playback` grant |
 | `POST /api/work/<id>/edit/start` | session, same origin | queue styling for the exact approved cut revision; JSON `{ "revision": "..." }`; repeated identical active requests replay the same job ID |
+| `POST /api/work/<id>/edit/revise` | session, same origin | interpret one consented change to the current preview; JSON `{ "revision": "...", "text": "...", "consent": true }`; `202` queued / `200` replayed |
 | `GET` or `HEAD /api/work/<id>/edit/<revision>/video?playback=<grant>` | owner session and matching grant | private 9:16 edit-preview MP4, supports a single byte range |
 
 | `POST /api/work/<id>/delete-preview` | session | project identity, contents digest, consequence text, signed token |
@@ -110,6 +111,26 @@ recovery text that says to reselect or approve that style. No style is substitut
 queued. An expired, foreign, wrong-revision or tampered media grant returns a generic `404` (or `410`
 for expiry); no object key or path is disclosed. Styling never consumes the master allowance, writes
 a saved style or creates an edit approval, learning action or final render.
+
+Revision takes exactly `{revision, text, consent}` and only the current reviewable preview of an
+account-owned project can be revised, rechecked in one transaction. The request text is sent to the
+server-side interpreter **only when `consent` is `true`** and an interpreter is configured; without
+consent the named `revision_egress_not_consented` (422) is returned and no provider is called, and
+without a configured interpreter `interpretation_unavailable` (503) is returned. A fixture provider
+is injected in tests; no key or provider is promised in the browser. The model proposes one closed
+action or a clarify/decline, which the trusted application validates (`provider_decision_invalid`,
+422, for anything else). `needs_clarification` and `unsupported_revision` (422) honor the model's
+question or reason, record a turn, and queue nothing; `no_change` (422) does the same for a request
+that would not alter the visible preview. A stale or foreign revision returns `stale_revision` (409)
+or `404`.
+
+`GET .../edit` includes `can_revise`, `revision_guidance`, an honest `interpreter` disclosure and a
+text `conversation` of ordered turns. A queued revision keeps the previous preview visible and
+labeled. Each published revision is parent-linked, bound to the same cut revision, style version,
+model, prompt hash and decision digest, and carries cumulative operations so earlier changes are not
+reset. Only a validated manifest advances the visible result; a failed, stale, tampered or
+cross-account result leaves the last confirmed preview playable. Revision never writes a saved style,
+consumes the master allowance, creates an approval or learning state, or starts a final render.
 
 Errors are `{"error": "<code>", "message": "...", "guidance": "..."}` with a truthful status. A
 request without the exact `Origin`, without `Content-Type: application/json`, or over 16 KiB is

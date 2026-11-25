@@ -19,7 +19,7 @@ from time import monotonic, sleep
 from .config import Config, ConfigError
 from .cut_worker import dump, file_digest, tree_digest
 from .cuts import media_duration
-from .edits import EditError, binding, guidance_dict, verification_receipt
+from .edits import EditError, binding, guidance_dict, revision_detail, verification_receipt
 from .uploads import MAX_BYTES
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "ai-editor"
@@ -74,13 +74,52 @@ def style_from_snapshot(snapshot):
     return presets.apply(style, {})
 
 
+def apply_operation(plan, operation, directory, words):
+    """Apply one closed, validated plan-level operation; never sees request text or identity.
+
+    Caption traits are already carried by the cumulative pinned guidance snapshot; the tweaks here
+    cover cards, zoom, music and sound effects only, and check.check_plan re-validates the result.
+    An operation the engine cannot honour fails by name and leaves the prior preview in place.
+    """
+    action = operation["action"]
+    if action in ("caption_size_up", "caption_words_down", "captions_hide"):
+        return  # already reflected in the rebuilt plan's caption style
+    if action == "zoom_off":
+        plan["zooms"] = []
+    elif action == "cards_fewer":
+        if not plan["cards"]:
+            raise EditError("processing_failed")
+        plan["cards"] = plan["cards"][:-1]
+    elif action == "cards_more":
+        if not plan["cards"]:
+            raise EditError("processing_failed")
+        plan["cards"] = [*plan["cards"], dict(plan["cards"][-1])]
+    elif action == "music_on":
+        import sfx
+        try:
+            sfx.music(Path(directory))
+        except Exception:
+            raise EditError("processing_failed") from None
+        plan["music"] = {"src": ".sfx/music.wav"}
+    elif action == "music_off":
+        plan.pop("music", None)
+    elif action == "sfx_off":
+        plan["sfx"] = []
+    elif action == "sfx_on":
+        import sfx
+        import plan as plan_module
+        plan["sfx"] = plan_module.place_sfx(plan, words, sfx.kit(Path(directory)))
+    else:
+        raise EditError("processing_failed")
+
+
 class Engine:
     """Runs plan -> check -> render inside one scratch directory with a worker-local home."""
 
     def __init__(self, *, renderer=None):
         self.renderer = renderer  # Library-only fixture injection, never selected by CLI.
 
-    def run(self, job, cut_path, cut_manifest, snapshot, directory, budget):
+    def run(self, job, cut_path, cut_manifest, snapshot, directory, budget, operations=None):
         directory = Path(directory)
         deadline = monotonic() + budget
         env = {
@@ -139,6 +178,13 @@ class Engine:
         import check
         meta = plan.probe(cut)
         plan_data = plan.build(style, words, meta, aspect="9:16", edit_dir=str(directory))
+        operations = operations or []
+        for operation in operations:
+            apply_operation(plan_data, operation, directory, words)
+        if operations:
+            # The published plan must still carry exactly the effective state the job promised.
+            if revision_detail(plan_data) != operations[-1]["detail"]:
+                raise EditError("processing_failed")
         dump(directory / "plan.json", plan_data)
         findings = check.check_plan(plan_data, cuts=(), edit=str(directory))
         if any(f.get("level") == "FAIL" for f in findings):
@@ -179,6 +225,11 @@ class Engine:
             "cut_revision": job["cut_revision"], "cut_sha256": cut_sha,
             "plan_sha256": plan_sha, **behavior,
         }
+        if operations:
+            provenance.update({
+                "interpreter_model": job["model"], "prompt_sha256": job["prompt_sha256"],
+                "decision_digest": job["decision_digest"], "parent": job["parent"],
+            })
         data = {
             "binding": binding(job), "cut_revision": job["cut_revision"],
             "cut_sha256": cut_sha, "cut_bytes": Path(cut_path).stat().st_size,
@@ -190,6 +241,14 @@ class Engine:
             "verification": verification_receipt(job, cut_sha, plan_sha, artifact),
             "artifact": artifact, **behavior,
         }
+        if operations:
+            data.update({
+                "parent": job["parent"], "target": job["target"],
+                "request_digest": job["request_digest"], "operation": job["operation"],
+                "decision_digest": job["decision_digest"], "model": job["model"],
+                "prompt_sha256": job["prompt_sha256"], "applied_operations": job["applied_operations"],
+                "detail": operations[-1]["detail"],
+            })
         return data, video
 
 
@@ -215,10 +274,12 @@ class Worker:
                         "guidance_digest": job["guidance_digest"],
                         "instructions_digest": job["instructions_digest"]}
             cut_manifest = json.loads(job["cut_manifest"])
+            operations = json.loads(job["applied_operations"]) if job["applied_operations"] else []
             with self.edits.workspace() as temp:
                 budget = max(0, job["expires"] - self.edits.store.clock()
                              - min(20, self.edits.store.lease_seconds / 4))
-                data, video = self.engine.run(job, cut_path, cut_manifest, snapshot, Path(temp), budget)
+                data, video = self.engine.run(job, cut_path, cut_manifest, snapshot, Path(temp), budget,
+                                              operations)
                 if not self.edits.publish(job, data, video):
                     raise EditError("processing_failed")
         except EditError as error:

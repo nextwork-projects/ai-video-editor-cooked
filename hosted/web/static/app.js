@@ -666,11 +666,50 @@ function startEditReview(endpoint) {
   const styleVersion = document.getElementById("edit-style-version");
   const behavior = document.getElementById("edit-behavior");
   const provenance = document.getElementById("edit-provenance");
+  const turns = document.getElementById("edit-turns");
+  const form = document.getElementById("edit-revision");
+  const note = document.getElementById("edit-note");
+  const consent = document.getElementById("edit-consent");
+  const clarification = document.getElementById("edit-clarification");
+  const send = document.getElementById("edit-send");
+  const interpreter = document.getElementById("edit-interpreter-detail");
   let visibleRevision = null;
   let timer;
   let generation = 0;
   let submitting = false;
+  let revisionSubmitting = false;
+  let interpreterAvailable = false;
+  let renderedTurns = "";
   let lastFailure = null;
+
+  function lockRevision(locked) {
+    send.disabled = locked || !form.dataset.ready || !interpreterAvailable
+      || !visibleRevision || !consent.checked;
+    note.readOnly = locked;
+    consent.disabled = locked;
+  }
+
+  // Turns are the creator's own words and the named reply. Build nodes from text, never markup.
+  function drawTurns(list) {
+    const key = JSON.stringify(list || []);
+    if (key === renderedTurns) return;
+    renderedTurns = key;
+    turns.replaceChildren();
+    for (const turn of list || []) {
+      const item = document.createElement("li");
+      const asked = document.createElement("p");
+      asked.className = "turn-request";
+      asked.textContent = "You: " + turn.request;
+      const answered = document.createElement("p");
+      answered.className = "turn-reply";
+      const label = { revision: "Accepted", clarification: "Question", decline: "Declined",
+        no_change: "No change" }[turn.kind] || turn.kind;
+      answered.textContent = label + " · " + turn.message + " · " + short(turn.parent);
+      item.append(asked, answered);
+      turns.appendChild(item);
+    }
+    turns.hidden = !(list && list.length);
+  }
 
   function short(id) { return id ? id.slice(0, 8) : "—"; }
 
@@ -733,6 +772,18 @@ function startEditReview(endpoint) {
       start.disabled = false;
       start.textContent = data.state === "failed" ? "Retry styling" : "Start styling";
       if (data.review) draw(data.review, reloadPlayback);
+      drawTurns(data.conversation);
+      form.dataset.ready = data.can_revise ? "1" : "";
+      interpreterAvailable = !!(data.interpreter && data.interpreter.available);
+      if (interpreter) {
+        interpreter.textContent = data.interpreter && data.interpreter.available
+          ? "Change requests are interpreted by the configured " + data.interpreter.name
+            + " service, and only after you consent to send your words. The service can ask a "
+            + "question or decline instead of changing the preview."
+          : "No interpreter is configured for this workspace. Your words are never sent anywhere "
+            + "and change requests are not available.";
+      }
+      lockRevision(revisionSubmitting);
       const identity = data.review
         ? " · result " + data.review.id + " · cut " + data.review.cut_revision
           + " · style " + data.review.style_version
@@ -774,6 +825,14 @@ function startEditReview(endpoint) {
         video.load();
         replacement.hidden = true;
         start.hidden = true;
+        form.dataset.ready = "";
+        interpreterAvailable = false;
+        lockRevision(false);
+        clarification.hidden = true;
+        clarification.textContent = "";
+        turns.replaceChildren();
+        turns.hidden = true;
+        renderedTurns = "";
         live(status, "This edit preview is not available.", "error");
         return;
       }
@@ -807,13 +866,59 @@ function startEditReview(endpoint) {
     }
   }
 
+  async function submitRevision() {
+    if (revisionSubmitting || !visibleRevision || send.disabled) return;
+    if (!consent.checked) {
+      live(clarification, "Turn on consent before sending your words for interpretation. Nothing was sent.", "error");
+      note.setAttribute("aria-invalid", "true");
+      return;
+    }
+    revisionSubmitting = true;
+    const typed = note.value;
+    lockRevision(true);
+    clearTimeout(timer);
+    const request = ++generation;
+    let accepted = false;
+    try {
+      const answer = await api(endpoint + "/revise", {
+        method: "POST", body: { revision: visibleRevision, text: typed, consent: true } });
+      if (request !== generation) return;
+      accepted = true;
+      note.value = "";
+      note.removeAttribute("aria-invalid");
+      live(clarification, "Change request accepted. The current preview stays available until the new one is ready.", "muted");
+      await refresh(null, false, answer.outcome === "replayed"
+        ? "This change request is already queued or processing." : null);
+    } catch (error) {
+      if (request !== generation) return;
+      if (error.status === 401) { toSignIn(); return; }
+      if (error.payload) {
+        live(clarification, (error.payload.message || "That change could not be applied.")
+          + ((error.payload.guidance && " " + error.payload.guidance) || ""), "error");
+      } else {
+        live(clarification, "The change could not be submitted. Your unsent request is still here; try again.", "error");
+      }
+      note.setAttribute("aria-invalid", "true");
+      await refresh();
+    } finally {
+      revisionSubmitting = false;
+      if (!accepted) note.value = typed;
+      lockRevision(false);
+    }
+  }
+
   function showPlaybackError() {
     playbackError.hidden = false;
     refreshPlayback.hidden = false;
   }
   video.addEventListener("error", () => { if (video.error && video.hasAttribute("src")) showPlaybackError(); });
-  refreshPlayback.addEventListener("click", () => { if (!submitting) refresh(null, true); });
+  refreshPlayback.addEventListener("click", () => {
+    if (!submitting && !revisionSubmitting) refresh(null, true);
+  });
   start.addEventListener("click", submit);
+  form.addEventListener("submit", event => { event.preventDefault(); submitRevision(); });
+  consent.addEventListener("change", () => lockRevision(revisionSubmitting));
+  note.addEventListener("input", () => note.removeAttribute("aria-invalid"));
   panel.hidden = false;
   refresh();
 }

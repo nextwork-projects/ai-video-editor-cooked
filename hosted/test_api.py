@@ -711,6 +711,15 @@ class EditApiTests(unittest.TestCase):
         self.assertTrue(worker.run_once())
         self.revision = parts.cuts.status(principal, self.project.id)["review"]["id"]
         parts.cuts.approve(principal, self.project.id, self.revision)
+        from .test_edits import FixtureInterpreter
+        self.interpreter = FixtureInterpreter({
+            "matikan efek suara": {"action": "sfx_off"},
+            "make it better": {"clarify": "Which aspect should change?"},
+            "change the speaker's voice": {"decline": "I cannot change the speaker's voice."},
+            "captions and music": {"action": "sfx_off", "target": "sound"},
+            "no music": {"action": "music_off"},
+        })
+        parts.edits._interpreter = self.interpreter
         self.base = f"/api/work/{self.project.id}/edit"
 
     def test_authenticated_status_start_media_and_boundaries(self):
@@ -789,3 +798,75 @@ class EditApiTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count(*) FROM edit_jobs").fetchone()[0], 0)
         self.assertEqual(self.fixture.call("GET", self.base,
                                            cookie=self.owner).json()["stage"], "cut_review")
+
+    def test_revise_route_is_consent_gated_named_and_publishes_a_parent_link(self):
+        call = self.fixture.call
+        parts = self.fixture.composition
+        from .edit_worker import Engine as EditEngine, Worker as EditWorker
+        from .test_edits import ffmpeg_renderer
+
+        self.assertEqual(call("POST", self.base + "/start", body={"revision": self.revision},
+                              cookie=self.owner).status, 202)
+        self.assertTrue(EditWorker(parts.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
+        preview = call("GET", self.base, cookie=self.owner).json()["review"]
+        route = self.base + "/revise"
+        body = {"revision": preview["id"], "text": "matikan efek suara", "consent": True}
+
+        self.assertEqual(call("POST", route, body=body).status, 401)
+        self.assertEqual(call("POST", route, body=body, cookie=self.owner, origin=None).status, 403)
+        self.assertEqual(call("POST", route, body={}, cookie=self.owner).status, 400)
+        self.assertEqual(call("POST", route, body={**body, "extra": 1}, cookie=self.owner).status, 400)
+
+        no_consent = {**body, "consent": False}
+        answer = call("POST", route, body=no_consent, cookie=self.owner)
+        self.assertEqual((answer.status, answer.json()["error"]), (422, "revision_egress_not_consented"))
+        self.assertTrue(answer.json()["guidance"])
+        self.assertEqual(self.interpreter.calls, [])
+        parts.edits._interpreter = None
+        unavailable = call("POST", route, body=body, cookie=self.owner)
+        self.assertEqual((unavailable.status, unavailable.json()["error"]),
+                         (503, "interpretation_unavailable"))
+        parts.edits._interpreter = self.interpreter
+        for text, status, code in (("make it better", 422, "needs_clarification"),
+                                   ("change the speaker's voice", 422, "unsupported_revision"),
+                                   ("captions and music", 422, "provider_decision_invalid"),
+                                   ("no music", 422, "no_change")):
+            answer = call("POST", route, body={**body, "text": text}, cookie=self.owner)
+            self.assertEqual((answer.status, answer.json()["error"]), (status, code), text)
+            self.assertTrue(answer.json().get("guidance"), text)
+        stale = call("POST", route, body={**body, "revision": "0" * 32}, cookie=self.owner)
+        self.assertEqual((stale.status, stale.json()["error"]), (409, "stale_revision"))
+
+        queued = call("POST", route, body=body, cookie=self.owner)
+        self.assertEqual((queued.status, queued.json()["outcome"]), (202, "queued"))
+        replay = call("POST", route, body=body, cookie=self.owner)
+        self.assertEqual((replay.status, replay.json()["outcome"]), (200, "replayed"))
+        self.assertEqual(replay.json()["job_id"], queued.json()["job_id"])
+        status = call("GET", self.base, cookie=self.owner).json()
+        self.assertFalse(status["can_revise"])
+        self.assertTrue(status["revision_guidance"])
+        self.assertTrue(status["interpreter"]["available"])
+        self.assertEqual(status["interpreter"]["name"], "fixture")
+        self.assertEqual(status["review"]["id"], preview["id"])
+        self.assertEqual([turn["kind"] for turn in status["conversation"]],
+                         ["clarification", "decline", "no_change", "revision"])
+
+        self.assertTrue(EditWorker(parts.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
+        after = call("GET", self.base, cookie=self.owner).json()
+        self.assertTrue(after["can_revise"])
+        self.assertEqual(after["review"]["parent"], preview["id"])
+        self.assertEqual(after["review"]["target"], "sound")
+        self.assertEqual(after["review"]["sfx"], "off")
+        self.assertEqual(after["review"]["cut_revision"], self.revision)
+        self.assertEqual(after["review"]["approval"], None)
+        self.assertEqual(after["review"]["model"], "fixture")
+        for revision, grant in ((preview["id"], preview["playback"]),
+                                (after["review"]["id"], after["review"]["playback"])):
+            media = call("GET", f"{self.base}/{revision}/video?playback={grant}", cookie=self.owner)
+            self.assertEqual(media.status, 200)
+        account_id = parts.access.accounts.by_address("creator@example.invalid").id
+        self.assertEqual(parts.store.snapshot(account_id)["masters_consumed"], 0)
+        with parts.database.transaction() as connection:
+            self.assertEqual(connection.execute(
+                "SELECT count(*) FROM edit_revisions WHERE project_id = ?",
+                (self.project.id,)).fetchone()[0], 2)

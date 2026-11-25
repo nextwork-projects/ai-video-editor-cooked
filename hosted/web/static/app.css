@@ -283,6 +283,42 @@ button:disabled { cursor: progress; opacity: .72; }
 .preview-details { min-width: 0; }
 .preview-details p { overflow-wrap: anywhere; }
 
+/* The conversation stays with the preview it changes; no second visual language is introduced. */
+#edit-interpreter { margin-top: var(--space-panel); color: var(--secondary-text); }
+#edit-interpreter summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+#edit-interpreter p { margin: var(--space-inline) 0 0; overflow-wrap: anywhere; }
+
+#edit-conversation { margin-top: var(--space-panel); }
+#edit-turns {
+  list-style: none;
+  margin: 0 0 var(--space-panel);
+  padding: 0;
+  display: grid;
+  gap: var(--space-control);
+}
+#edit-turns li { border-left: 3px solid var(--hairline); padding-left: var(--space-control); }
+.turn-request, .turn-reply { margin: 0; overflow-wrap: anywhere; }
+.turn-request { font-weight: 600; }
+.turn-reply { color: var(--secondary-text); font-size: 14px; }
+
+#edit-revision {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-inline);
+  padding-top: var(--space-panel);
+  border-top: 1px solid var(--hairline);
+}
+#edit-revision textarea { min-height: 72px; resize: vertical; }
+#edit-revision label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-inline);
+  font-weight: 400;
+  font-size: 14px;
+}
+#edit-revision label.check input { margin-top: 4px; }
+#edit-clarification { margin: 0; }
+
 .empty {
   background: var(--panel);
   border: 1px dashed var(--control-outline);

@@ -143,6 +143,41 @@ domain, real-worker/FFmpeg, HTTP and source checks. `python3 -m hosted.edit_work
 worker against the same state directory; its default renderer needs the installed cooked. renderer,
 while the tests inject an FFmpeg renderer that produces a real playable 9:16 artifact.
 
+## Revising the preview through conversation (Story 4.2)
+
+A creator can describe one change in plain English or Indonesian from the edit panel. **Nothing is
+sent to a model without explicit per-request consent**, and the workspace discloses the interpreter
+honestly: when none is configured the named `interpretation_unavailable` refusal is returned and no
+egress happens. `edit_interpretation.py` is an explicit opt-in port; tests inject `FixtureInterpreter`
+only. To enable the hosted interpreter set all four environment variables for the application:
+`KEMBAR_EDIT_INTERPRETER_PROVIDER=openai`, `KEMBAR_EDIT_ALLOW_REVISION_EGRESS=yes`,
+`KEMBAR_EDIT_INTERPRETER_MODEL=<model>` and `KEMBAR_EDIT_OPENAI_API_KEY=<key>`. The provider,
+egress flag, model and key are all required: with any of them absent `from_env()` raises
+`interpretation_unavailable`, the browser never sees a provider or key, and no request is sent. The model sees the request text and a few preview facts, never a credential, path, media or
+engine input, and returns a closed decision: one `action`, or a `clarify`/`decline`.
+
+Every decision is untrusted. `interpreted_action` enforces exact keys, closed action names and bounds;
+the trusted application maps the action to one target (`captions`, `visuals`, `music`, `sound`),
+recomputes the effective detail from the parent and refuses a `no_change` ask. Clarifications and
+declines are honored by name (`needs_clarification`, `unsupported_revision`), recorded as turns and
+queue nothing; malformed or multi-target output is `provider_decision_invalid`. Missing consent is
+`revision_egress_not_consented`, and no interpreter is `interpretation_unavailable` (503).
+
+Each accepted revision is parent-linked to the exact current preview, carries the interpreter model,
+prompt hash and a canonical decision digest, and stores the ordered cumulative operations. The worker
+replays them on a freshly built plan before `check.check_plan` and renders only if the plan still
+matches the promised trait detail, so a later revision never resets a trait changed earlier. Only a
+complete validated manifest advances `projects.edit_revision`; the previous preview stays visible and
+playable until then. Failed, expired, tampered, superseded or cross-account results leave the last
+confirmed preview reviewable and the creator can rephrase.
+
+Turns are append-only, scoped to the project and shown as text in the conversation panel. Revision is
+**project-local**: it never writes a saved style, consumes the master allowance, changes the cut
+approval, or creates an edit approval or learning proposal (`review.approval` stays `null` for Story
+4.3). Engine scripts stay read-only; the worker keeps isolated scratch/home and never reads a local
+profile, taste, preset or review server. A preference like “make all my videos look like this” applies
+to this preview only; learning is deferred to Epic 5.
+
 ## What is here
 
 `entitlements.py` is story 1.1: project capacity and master-render allowance as effective-dated,

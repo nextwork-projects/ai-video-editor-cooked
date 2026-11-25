@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from .access import Principal
@@ -22,7 +23,10 @@ from .api.app import Composition
 from .config import Config
 from .cut_worker import Worker as CutWorker
 from .edit_worker import Engine as EditEngine, Worker as EditWorker
-from .edits import EditError, binding, canonical, verification_receipt, validate_manifest
+from .edit_interpretation import PROMPT_SHA256, Decision, OpenAIInterpreter, interpreted_action
+from .edits import (
+    EditError, binding, canonical, detail_from_manifest, verification_receipt, validate_manifest,
+)
 from .projects import STAGE_CUT_REVIEW, STAGE_EDIT_REVIEW, STAGE_STYLING, ProjectError, StylePin
 from .style_analysis import CaptionGuidance, PacingGuidance
 from .test_cuts import FixtureEditorial, attach_fixture, fixture_engine, fixture_video
@@ -66,6 +70,51 @@ def synthetic_manifest(job, cut_sha="a" * 64, cut_bytes=10, video_sha="b" * 64, 
             "video_s": 1.0, "provenance": provenance,
             "verification": verification_receipt(job, cut_sha, plan_sha, artifact),
             "artifact": artifact, **behavior}
+
+
+class FixtureInterpreter:
+    """Injected only in tests. Never selected from env or HTTP; records every prompt it receives."""
+
+    name = "fixture"
+    prompt_sha256 = PROMPT_SHA256
+
+    def __init__(self, decisions):
+        self.decisions = decisions
+        self.calls = []
+
+    def decide(self, text, facts, timeout):
+        self.calls.append((text, facts))
+        value = self.decisions(text, facts) if callable(self.decisions) else self.decisions.get(text)
+        if value is None:
+            raise AssertionError(f"no fixture decision for {text!r}")
+        return value, self.name
+
+
+def synthetic_revision_manifest(job, cut_sha="a" * 64, cut_bytes=10):
+    """A structurally valid revision projection for fence tests that do not need a render."""
+    operation = json.loads(job["operation"])
+    detail = operation["detail"]
+    behavior = {
+        "captions": "0 captions" if not detail["captions"]["present"] else "3 captions",
+        "cards": f"{detail['visuals']['cards']} cards",
+        "zooms": f"{detail['visuals']['zooms']} zooms",
+        "sfx": detail["sound"], "music": detail["music"], "aspect": "9:16",
+    }
+    data = synthetic_manifest(job, cut_sha=cut_sha, cut_bytes=cut_bytes)
+    data.update(behavior)
+    data["provenance"].update(behavior)
+    data["provenance"].update({
+        "interpreter_model": job["model"], "prompt_sha256": job["prompt_sha256"],
+        "decision_digest": job["decision_digest"], "parent": job["parent"],
+    })
+    data.update({
+        "parent": job["parent"], "target": job["target"],
+        "request_digest": job["request_digest"], "operation": job["operation"],
+        "decision_digest": job["decision_digest"], "model": job["model"],
+        "prompt_sha256": job["prompt_sha256"], "applied_operations": job["applied_operations"],
+        "detail": detail,
+    })
+    return data
 
 
 class EditsTests(unittest.TestCase):
@@ -136,6 +185,53 @@ class EditsTests(unittest.TestCase):
 
     def state(self):
         return self.edits.status(self.owner, self.project.id)
+
+    def use(self, decisions):
+        interpreter = FixtureInterpreter(decisions)
+        self.edits._interpreter = interpreter
+        return interpreter
+
+    def publish_preview(self, revision, *, guidance=None, **behavior):
+        """Seed one published 4.1 preview without a render, for revision-boundary tests."""
+        self.start(revision)
+        job = self.store.claim()
+        if guidance is not None:
+            job["guidance"] = json.dumps(guidance, sort_keys=True)
+            with self.parts.database.transaction() as connection:
+                connection.execute("UPDATE edit_jobs SET guidance = ? WHERE id = ?",
+                                   (job["guidance"], job["id"]))
+        cut_sha = hashlib.sha256(b"cut-bytes").hexdigest()
+        data = synthetic_manifest(job, cut_sha=cut_sha, cut_bytes=9)
+        data.update(behavior)
+        key = "9" * 64
+        data["artifact"] = {"bytes": 13, "sha256": hashlib.sha256(b"preview-bytes").hexdigest()}
+        data["verification"] = verification_receipt(job, cut_sha, data["plan_sha256"],
+                                                    data["artifact"])
+        with self.edits.videos.create(key) as stream:
+            stream.write(b"preview-bytes")
+        self.edits.videos.finalize(key)
+        published = {**data, "id": "d" * 32, "artifact": {**data["artifact"], "key": key}}
+        self.assertTrue(self.store.publish(job, published))
+        return published["id"]
+
+    def reset_preview(self):
+        self.edits.videos.remove("9" * 64)
+        with self.parts.database.transaction() as connection:
+            for table in ("edit_jobs", "edit_revisions", "edit_revision_turns"):
+                connection.execute(f"DELETE FROM {table} WHERE project_id = ?", (self.project.id,))
+            connection.execute(
+                "UPDATE projects SET stage = 'cut_review', edit_revision = NULL WHERE id = ?",
+                (self.project.id,))
+
+    def publish_revision(self, job, manifest, cut_sha):
+        artifact_bytes = b"revision-bytes"
+        artifact = {"bytes": len(artifact_bytes), "sha256": hashlib.sha256(artifact_bytes).hexdigest()}
+        data = {**manifest, "artifact": artifact,
+                "verification": verification_receipt(job, cut_sha, manifest["plan_sha256"], artifact)}
+        source = self.directory / "revision.mp4"
+        source.write_bytes(artifact_bytes)
+        self.assertTrue(self.edits.publish(job, data, source))
+        return self.state()["review"]
 
     # --------------------------------------------------------------- matrix rows
     @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
@@ -452,3 +548,343 @@ class EditsTests(unittest.TestCase):
             self.assertTrue(self.edits.publish(job, data, video))
         self.assertEqual(self.state()["stage"], STAGE_EDIT_REVIEW)
         self.assertIsNotNone(self.state()["review"])
+
+    # ----------------------------------------------------------- revision matrix
+    def test_interpreter_validates_only_closed_decisions(self):
+        valid = interpreted_action({"action": "sfx_off"})
+        self.assertEqual((valid.kind, valid.action), ("action", "sfx_off"))
+        self.assertEqual(len(valid.digest), 64)
+        self.assertEqual(interpreted_action({"clarify": "Which aspect?"}).kind, "clarify")
+        self.assertEqual(interpreted_action({"decline": "Not available."}).kind, "decline")
+        for bad in ({}, [], {"action": "change_voice"}, {"action": "sfx_off", "target": "sound"},
+                    {"clarify": ""}, {"decline": 5}, {"action": "sfx_off", "extra": 1}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(EditError) as caught:
+                    interpreted_action(bad)
+                self.assertEqual(caught.exception.code, "provider_decision_invalid")
+
+    def test_openai_interpreter_env_gates_and_decide_envelope(self):
+        env = {"KEMBAR_EDIT_INTERPRETER_PROVIDER": "openai",
+               "KEMBAR_EDIT_INTERPRETER_MODEL": "gpt-test",
+               "KEMBAR_EDIT_OPENAI_API_KEY": "sk-test-key"}
+        with patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(EditError) as caught:
+                OpenAIInterpreter.from_env()
+            self.assertEqual(caught.exception.code, "interpretation_unavailable")
+        with patch.dict(os.environ, {**env, "KEMBAR_EDIT_ALLOW_REVISION_EGRESS": "yes"}, clear=True):
+            provider = OpenAIInterpreter.from_env()
+        self.assertEqual(provider.model, "gpt-test")
+
+        def envelope(*, model="gpt-test", finish="stop", refusal=None,
+                     content=None):
+            return {"choices": [{"finish_reason": finish,
+                                 "message": {"content": json.dumps(content or {"action": "sfx_off"}),
+                                             "refusal": refusal}}], "model": model}
+
+        def transport(value, code=0):
+            return SimpleNamespace(returncode=code, stdout=json.dumps(value).encode())
+
+        with patch("hosted.edit_interpretation.subprocess.run",
+                   return_value=transport(envelope())):
+            self.assertEqual(provider.decide("matikan efek suara", {}, 5),
+                             ({"action": "sfx_off"}, "gpt-test"))
+        for bad in (envelope(refusal="no"), envelope(finish="length"), envelope(model="gpt-other")):
+            with self.subTest(bad=bad):
+                with patch("hosted.edit_interpretation.subprocess.run",
+                           return_value=transport(bad)):
+                    with self.assertRaises(EditError) as caught:
+                        provider.decide("matikan efek suara", {}, 5)
+                    self.assertEqual(caught.exception.code, "provider_decision_invalid")
+        with patch("hosted.edit_interpretation.subprocess.run", return_value=transport({}, code=2)):
+            with self.assertRaises(EditError) as caught:
+                provider.decide("matikan efek suara", {}, 5)
+            self.assertEqual(caught.exception.code, "provider_decision_invalid")
+
+    def test_consent_and_availability_refuse_before_any_egress(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision)
+        interpreter = self.use({"matikan efek suara": {"action": "sfx_off"}})
+        with self.assertRaises(EditError) as caught:
+            self.edits.revise(self.owner, self.project.id, preview, "matikan efek suara", False)
+        self.assertEqual(caught.exception.code, "revision_egress_not_consented")
+        self.edits._interpreter = None
+        with self.assertRaises(EditError) as caught:
+            self.edits.revise(self.owner, self.project.id, preview, "matikan efek suara", True)
+        self.assertEqual(caught.exception.code, "interpretation_unavailable")
+        self.assertEqual(interpreter.calls, [])
+        self.assertIsNone(self.store.claim())
+        self.assertEqual(self.state()["review"]["id"], preview)
+
+    def test_clarify_decline_and_invalid_decisions_change_nothing(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision)
+        self.use({
+            "make it better": {"clarify": "Which aspect should change?"},
+            "change the speaker's voice": {"decline": "I cannot change the speaker's voice."},
+            "captions and music": {"action": "sfx_off", "target": "sound"},
+        })
+        for text, code in (("make it better", "needs_clarification"),
+                           ("change the speaker's voice", "unsupported_revision"),
+                           ("captions and music", "provider_decision_invalid")):
+            with self.subTest(text=text):
+                with self.assertRaises(EditError) as caught:
+                    self.edits.revise(self.owner, self.project.id, preview, text, True)
+                self.assertEqual(caught.exception.code, code)
+                self.assertTrue(caught.exception.guidance)
+                self.assertEqual(self.state()["review"]["id"], preview)
+                self.assertIsNone(self.store.claim())
+        turns = self.state()["conversation"]
+        self.assertEqual([turn["kind"] for turn in turns], ["clarification", "decline"])
+        self.assertEqual(turns[0]["message"], "Which aspect should change?")
+        self.assertEqual(turns[0]["request"], "make it better")
+        self.assertEqual(turns[0]["model"], "fixture")
+        self.assertEqual(len(turns[0]["decision_digest"]), 64)
+
+    def test_no_change_records_a_turn_and_queues_nothing(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision, sfx="off")
+        self.use({"matikan efek suara": {"action": "sfx_off"}})
+        with self.assertRaises(EditError) as caught:
+            self.edits.revise(self.owner, self.project.id, preview, "matikan efek suara", True)
+        self.assertEqual(caught.exception.code, "no_change")
+        self.assertEqual([turn["kind"] for turn in self.state()["conversation"]], ["no_change"])
+        self.assertIsNone(self.store.claim())
+        self.assertEqual(self.state()["review"]["id"], preview)
+
+    def test_future_preference_hint_stays_project_local(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision, sfx="on")
+        original_pin = self.parts.projects.open(self.owner, self.project.id).style_pin
+        self.use({"make all my videos look like this": {"action": "caption_size_up"}})
+        self.edits.revise(self.owner, self.project.id, preview,
+                          "make all my videos look like this", True)
+        job = self.store.claim()
+        self.assertEqual(job["target"], "captions")
+        self.assertEqual(self.parts.projects.open(self.owner, self.project.id).style_pin, original_pin)
+        self.assertEqual(len(self.parts.style_catalog._entries), 1)
+        self.assertEqual(self.parts.store.snapshot(self.owner.account)["masters_consumed"], 0)
+
+    def test_supported_revision_replays_fences_and_publishes_a_parent_link(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision, sfx="on")
+        self.use({"matikan efek suara": {"action": "sfx_off"}})
+        first, replay = self.edits.revise(self.owner, self.project.id, preview,
+                                         "matikan efek suara", True)
+        self.assertFalse(replay)
+        self.assertEqual(self.edits.revise(self.owner, self.project.id, preview,
+                                           "matikan efek suara", True), (first, True))
+        status = self.state()
+        self.assertFalse(status["can_revise"])
+        self.assertEqual(status["review"]["id"], preview)
+        self.assertEqual([turn["kind"] for turn in status["conversation"]], ["revision"])
+        with self.assertRaises(EditError) as caught:
+            self.edits.revise(self.owner, self.project.id, "0" * 32, "matikan efek suara", True)
+        self.assertEqual(caught.exception.code, "stale_revision")
+        with self.assertRaises(ProjectError):
+            self.edits.revise(self.other, self.project.id, preview, "matikan efek suara", True)
+
+        job = self.store.claim()
+        self.assertEqual(job["parent"], preview)
+        self.assertEqual(job["target"], "sound")
+        self.assertEqual(job["decision_digest"], interpreted_action({"action": "sfx_off"}).digest)
+        self.assertEqual(job["model"], "fixture")
+        self.assertEqual(job["prompt_sha256"], PROMPT_SHA256)
+        valid = synthetic_revision_manifest(
+            job, cut_sha=hashlib.sha256(b"cut-bytes").hexdigest(), cut_bytes=9)
+        self.assertTrue(validate_manifest(job, valid))
+        for tampered in (
+                {**valid, "decision_digest": "0" * 64},
+                {**valid, "target": "music"},
+                {**valid, "detail": {**valid["detail"], "sound": "on"}},
+                {**valid, "binding": {**valid["binding"], "decision_digest": "0" * 64}},
+                {**valid, "provenance": {}}):
+            with self.subTest(tampered=tampered):
+                with self.assertRaises(EditError) as caught:
+                    self.edits.publish(job, tampered, Path("absent"))
+                self.assertEqual(caught.exception.code, "processing_failed")
+
+        artifact_bytes = b"new-preview-bytes"
+        artifact = {"bytes": len(artifact_bytes), "sha256": hashlib.sha256(artifact_bytes).hexdigest()}
+        cut_sha = hashlib.sha256(b"cut-bytes").hexdigest()
+        response = {**valid, "artifact": artifact,
+                    "verification": verification_receipt(job, cut_sha, valid["plan_sha256"], artifact)}
+        source = self.directory / "revision.mp4"
+        source.write_bytes(artifact_bytes)
+        self.assertTrue(self.edits.publish(job, response, source))
+        after = self.state()["review"]
+        self.assertNotEqual(after["id"], preview)
+        self.assertEqual(after["parent"], preview)
+        self.assertEqual(after["target"], "sound")
+        self.assertEqual(after["sfx"], "off")
+        self.assertEqual(after["model"], "fixture")
+        self.assertEqual(after["provenance"]["interpreter_model"], "fixture")
+        self.assertIsNone(after["approval"])
+        with self.parts.database.transaction() as connection:
+            self.assertEqual(connection.execute(
+                "SELECT parent FROM edit_revisions WHERE id = ?", (after["id"],)).fetchone()[0], preview)
+            self.assertEqual(connection.execute(
+                "SELECT count(*) FROM edit_revision_turns WHERE project_id = ?",
+                (self.project.id,)).fetchone()[0], 1)
+
+    def test_hidden_captions_and_empty_cards_refuse_before_queueing(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        hidden = self.publish_preview(revision, guidance={"captions": {"present": False}},
+                                      captions="0 captions")
+        self.use({"make the captions bigger": {"action": "caption_size_up"}})
+        with self.assertRaises(EditError) as caught:
+            self.edits.revise(self.owner, self.project.id, hidden,
+                              "make the captions bigger", True)
+        self.assertEqual(caught.exception.code, "unsupported_revision")
+        self.assertIsNone(self.store.claim())
+
+        self.reset_preview()
+        empty = self.publish_preview(revision, cards="0 cards")
+        self.use({"more cards": {"action": "cards_more"}})
+        with self.assertRaises(EditError) as caught:
+            self.edits.revise(self.owner, self.project.id, empty, "more cards", True)
+        self.assertEqual(caught.exception.code, "no_change")
+        self.assertIsNone(self.store.claim())
+
+    def test_every_supported_action_publishes_its_named_detail(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        base = {"captions": "3 captions", "cards": "2 cards", "zooms": "2 zooms",
+                "sfx": "off", "music": "on"}
+        cases = (
+            ("zoom_off", {"action": "zoom_off"}, ("zooms", 0), {}),
+            ("cards_fewer", {"action": "cards_fewer"}, ("cards", 1), {}),
+            ("captions_hide", {"action": "captions_hide"}, ("present", False), {}),
+            ("caption_words_down", {"action": "caption_words_down"}, ("words_per_caption", 2), {}),
+            ("music_off", {"action": "music_off"}, ("music", "off"), {}),
+            ("sfx_on", {"action": "sfx_on"}, ("sound", "on"), {}),
+        )
+        cut_sha = hashlib.sha256(b"cut-bytes").hexdigest()
+        for action, decision, (field, value), counters in cases:
+            with self.subTest(action=action):
+                self.reset_preview()
+                preview = self.publish_preview(revision, **base)
+                self.use({"request": decision})
+                self.assertFalse(self.edits.revise(self.owner, self.project.id, preview,
+                                                   "request", True)[1])
+                job = self.store.claim()
+                detail = json.loads(job["operation"])["detail"]
+                if action == "zoom_off":
+                    self.assertEqual(detail["visuals"]["zooms"], value)
+                elif action == "cards_fewer":
+                    self.assertEqual(detail["visuals"]["cards"], value)
+                elif action in ("captions_hide", "caption_words_down"):
+                    self.assertEqual(detail["captions"][field], value)
+                elif action == "music_off":
+                    self.assertEqual(detail["music"], value)
+                else:
+                    self.assertEqual(detail["sound"], value)
+                manifest = synthetic_revision_manifest(job, cut_sha=cut_sha, cut_bytes=9)
+                self.assertTrue(validate_manifest(job, manifest))
+                self.assertEqual(manifest["cards"], f"{detail['visuals']['cards']} cards")
+                self.assertEqual(manifest["zooms"], f"{detail['visuals']['zooms']} zooms")
+                self.assertEqual(manifest["sfx"], detail["sound"])
+                self.assertEqual(manifest["music"], detail["music"])
+                self.assertEqual(manifest["captions"] == "0 captions",
+                                 not detail["captions"]["present"])
+                for key, expected in counters.items():
+                    self.assertEqual(manifest[key], expected)
+                after = self.publish_revision(job, manifest, cut_sha)
+                self.assertEqual(after["parent"], preview)
+                self.assertEqual(after["target"], json.loads(job["operation"])["target"])
+                self.assertEqual(after["detail"], detail)
+                self.assertEqual(after["captions"], manifest["captions"])
+                self.assertEqual(after["cards"], manifest["cards"])
+                self.assertEqual(after["zooms"], manifest["zooms"])
+                self.assertEqual(after["sfx"], manifest["sfx"])
+                self.assertEqual(after["music"], manifest["music"])
+
+    def test_failed_and_expired_revision_jobs_keep_the_previous_preview(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(revision)
+        self.use({"matikan efek suara": {"action": "sfx_off"}})
+        self.edits.revise(self.owner, self.project.id, preview, "matikan efek suara", True)
+        self.assertTrue(EditWorker(self.edits, None).run_once())
+        status = self.state()
+        self.assertEqual(status["stage"], STAGE_EDIT_REVIEW)
+        self.assertTrue(status["can_revise"])
+        self.assertEqual(status["review"]["id"], preview)
+        self.assertIsNone(self.store.claim())
+
+        self.edits.revise(self.owner, self.project.id, preview, "matikan efek suara", True)
+        self.now += self.store.queue_seconds
+        status = self.state()
+        self.assertEqual(status["stage"], STAGE_EDIT_REVIEW)
+        self.assertTrue(status["can_revise"])
+        self.assertEqual(status["review"]["id"], preview)
+        self.assertIsNone(self.store.claim())
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+    def test_real_worker_revision_chain_carries_earlier_traits_forward(self):
+        revision = self.approved_cut(fixture_video(self.directory))
+        self.register_style()
+        self.start(revision)
+        self.assertTrue(EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
+        first = self.state()["review"]
+        self.assertIsNone(first["detail"])
+        original_pin = self.parts.projects.open(self.owner, self.project.id).style_pin
+        self.use({
+            "matikan efek suara": {"action": "sfx_off"},
+            "make the captions bigger": {"action": "caption_size_up"},
+        })
+        self.edits.revise(self.owner, self.project.id, first["id"],
+                          "matikan efek suara", True)
+        self.assertTrue(EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
+        second = self.state()["review"]
+        self.assertEqual(second["parent"], first["id"])
+        self.assertEqual(second["target"], "sound")
+        self.assertEqual(second["sfx"], "off")
+        self.assertEqual(second["detail"]["sound"], "off")
+
+        self.edits.revise(self.owner, self.project.id, second["id"],
+                          "make the captions bigger", True)
+        self.assertTrue(EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
+        third = self.state()["review"]
+        self.assertEqual(third["parent"], second["id"])
+        self.assertEqual(third["target"], "captions")
+        self.assertEqual(third["sfx"], "off")
+        self.assertEqual(third["detail"]["sound"], "off")
+        self.assertGreater(third["detail"]["captions"]["size_pct"],
+                           second["detail"]["captions"]["size_pct"])
+        for key in ("cards", "zooms", "music", "aspect"):
+            self.assertEqual(third[key], first[key], key)
+        with self.parts.database.transaction() as connection:
+            rows = connection.execute(
+                "SELECT id, parent FROM edit_revisions WHERE project_id = ? ORDER BY rowid",
+                (self.project.id,)).fetchall()
+        self.assertEqual([row["parent"] for row in rows], [None, first["id"], second["id"]])
+        project = self.parts.projects.open(self.owner, self.project.id)
+        self.assertEqual(project.edit_revision, third["id"])
+        self.assertEqual(project.style_pin, original_pin)
+        self.assertEqual(self.parts.store.snapshot(self.owner.account)["masters_consumed"], 0)
+        self.assertEqual(len(self.parts.style_catalog._entries), 1)
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+    def test_real_worker_hides_captions_without_changing_other_traits(self):
+        revision = self.approved_cut(fixture_video(self.directory))
+        self.register_style()
+        self.start(revision)
+        self.assertTrue(EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
+        first = self.state()["review"]
+        self.use({"hide captions": {"action": "captions_hide"}})
+        self.assertFalse(self.edits.revise(self.owner, self.project.id, first["id"],
+                                           "hide captions", True)[1])
+        self.assertTrue(EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
+        after = self.state()["review"]
+        self.assertEqual(after["parent"], first["id"])
+        self.assertEqual(after["target"], "captions")
+        self.assertEqual(after["captions"], "0 captions")
+        self.assertFalse(after["detail"]["captions"]["present"])
+        for key in ("cards", "zooms", "sfx", "music", "aspect"):
+            self.assertEqual(after[key], first[key], key)

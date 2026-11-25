@@ -1,0 +1,1516 @@
+diff --git a/_bmad-output/implementation-artifacts/spec-4-2-revise-visuals-and-audio-through-conversation.md b/_bmad-output/implementation-artifacts/spec-4-2-revise-visuals-and-audio-through-conversation.md
+new file mode 100644
+index 0000000..9b055e0
+--- /dev/null
++++ b/_bmad-output/implementation-artifacts/spec-4-2-revise-visuals-and-audio-through-conversation.md
+@@ -0,0 +1,126 @@
++---
++title: 'Revise Visuals and Audio Through Conversation'
++type: 'feature'
++created: '2026-11-25'
++status: 'in-progress'
++baseline_revision: 'bb40670bf65df566f254a281bee5c3d71815a894'
++review_loop_iteration: 0
++followup_review_recommended: false
++context: []
++warnings: [oversized]
++deferred: []
++---
++
++<intent-contract>
++
++## Intent
++
++**Problem:** A creator with a styled preview under review cannot ask for a change in everyday English or Indonesian. Story 4.1 deliberately bound free-text instructions to identity only and deferred interpretation, so the epic's promise of refining captions, visuals, music and sound through conversation has no hosted path yet.
++
++**Approach:** Add one bounded revision action on the current edit review: resolve a casual request into a typed, single-target operation, queue it against the exact visible revision, and reuse the pinned worker to publish a new immutable, parent-linked preview while the current one stays available until the new manifest verifies.
++
++## Boundaries & Constraints
++
++**Always:** A supported request must be specific, name exactly one target (`captions`, `visuals`, `music`, `sound`), and need no command syntax. English and Indonesian phrasing follow the existing `correction_for` precedent in `hosted/cuts.py:172-232`. Revision is allowed only on the current reviewable edit revision of an account-owned project, checked inside one transaction with no reusable token. Each published revision is immutable, parent-linked and bound to the same cut revision, style pin/guidance digests and engine identity; the previous preview stays labeled and visible until validated publication. Ambiguous, multi-target, unsupported, no-change, stale or unauthorized requests return a named, specific clarification or decline and change nothing. Applying a revision is project-local: the saved named style, master allowance, cut approval and learning state are unchanged, and `review.approval` remains `None` for Story 4.3. Engine scripts are read-only; the worker keeps isolated scratch/home and never reads a local profile, taste, presets or review server. No new LLM or transcript egress is introduced.
++
++**Never:** Never forward raw request text into a worker path, prompt or engine input. Never implicitly copy or replace unrelated traits (music, transitions, graphics, zooms) when only one aspect is named, and never treat a `style_reference` asset as output footage or audio. Never assume the local Claude-driven review round is a hosted chat service. Never consume the master allowance or write a saved style, and never edit migrations 001-005.
++
++## I/O & Edge-Case Matrix
++
++| Scenario | Input / State | Expected Output / Behavior | Error Handling |
++|----------|--------------|---------------------------|----------------|
++| Supported EN change | `edit_review`, current preview, "make the captions bigger" | New job, then new reviewable preview with only caption size changed; parent is the prior revision | None |
++| Supported ID change | `edit_review`, current preview, "matikan efek suara" | New preview with sound effects off; captions/cards/zooms/music unchanged | None |
++| Single aspect only | "only captions, please" while style has cards/music traits | Unrelated behavior counters and style pin unchanged | None |
++| Ambiguous or no target | "make it better" | No job, current preview unchanged | `ambiguous_revision` 422 with one-target guidance |
++| Two targets | "captions and music" | No job, no partial change | `ambiguous_revision` 422 naming the single-target rule |
++| Unsupported request | "change the speaker's voice" | No job, no style or media change | `unsupported_revision` 422 with specific reason |
++| No actual change | "hide captions" when already hidden | No job, preview unchanged | `no_change` 422 |
++| Stale / foreign revision | Supplied revision is not current, or project belongs to another account | No job, current preview unchanged | `stale_revision` 409 / `not_found` 404 |
++| Processing revision | Active revision job, previous preview visible | `can_revise` false, previous preview labeled, unsent input preserved | Replay notice on duplicate submission |
++| Failed / stale worker output | Expired lease, superseded cut, tampered manifest, deleted project | Prior preview remains the visible result; new result not accepted | Bounded retry, then named failure; creator can retry or rephrase |
++| Future preference hint | "make all my videos look like this" | Project revision applied; saved style and allowances untouched | Learning deferred to Epic 5 |
++
++</intent-contract>
++
++## Code Map
++
++- `hosted/cuts.py:172-232, 34-57` -- the bilingual, deterministic `correction_for` grammar, named refusals and HTTP mapping to mirror for edit requests; ambiguity guidance at `:48-50`. Do not import cut logic into edits.
++- `hosted/edit_requests.py` (new) -- closed resolver returning a typed operation dict or a named `EditError`; mirror `correction_for` scope/length validation and `_text` bounds (`cuts.py:98-100`), with no paths, media or engine calls.
++- `hosted/edits.py:23-41, 88-111, 122-226, 236-281, 305-417` -- contract/binding/digest, `StyleCatalog.resolve`, `snapshot_style`, `validate_manifest`, `_scope` and `request/status/publish/playback`; add `revise` beside `request` (`:309`) and extend validation to accept new parent/target fields **without invalidating stored 4.1 manifests**.
++- `hosted/edits.py:317-343` -- `Edits.status` review map; add `can_revise` and request guidance, keep `approval: None` at `:341` and preserve behavior keys `captions/cards/zooms/sfx/music/aspect` (`:333-338`) for target-isolation assertions.
++- `hosted/edits.py:44-66` -- `MESSAGES` and style recovery copy; add named refusal strings in plain English/Indonesian-friendly guidance.
++- `hosted/persistence/migrations/005_styled_previews.sql:1-35` -- existing `edit_jobs` / `edit_revisions` shape; add `006_edit_revisions.sql` additively (parent revision, target, request text/digest columns and a parent index). Never edit 001-005 (`001_initial.sql:3`).
++- `hosted/persistence/sqlite.py:51, 902-970, 978-1065` -- `SCHEMA_VERSION`, `SqliteEdits.request/status`, `_expire/claim/work_input/fail/publish`; extend replay equality with parent/target/request digests at `:919-923`, add `can_revise` beside `can_start` at `:960-968`, and insert parent columns while moving `projects.edit_revision` at `:1044-1065`. Reuse `Database.transaction` (`:101-127`) and `require_styling_approval` (`:766-776`).
++- `hosted/projects.py:21-24, 69-117, 157-172` -- stage constants, `StylePin`, `Project`, `_contents_digest`; revision advances `edit_revision` only, never the style pin or saved style.
++- `hosted/api/app.py:275-315, 88-97` -- `Application.cut`'s `corrections` action and named error mapping are the precedent for `Application.edit`'s `revise` action; `project_view` already carries `edit_revision`.
++- `hosted/api/http.py:46-57, 330-398` -- route regexes, exact `EDIT_BODY_FIELDS` key checks and POST dispatch; add `^/api/work/([0-9a-f]{32})/edit/revise$` with exact body `{revision, text}` and 202 queued / 200 replayed.
++- `hosted/edit_worker.py:53-74, 83-193, 196-242` -- `style_from_snapshot`, `Engine.run`, `Worker.run_once`; consume the validated operation, apply only the named target to the freshly built plan in scratch, then run `check.check_plan` before render. Read-only engine scripts; no local profile/taste/presets (`edit_worker.py:86-91, 132-137`).
++- `plugins/ai-editor/skills/style-edit/scripts/plan.py:2512-2689, 369-378, 3926-3936` -- caption/pacing inputs and the synthesised music-bed seam; `preview.py:100-188` `apply_overrides` and `edit.py:107-171` `public_rels/prepare_public` are library seams for closed plan-level changes. Reuse only; never modify.
++- `hosted/uploads.py:127-204` -- private object roots and opaque keys; a new revision gets a new artifact key in `edit-objects`, never the source or cut root.
++- `hosted/web/pages/project.html:50-79` -- `#edit-panel`, `#edit-stage-header`, `#edit-review`, `#edit-video`, `#edit-status`; add a labeled composer and clarification live region inside this panel, leaving the cut panel's note form (`:35-44`) intact.
++- `hosted/web/static/app.js:653-819` -- `startEditReview` `draw`/`refresh`/`submit` with generation guard, 2 s polling, previous-version labeling and change-only `live()` (`:677-684`); extend with a locked revision submit that preserves unsent text on failure and shows 422 guidance. No `innerHTML`.
++- `hosted/web/static/app.css:2-22, 143-152, 199-208, 258-282` -- tokens, textarea, status kinds and preview grid; extend in place, no second visual language.
++- `hosted/test_edits.py:32-138, 141-174, 421-454` -- fixtures for approved cut, registered style, real worker and provenance; add matrix rows and target-isolation assertions here.
++- `hosted/test_api.py:696-791`, `hosted/test_persistence.py:47-116`, `hosted/test_web.py:73-165` -- authenticated HTTP, reopen/version and source-inventory patterns; extend in place, so `tests/demos.sh:31` and `.github/workflows/check.yml:73` keep covering them.
++- `hosted/README.md:115-144`, `hosted/api/README.md:80-112` -- operator/route docs; state that revision is project-local, never an approval, never a style write or master render.
++
++## Tasks & Acceptance
++
++**Execution:**
++
++- `hosted/edit_requests.py` -- add a closed bilingual resolver mapping one specific request to a typed operation over `captions`, `visuals`, `music` or `sound`, with named `ambiguous_revision`, `unsupported_revision` and `no_change` errors and no side effects. Rationale: casual requests must be resolved before anything is queued, matching the cut-correction precedent.
++- `hosted/edits.py` -- extend the contract with parent revision, target and request-digest fields using backward-compatible validation, add refusal messages, implement `Edits.revise` reusing `_scope`, `StyleCatalog.resolve` and `snapshot_style`, and expose `can_revise` in `status`. Rationale: one trusted boundary for revision-bound commands and media.
++- `hosted/persistence/migrations/006_edit_revisions.sql` -- additively add parent/target/request columns to `edit_jobs` and `edit_revisions` plus a parent index; leave earlier migrations untouched. Rationale: immutable parent links and replay identity need durable state.
++- `hosted/persistence/sqlite.py` -- bump `SCHEMA_VERSION`, add a transactional revision request with parent/target-aware replay, `can_revise`, and publication that moves the current revision pointer without rewriting history. Rationale: serialize the race between a revision and cut publication/deletion.
++- `hosted/edit_worker.py` -- read the validated operation from job input, apply only the named target to the rebuilt plan via existing library seams, and publish only after `check.check_plan` passes. Rationale: reuse the engine without letting free text reach it or changing unrelated traits.
++- `hosted/api/app.py` -- add the `revise` action with authentication, scoping and named error mapping. Rationale: the hosted API is the outermost surface the workspace calls.
++- `hosted/api/http.py` -- add the revise route, exact `{revision, text}` body keys and POST dispatch with queued/replayed semantics. Rationale: strict payloads prevent unintended operations.
++- `hosted/web/pages/project.html` -- add a labeled multiline composer, help text and a clarification live region in the edit panel. Rationale: feedback stays adjacent to the visible revision.
++- `hosted/web/static/app.js` -- add locked revision submit, 422 guidance, replay notices, preserved unsent input and change-only announcements while reusing generation-guarded polling. Rationale: keep review state trustworthy across asynchronous work.
++- `hosted/web/static/app.css` -- extend existing tokens/status kinds for the composer and its clarification state. Rationale: legible, accessible layout across widths.
++- `hosted/test_edits.py` -- cover every matrix row with domain tests and at least one real-worker revision proving target isolation, parent linkage, unchanged cut/style and fenced failures. Rationale: the resolver and fences must be executed.
++- `hosted/test_api.py` -- cover authenticated revise requests, exact body keys, named error statuses, replay and media grants for the new revision. Rationale: pin the outer surface and boundaries.
++- `hosted/test_persistence.py` -- assert the new schema version, reopen durability, parent columns and the revision-versus-cut/deletion write orderings. Rationale: protect durable state and races.
++- `hosted/test_web.py` -- assert the composer's labels, live region and JS conventions in page source. Rationale: protect the review surface in normal CI.
++- `hosted/README.md` and `hosted/api/README.md` -- document the revise route, bounded language, named refusals and the no-style/no-approval/no-master boundary. Rationale: operators need the contract and recovery path.
++
++**Acceptance Criteria:**
++
++- Given a current styled preview under review, when a supported English or Indonesian request is submitted, then a new reviewable preview is published whose identity and parent link name the exact prior revision, cut revision and style version.
++- Given a request naming only one aspect, when the new preview is published, then its provenance shows the named trait changed and the unrelated behavior counters, style pin and saved named style remain unchanged.
++- Given an ambiguous, multi-target, unsupported or no-change request, when it is submitted, then a targeted clarification or specific decline is returned, no job is queued and the current preview remains available.
++- Given a revision job that fails or returns incomplete, stale, tampered or cross-account output, when it is reported, then the previous preview stays visible as the last confirmed version and the creator can retry or rephrase.
++- Given a successful revision, when the creator inspects allowances, saved styles and approval, then the master allowance, saved style and learning state are unchanged and the new revision carries no approval.
++- Given a revision is processing, when the workspace refreshes, then the previous preview is labeled as previous, `can_revise` is false and unsent request text is preserved.
++- Given keyboard, zoom or sound-off use, when the creator submits a revision, then the composer and clarification region have accessible names, status is text and announcements occur once per change.
++
++## Design Notes
++
++This proof of concept has no hosted chat service or LLM planner: Story 4.1 bound free-text instructions as identity only, and the cut workflow already interprets casual bilingual requests with a closed deterministic grammar (`cuts.correction_for`). Revisions therefore use the same bounded approach: a request that names one supported target resolves to a typed operation; everything else gets a named clarification or decline. This is a deliberate product boundary, not a disguised command syntax.
++
++Canonical supported phrasings (polite words and punctuation may vary; each maps to one typed operation):
++
++| Target | English examples | Indonesian examples |
++|--------|------------------|---------------------|
++| captions | "make the captions bigger", "hide captions", "fewer words per caption" | "perbesar teks", "sembunyikan teks", "kurangi kata per teks" |
++| visuals | "no zoom", "more visuals", "fewer cards" | "matikan zoom", "tambah kartu", "kurangi kartu" |
++| music | "add music", "no music" | "tambahkan musik", "matikan musik" |
++| sound | "no sound effects", "sound effects on" | "matikan efek suara", "nyalakan efek suara" |
++
++The worker applies the operation at two narrow seams only: caption and pacing traits go through a fresh pinned `style.json` snapshot (`edit_worker.style_from_snapshot`), while cards, zoom, music and sound effects are closed plan-level operations applied after `plan.build` and before `check.check_plan`. A music bed, if requested and supported, uses the engine's existing synthesised bed seam; if the worker cannot produce it, the named failure leaves the prior preview intact. No engine file is modified, and no local profile, taste, preset, credential or review-server state is read.
++
++New revision manifests extend the 4.1 contract while old manifests remain valid and reviewable. `projects.edit_revision` moves to the new id; the prior `edit_revisions` row is never rewritten, so a later Story 4.3 approval keyed to an exact revision is automatically no longer current after a further revision. Approval, learning and final rendering stay out of this story.
++
++## Verification
++
++**Commands:**
++
++- `python3 -m unittest -v hosted.test_edits hosted.test_persistence hosted.test_api hosted.test_web` -- expected: all tests pass, including the real-worker revision, transaction races and every matrix row.
++- `python3 tests/check_plugins.py` -- expected: repository checks pass.
++- `git diff --check` -- expected: no whitespace errors.
++
++**Manual checks (if no CLI):**
++
++- Run the hosted workspace with an approved cut and preview, submit "make the captions bigger" and "matikan efek suara" from the edit panel, and confirm each produces a distinct reviewable preview with the named change only.
++- Confirm an ambiguous request returns guidance, leaves the preview unchanged, and that the saved style, approval and master allowance are untouched.
+diff --git a/hosted/README.md b/hosted/README.md
+index ac2d92b..e2a04cb 100644
+--- a/hosted/README.md
++++ b/hosted/README.md
+@@ -143,6 +143,35 @@ domain, real-worker/FFmpeg, HTTP and source checks. `python3 -m hosted.edit_work
+ worker against the same state directory; its default renderer needs the installed cooked. renderer,
+ while the tests inject an FFmpeg renderer that produces a real playable 9:16 artifact.
+ 
++## Revising the preview through conversation (Story 4.2)
++
++A creator can ask for one change in plain English or Indonesian from the edit panel. The hosted
++resolver (`edit_requests.py`) is a closed, deterministic grammar: it accepts one specific aspect
++(`captions`, `visuals`, `music` or `sound`), resolves it to a typed operation, and refuses
++everything else by name. `ambiguous_revision` asks for one aspect, `unsupported_revision` explains
++what this proof of concept cannot do, and `no_change` reports a request that would not alter the
++current preview. There is no chat service, no LLM planner, no command syntax and no new transcript
++or prompt egress; raw request text is stored only as replay identity and is never given to a worker,
++a prompt or the engine.
++
++A revision is allowed only on the current, reviewable edit revision of an account-owned project,
++rechecked inside the same serialized transaction that queues the job. Caption and pacing changes go
++through a fresh pinned guidance snapshot; cards, zoom, music and sound effects are closed plan-level
++operations applied after `plan.build` and rechecked with `check.check_plan` before rendering. Only a
++complete manifest whose parent, target, request digest and trait detail match the job advances the
++project to the new revision. Each revision is immutable and parent-linked: `projects.edit_revision`
++moves to the new id, the prior `edit_revisions` row is never rewritten, and the previous preview
++stays visible and playable until the new one verifies. A failed, expired, tampered, superseded or
++cross-account result leaves the last confirmed preview as the visible result and the creator can
++retry or rephrase.
++
++Revision is **project-local**. It never writes a saved named style, never consumes or changes the
++master allowance, never changes the cut approval, never creates an edit approval or learning
++proposal (`review.approval` stays `null` for Story 4.3), and never reads a local profile, taste,
++preset or review server. The worker keeps isolated scratch/home, and engine scripts remain read-only.
++Preferences such as “make all my videos look like this” are applied to this preview only; learning is
++deferred to Epic 5.
++
+ ## What is here
+ 
+ `entitlements.py` is story 1.1: project capacity and master-render allowance as effective-dated,
+diff --git a/hosted/api/README.md b/hosted/api/README.md
+index 7682f50..b0db4c2 100644
+--- a/hosted/api/README.md
++++ b/hosted/api/README.md
+@@ -80,6 +80,7 @@ API (JSON, `no-store`):
+ | `GET /api/work/<id>/edit` | session | styling status, `can_start`, and the current review preview with cut/style identity, provenance and a short-lived `review.playback` grant |
+ | `POST /api/work/<id>/edit/start` | session, same origin | queue styling for the exact approved cut revision; JSON `{ "revision": "..." }`; repeated identical active requests replay the same job ID |
+ | `GET` or `HEAD /api/work/<id>/edit/<revision>/video?playback=<grant>` | owner session and matching grant | private 9:16 edit-preview MP4, supports a single byte range |
++| `POST /api/work/<id>/edit/revise` | session, same origin | queue one bounded change to the current preview; JSON `{ "revision": "...", "text": "..." }` |
+ 
+ | `POST /api/work/<id>/delete-preview` | session | project identity, contents digest, consequence text, signed token |
+ | `POST /api/work/<id>/delete` | session | `{contents, token}`; `deleted`, `stale_confirmation`, `delete_unavailable` |
+@@ -111,6 +112,23 @@ queued. An expired, foreign, wrong-revision or tampered media grant returns a ge
+ for expiry); no object key or path is disclosed. Styling never consumes the master allowance, writes
+ a saved style or creates an edit approval, learning action or final render.
+ 
++Revision submissions return `202` with `{ "job_id": "...", "outcome": "queued" }`, or `200` with
++`"outcome": "replayed"` for the same active intent against the same visible preview. `GET .../edit`
++adds `can_revise` and `revision_guidance`; while a revision is processing `can_revise` is false, the
++previous preview stays visible as "Previous preview", and unsent request text is preserved by the
++workspace. New manifests add `parent`, `target`, `request_digest` and a closed trait `detail`; all
++earlier 4.1 manifests remain valid and reviewable.
++
++The language is deliberately bounded. One request must name exactly one aspect: `captions`,
++`visuals`, `music` or `sound`, in casual English or Indonesian (for example "make the captions
++bigger", "matikan zoom", "add music" or "matikan efek suara"). Two aspects or no named aspect return
++`ambiguous_revision` (422) with one-target guidance; an ask outside that set returns
++`unsupported_revision` (422) with a specific reason; an ask that would not change the visible preview
++returns `no_change` (422). None of these queues a job or changes the preview. A stale, foreign or
++non-reviewable revision returns `stale_revision` (409) or `404`. Raw request text is never forwarded
++to the worker or engine, and a revision never writes a saved style, consumes the master allowance,
++creates an approval or learning state, or starts a final render.
++
+ Errors are `{"error": "<code>", "message": "...", "guidance": "..."}` with a truthful status. A
+ request without the exact `Origin`, without `Content-Type: application/json`, or over 16 KiB is
+ refused before any operation. `POST` is the only mutating method; unknown routes are `404`.
+diff --git a/hosted/api/app.py b/hosted/api/app.py
+index f217de6..a1263a6 100644
+--- a/hosted/api/app.py
++++ b/hosted/api/app.py
+@@ -297,13 +297,18 @@ class Application:
+                       "unrestorable_span": 422, "cut_not_allowed": 403}.get(error.code, 409)
+             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
+ 
+-    def edit(self, principal, project_id, action, *, revision=None, playback=None):
++    def edit(self, principal, project_id, action, *, revision=None, text=None, playback=None):
+         self._require(principal)
+         try:
+             if action == "status":
+                 return self.parts.edits.status(principal, project_id)
+             if action == "video":
+                 return self.parts.edits.playback(principal, project_id, revision, playback)
++            if action == "revise" and (not isinstance(revision, str) or not isinstance(text, str)):
++                raise EditError("ambiguous_revision")
++            if action == "revise":
++                job_id, replayed = self.parts.edits.revise(principal, project_id, revision, text)
++                return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
+             if action != "start":
+                 raise ApiError(400, "invalid_request", "Unknown edit action.")
+             job_id, replayed = self.parts.edits.request(principal, project_id, revision)
+@@ -311,7 +316,9 @@ class Application:
+         except ProjectError:
+             raise ApiError(404, "not_found", "This edit preview is not available.") from None
+         except EditError as error:
+-            status = {"not_found": 404, "playback_expired": 410, "edit_not_allowed": 403}.get(error.code, 409)
++            status = {"not_found": 404, "playback_expired": 410, "edit_not_allowed": 403,
++                      "ambiguous_revision": 422, "unsupported_revision": 422, "no_change": 422}.get(
++                          error.code, 409)
+             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
+ 
+     def delete_preview(self, principal, project_id):
+diff --git a/hosted/api/http.py b/hosted/api/http.py
+index d9379ed..0bb1ed2 100644
+--- a/hosted/api/http.py
++++ b/hosted/api/http.py
+@@ -53,8 +53,9 @@ CUT_BODY_FIELDS = {"start": set(), "corrections": {"revision", "text"},
+                    "approve": {"revision"}, "styling-eligibility": {"revision"}}
+ EDIT_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/edit$")
+ EDIT_START = re.compile(r"^/api/work/([0-9a-f]{32})/edit/start$")
++EDIT_REVISE = re.compile(r"^/api/work/([0-9a-f]{32})/edit/revise$")
+ EDIT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/video$")
+-EDIT_BODY_FIELDS = {"start": {"revision"}}
++EDIT_BODY_FIELDS = {"start": {"revision"}, "revise": {"revision", "text"}}
+ 
+ 
+ class Refused(Exception):
+@@ -374,6 +375,15 @@ class Handler(BaseHTTPRequestHandler):
+                 status = 202 if answer["outcome"] == "queued" else 200
+                 self._json(status, answer)
+                 return
++            if match := EDIT_REVISE.fullmatch(path):
++                principal = self._require_principal()
++                if set(payload) != EDIT_BODY_FIELDS["revise"]:
++                    raise Refused(400, "invalid_request", "Send only the revision and the request text.")
++                answer = self.app.edit(principal, match[1], "revise",
++                                       revision=payload.get("revision"), text=payload.get("text"))
++                status = 202 if answer["outcome"] == "queued" else 200
++                self._json(status, answer)
++                return
+             match = DELETE_PREVIEW.match(path)
+             if match:
+                 principal = self._require_principal()
+diff --git a/hosted/edit_requests.py b/hosted/edit_requests.py
+new file mode 100644
+index 0000000..456d174
+--- /dev/null
++++ b/hosted/edit_requests.py
+@@ -0,0 +1,253 @@
++"""Closed, bilingual resolver for edit-preview revision requests.
++
++This is a deterministic grammar, not an LLM planner and not a command syntax. It resolves one
++casual English or Indonesian request against the visible preview into a typed operation over a
++single target (captions, visuals, music or sound). It performs no I/O, reads no paths, media or
++engine code and has no side effects: every refusal is a named EditError so the caller can answer
++with specific guidance without queueing a job.
++
++The operation is deliberately small: a target, a closed action, the expected detail of the next
++preview and, for caption changes, the full replacement guidance snapshot. The trusted dispatch
++snapshots that guidance into the job; raw request text never reaches a worker.
++"""
++from __future__ import annotations
++
++import copy
++import re
++
++from .edits import EditError
++
++MAX_REQUEST_CHARS = 200
++TARGETS = frozenset(("captions", "visuals", "music", "sound"))
++
++# One target per request. Keyword sets deliberately omit bare "suara" (voice vs. sound effect)
++# and use the unambiguous Indonesian "efek suara" for the sound target.
++_TARGET_WORDS = {
++    "captions": ("caption", "captions", "subtitle", "subtitles", "teks", "text"),
++    "visuals": ("zoom", "zooms", "card", "cards", "kartu", "visual", "visuals", "graphic", "grafis"),
++    "music": ("music", "musik", "lagu", "music bed"),
++    "sound": ("sound effect", "sound effects", "sfx", "efek suara"),
++}
++
++# Naming these asks for something the proof of concept cannot honestly produce. They get a
++# specific decline rather than a generic "try again" clarification.
++_UNSUPPORTED = (
++    (("voice", "speaker's voice", "suaranya", "pembicara"), "Changing the speaker's voice is not available."),
++    (("accent", "aksen"), "Changing the speaker's accent is not available."),
++    (("language", "bahasa"), "Changing the spoken language is not available."),
++    (("transition", "transitions", "transisi"), "Changing transitions is not available."),
++    (("color", "colour", "warna"), "Changing colours is not available."),
++    (("logo",), "Changing logos is not available."),
++    (("font",), "Changing the font is not available."),
++    (("speed", "tempo", "kecepatan"), "Changing playback speed is not available."),
++)
++
++
++def _text(value, limit=MAX_REQUEST_CHARS):
++    return (type(value) is str and 0 < len(value.strip()) <= limit
++            and all(ord(c) >= 32 and not 0xD800 <= ord(c) <= 0xDFFF for c in value))
++
++
++def _normalize(text):
++    value = " ".join(text.strip().casefold().split())
++    value = value.strip(".,!?;:…\"' ")
++    # Polite words do not change the request; only the single named aspect does.
++    for prefix in ("please ", "kindly ", "could you ", "would you ", "tolong ", "mohon ", "bisa ",
++                   "only ", "hanya "):
++        if value.startswith(prefix):
++            value = value[len(prefix):]
++            break
++    # A wish that this look applied everywhere stays a project-local change: the proof of concept
++    # has no learning or saved preference, and that part of the sentence is never forwarded.
++    changed = True
++    while changed:
++        changed = False
++        for suffix in (" please", " tolong", " mohon", " for all my videos",
++                       " untuk semua video saya", " di semua video saya"):
++            if value.endswith(suffix):
++                value = value[:-len(suffix)]
++                changed = True
++    return value.strip(".,!?;:…\"' ")
++
++
++def _targets(value):
++    found = []
++    for target, words in _TARGET_WORDS.items():
++        if any(re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", value) for word in words):
++            found.append(target)
++    return found
++
++
++def _unsupported(value):
++    for words, reason in _UNSUPPORTED:
++        if any(re.search(r"(?<![a-z])" + re.escape(word) + r"(?![a-z])", value) for word in words):
++            return reason
++    return None
++
++
++def detail_from_manifest(manifest, guidance=None):
++    """A closed description of the preview's effective traits, from trusted snapshot data.
++
++    The behavior strings are the published counters; caption size and word count come from the
++    snapshotted guidance so they can be compared across a caption revision.
++    """
++    def count(key):
++        text = str((manifest or {}).get(key, ""))
++        match = re.match(r"\s*(\d+)", text)
++        return int(match.group(1)) if match else 0
++
++    def state(key):
++        return "on" if str((manifest or {}).get(key, "off")).strip().casefold() == "on" else "off"
++
++    cap = {}
++    if isinstance(guidance, dict) and isinstance(guidance.get("captions"), dict):
++        cap = guidance["captions"]
++    return {
++        "captions": {
++            "present": bool(cap.get("present", True)),
++            "size_pct": cap.get("size_pct") if isinstance(cap.get("size_pct"), (int, float)) else None,
++            "words_per_caption": cap.get("words_per_caption") if type(cap.get("words_per_caption")) is int else None,
++        },
++        "visuals": {"zooms": count("zooms"), "cards": count("cards")},
++        "music": state("music"),
++        "sound": state("sfx"),
++    }
++
++
++def revision_detail(plan):
++    """The same closed description computed from a freshly built plan (no engine calls)."""
++    cap = ((plan or {}).get("captions") or {}).get("style") or {}
++    return {
++        "captions": {
++            "present": bool(cap.get("present", True)),
++            "size_pct": cap.get("size_pct") if isinstance(cap.get("size_pct"), (int, float)) else None,
++            "words_per_caption": cap.get("words_per_caption") if type(cap.get("words_per_caption")) is int else None,
++        },
++        "visuals": {"zooms": len((plan or {}).get("zooms") or []), "cards": len((plan or {}).get("cards") or [])},
++        "music": "on" if (plan or {}).get("music") else "off",
++        "sound": "on" if (plan or {}).get("sfx") else "off",
++    }
++
++
++def _phrase(value, patterns):
++    """Return the action whose closed pattern matches, else None."""
++    for action, pattern in patterns:
++        if re.fullmatch(pattern, value):
++            return action
++    return None
++
++
++_PATTERNS = {
++    "captions": (
++        ("caption_size_up", r"(?:make|show|render|use|with)?\s*(?:the\s+)?(?:captions?|subtitles?|teks)\s+"
++                            r"(?:bigger|larger)|(?:bigger|larger)\s+(?:captions?|subtitles?|teks)|"
++                            r"perbesar\s+(?:teks|subtitle)|teks\s+lebih\s+besar"),
++        ("captions_hide", r"(?:hide|remove|no|without|turn\s+off)\s+(?:the\s+)?(?:captions?|subtitles?|teks)|"
++                          r"(?:captions?|subtitles?|teks)\s+(?:off|hidden)|"
++                          r"sembunyikan\s+teks|matikan\s+teks|tanpa\s+teks"),
++        ("caption_words_down", r"fewer\s+words\s+per\s+caption|shorter\s+captions?|"
++                               r"kurangi\s+kata\s+per\s+teks|teks\s+lebih\s+pendek"),
++    ),
++    "visuals": (
++        ("zoom_off", r"no\s+zoom|(?:turn|switch)\s+zoom\s+off|zoom\s+off|matikan\s+zoom|tanpa\s+zoom"),
++        ("cards_more", r"more\s+(?:visuals|cards)|add\s+(?:more\s+)?cards|"
++                       r"tambah(?:kan)?\s+(?:kartu|visual)|lebih\s+banyak\s+kartu"),
++        ("cards_fewer", r"fewer\s+cards|less\s+cards|remove\s+(?:some\s+)?cards|"
++                        r"kurangi\s+kartu|lebih\s+sedikit\s+kartu"),
++    ),
++    "music": (
++        ("music_on", r"add\s+music|(?:turn|switch)\s+music\s+on|music\s+on|with\s+music|"
++                     r"tambah(?:kan)?\s+musik|nyalakan\s+musik|musik\s+(?:on|nyala)"),
++        ("music_off", r"no\s+music|(?:turn|switch)\s+music\s+off|music\s+off|without\s+music|"
++                      r"matikan\s+musik|tanpa\s+musik"),
++    ),
++    "sound": (
++        ("sfx_off", r"no\s+sound\s+effects|(?:turn|switch)\s+(?:the\s+)?sound\s+effects?\s+off|"
++                    r"sound\s+effects?\s+off|matikan\s+efek\s+suara|efek\s+suara\s+mati|tanpa\s+efek\s+suara"),
++        ("sfx_on", r"sound\s+effects?\s+on|add\s+sound\s+effects|(?:turn|switch)\s+(?:the\s+)?sound\s+effects?\s+on|"
++                   r"nyalakan\s+efek\s+suara|efek\s+suara\s+on"),
++    ),
++}
++
++_CAPTION_STATE = {
++    "caption_size_up": "bigger", "captions_hide": "hidden", "caption_words_down": "fewer words",
++}
++_VISUAL_STATE = {"zoom_off": "off", "cards_more": "more cards", "cards_fewer": "fewer cards"}
++
++
++def revision_for(request, parent):
++    """Resolve one request into a typed operation, or raise a named EditError."""
++    if not _text(request) or not isinstance(parent, dict) or not parent:
++        raise EditError("ambiguous_revision")
++    value = _normalize(request)
++    if not value:
++        raise EditError("ambiguous_revision")
++    targets = _targets(value)
++    if len(targets) > 1:
++        raise EditError("ambiguous_revision",
++                        detail="Two aspects were named.",
++                        guidance="Ask about one aspect at a time: captions, visuals, music or sound.")
++    if not targets:
++        reason = _unsupported(value)
++        if reason:
++            raise EditError("unsupported_revision", detail=reason,
++                            guidance="Ask only about captions, visuals, music or sound effects.")
++        raise EditError("ambiguous_revision",
++                        detail="No aspect was named.",
++                        guidance="Name one aspect: captions, visuals, music or sound effects.")
++
++    target = targets[0]
++    action = _phrase(value, _PATTERNS[target])
++    if action is None:
++        raise EditError("unsupported_revision",
++                        detail=f"That {target} change is not available.",
++                        guidance="Try one of the suggested requests for this aspect.")
++    detail = parent.get("revision_detail") or detail_from_manifest(parent, parent.get("_guidance"))
++    detail = copy.deepcopy(detail)
++    expected = copy.deepcopy(detail)
++    guidance = None
++
++    if target == "captions":
++        cap = copy.deepcopy(parent.get("_guidance") or {})
++        current = cap.get("captions") if isinstance(cap.get("captions"), dict) else {}
++        if action == "caption_size_up":
++            size = current.get("size_pct")
++            new_size = min(100, max(1, round(size * 1.5))) if isinstance(size, (int, float)) else 8.0
++            if new_size == size:
++                new_size = min(100, size + 1)
++            cap["captions"] = {**current, "size_pct": new_size}
++            expected["captions"]["size_pct"] = new_size
++        elif action == "captions_hide":
++            cap["captions"] = {"present": False}
++            expected["captions"] = {"present": False, "size_pct": None, "words_per_caption": None}
++        else:
++            words = current.get("words_per_caption")
++            new_words = max(1, words - 1) if type(words) is int else 2
++            if new_words == words:
++                raise EditError("no_change")
++            cap["captions"] = {**current, "words_per_caption": new_words}
++            expected["captions"]["words_per_caption"] = new_words
++        guidance = cap
++
++    elif target == "visuals":
++        if action == "zoom_off":
++            expected["visuals"]["zooms"] = 0
++        elif action == "cards_fewer":
++            if detail["visuals"]["cards"] <= 0:
++                raise EditError("no_change")
++            expected["visuals"]["cards"] = detail["visuals"]["cards"] - 1
++        else:
++            expected["visuals"]["cards"] = detail["visuals"]["cards"] + 1
++
++    elif target == "music":
++        expected["music"] = "on" if action == "music_on" else "off"
++
++    else:
++        expected["sound"] = "on" if action == "sfx_on" else "off"
++
++    if expected == detail:
++        raise EditError("no_change")
++    state = (_CAPTION_STATE.get(action) or _VISUAL_STATE.get(action)
++             or ("on" if action in ("music_on", "sfx_on") else "off"))
++    return {"target": target, "action": action, "state": state, "detail": expected,
++            "guidance": guidance}
+diff --git a/hosted/edit_worker.py b/hosted/edit_worker.py
+index bb83025..f08ad19 100644
+--- a/hosted/edit_worker.py
++++ b/hosted/edit_worker.py
+@@ -20,6 +20,7 @@ from .config import Config, ConfigError
+ from .cut_worker import dump, file_digest, tree_digest
+ from .cuts import media_duration
+ from .edits import EditError, binding, guidance_dict, verification_receipt
++from .edit_requests import revision_detail
+ from .uploads import MAX_BYTES
+ 
+ PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "ai-editor"
+@@ -74,13 +75,56 @@ def style_from_snapshot(snapshot):
+     return presets.apply(style, {})
+ 
+ 
++def apply_operation(plan, operation, directory):
++    """Apply one closed, validated plan-level operation. Never sees request text or identity.
++
++    Caption and pacing traits are already carried by the fresh pinned style snapshot; the plan
++    tweaks below cover only cards, zoom, music and sound effects, then check.py re-validates the
++    whole plan. An operation that cannot be honoured fails by name and leaves the prior preview.
++    """
++    if not operation:
++        return
++    action = operation["action"]
++    if action in ("caption_size_up", "caption_words_down"):
++        return  # already applied through the fresh pinned guidance snapshot
++    if action == "captions_hide":
++        plan["captions"]["chunks"] = []
++    elif action == "zoom_off":
++        plan["zooms"] = []
++    elif action == "cards_fewer":
++        if not plan["cards"]:
++            raise EditError("processing_failed")
++        plan["cards"] = plan["cards"][:-1]
++    elif action == "cards_more":
++        if not plan["cards"]:
++            raise EditError("processing_failed")
++        plan["cards"] = [*plan["cards"], dict(plan["cards"][-1])]
++    elif action == "music_on":
++        import sfx
++        try:
++            sfx.music(Path(directory))
++        except Exception:
++            raise EditError("processing_failed") from None
++        plan["music"] = {"src": ".sfx/music.wav"}
++    elif action == "music_off":
++        plan.pop("music", None)
++    elif action == "sfx_off":
++        plan["sfx"] = []
++    elif action == "sfx_on":
++        import sfx
++        import plan as plan_module
++        plan["sfx"] = plan_module.place_sfx(plan, [], sfx.kit(Path(directory)))
++    else:
++        raise EditError("processing_failed")
++
++
+ class Engine:
+     """Runs plan -> check -> render inside one scratch directory with a worker-local home."""
+ 
+     def __init__(self, *, renderer=None):
+         self.renderer = renderer  # Library-only fixture injection, never selected by CLI.
+ 
+-    def run(self, job, cut_path, cut_manifest, snapshot, directory, budget):
++    def run(self, job, cut_path, cut_manifest, snapshot, directory, budget, operation=None):
+         directory = Path(directory)
+         deadline = monotonic() + budget
+         env = {
+@@ -139,6 +183,7 @@ class Engine:
+         import check
+         meta = plan.probe(cut)
+         plan_data = plan.build(style, words, meta, aspect="9:16", edit_dir=str(directory))
++        apply_operation(plan_data, operation, directory)
+         dump(directory / "plan.json", plan_data)
+         findings = check.check_plan(plan_data, cuts=(), edit=str(directory))
+         if any(f.get("level") == "FAIL" for f in findings):
+@@ -190,6 +235,10 @@ class Engine:
+             "verification": verification_receipt(job, cut_sha, plan_sha, artifact),
+             "artifact": artifact, **behavior,
+         }
++        if operation:
++            data.update({"parent": job["parent"], "target": job["target"],
++                         "request_digest": job["request_digest"],
++                         "detail": revision_detail(plan_data)})
+         return data, video
+ 
+ 
+@@ -215,10 +264,12 @@ class Worker:
+                         "guidance_digest": job["guidance_digest"],
+                         "instructions_digest": job["instructions_digest"]}
+             cut_manifest = json.loads(job["cut_manifest"])
++            operation = json.loads(job["operation"]) if job["operation"] else None
+             with self.edits.workspace() as temp:
+                 budget = max(0, job["expires"] - self.edits.store.clock()
+                              - min(20, self.edits.store.lease_seconds / 4))
+-                data, video = self.engine.run(job, cut_path, cut_manifest, snapshot, Path(temp), budget)
++                data, video = self.engine.run(job, cut_path, cut_manifest, snapshot, Path(temp), budget,
++                                              operation)
+                 if not self.edits.publish(job, data, video):
+                     raise EditError("processing_failed")
+         except EditError as error:
+diff --git a/hosted/edits.py b/hosted/edits.py
+index 4fe7bf9..5a4694f 100644
+--- a/hosted/edits.py
++++ b/hosted/edits.py
+@@ -27,6 +27,9 @@ KEY = re.compile(r"[0-9a-f]{64}")
+ TEXT = re.compile(r"[^\x00-\x1f]+")
+ JOB_FIELDS = ("id", "project_id", "account", "program", "cut_revision", "style_pin",
+               "guidance_digest", "instructions_digest", "attempt", "lease")
++# Optional revision identity. Initial 4.1 jobs carry NULL for all three, so their binding is
++# byte-for-byte the original one and stored manifests remain valid.
++REVISION_FIELDS = ("parent", "target", "request_digest")
+ PROVENANCE = frozenset((
+     "engine_commit", "engine_sha256", "dependency_lock_sha256", "runtime", "ffmpeg", "ffprobe",
+     "renderer", "aspect", "captions", "cards", "zooms", "sfx", "music", "style_id", "style_version",
+@@ -39,7 +42,14 @@ MANIFEST_FIELDS = frozenset((
+     "guidance_digest", "instructions_digest", "video_s", "provenance", "verification", "artifact",
+     "captions", "cards", "zooms", "sfx", "music", "aspect",
+ ))
++# Revision manifests add immutable parent/target/request identity and the closed trait detail.
++REVISION_MANIFEST_FIELDS = frozenset(("parent", "target", "request_digest", "detail"))
++BEHAVIOR_KEYS = ("captions", "cards", "zooms", "sfx", "music")
+ PLAYBACK_SECONDS = 600
++REVISION_GUIDANCE = (
++    "Ask for one change in plain English or Indonesian, for example: make the captions bigger, "
++    "hide captions, no zoom, more cards, add music, no music, or matikan efek suara."
++)
+ 
+ MESSAGES = {
+     "not_found": "This edit preview is not available.",
+@@ -59,6 +69,9 @@ MESSAGES = {
+     "lease_expired": "The styling attempt expired and is being retried.",
+     "processing_failed": "The styled preview could not be rendered or verified. No new preview was published.",
+     "attempts_exhausted": "Styling did not finish. Try again.",
++    "ambiguous_revision": "Name one aspect to change: captions, visuals, music or sound effects.",
++    "unsupported_revision": "That change is not available for this preview.",
++    "no_change": "That request would not change the current preview.",
+ }
+ 
+ # Named refusals that tell the creator whether to select or approve the named style.
+@@ -86,9 +99,16 @@ STYLE_GUIDANCE = {
+ 
+ 
+ def binding(job):
+-    """Immutable identity of one attempt. A worker result bound to anything else is refused."""
+-    return {"version": CONTRACT, "operation": "styled_preview",
+-            **{key: job[key] for key in JOB_FIELDS}}
++    """Immutable identity of one attempt. A worker result bound to anything else is refused.
++
++    Initial styling keeps the original identity so stored 4.1 manifests stay reviewable. Revision
++    attempts add their parent, target and request digest, which also separates their operation.
++    """
++    out = {"version": CONTRACT, "operation": "revision" if job.get("parent") else "styled_preview",
++           **{key: job[key] for key in JOB_FIELDS}}
++    if job.get("parent") is not None:
++        out.update({key: job[key] for key in REVISION_FIELDS})
++    return out
+ 
+ 
+ def file_digest(path):
+@@ -235,7 +255,9 @@ class _Pin:
+ 
+ def validate_manifest(job, data):
+     """Validate every field of a worker result. Never trust a worker's view of identity."""
+-    if type(data) is not dict or set(data) != MANIFEST_FIELDS:
++    revision = job.get("parent") is not None
++    expected = MANIFEST_FIELDS | REVISION_MANIFEST_FIELDS if revision else MANIFEST_FIELDS
++    if type(data) is not dict or set(data) != expected:
+         raise EditError("processing_failed")
+     if data["binding"] != binding(job) or data["cut_revision"] != job["cut_revision"]:
+         raise EditError("processing_failed")
+@@ -278,6 +300,26 @@ def validate_manifest(job, data):
+         raise EditError("processing_failed")
+     if not style_pin or type(data["captions"]) is not str:
+         raise EditError("processing_failed")
++    if revision:
++        if (data["parent"] != job["parent"] or data["target"] != job["target"]
++                or data["request_digest"] != job["request_digest"]
++                or not ID.fullmatch(data["parent"]) or data["target"] not in
++                ("captions", "visuals", "music", "sound")):
++            raise EditError("processing_failed")
++        operation = json.loads(job["operation"])
++        detail = data["detail"]
++        if (not isinstance(detail, dict) or set(detail) != {"captions", "visuals", "music", "sound"}
++                or detail != operation["detail"]):
++            raise EditError("processing_failed")
++        # The published behavior counters must agree with the detail the operation promised.
++        cap = detail["captions"]
++        caption_count = 0 if not cap["present"] else None
++        if (data["cards"] != f"{detail['visuals']['cards']} cards"
++                or data["zooms"] != f"{detail['visuals']['zooms']} zooms"
++                or data["music"] != detail["music"] or data["sfx"] != detail["sound"]
++                or (caption_count == 0 and data["captions"] != "0 captions")
++                or (caption_count is None and data["captions"] == "0 captions")):
++            raise EditError("processing_failed")
+     return True
+ 
+ 
+@@ -314,13 +356,25 @@ class Edits:
+             raise EditError("stale_revision")
+         return self.store.request(scope, revision, self._styles.resolve, self._cut_media)
+ 
++    def revise(self, principal, project_id, revision, text):
++        """Resolve one casual request, then queue it against the exact visible preview."""
++        scope = self._scope(principal, project_id)
++        if not self.admission.evaluate(principal).allowed:
++            raise EditError("edit_not_allowed")
++        if not isinstance(revision, str) or not ID.fullmatch(revision):
++            raise EditError("stale_revision")
++        from .edit_requests import revision_for
++        return self.store.revise(scope, revision, text, revision_for)
++
+     def status(self, principal, project_id):
+         scope = self._scope(principal, project_id)
+-        manifest, job, stage, can_start, current_cut = self.store.status(scope)
++        manifest, job, stage, can_start, can_revise, current_cut = self.store.status(scope)
+         busy = bool(job and job["state"] in ("queued", "running"))
+         return {
+             "stage": stage,
+             "can_start": can_start,
++            "can_revise": can_revise,
++            "revision_guidance": REVISION_GUIDANCE,
+             "state": "no_change" if job and job["error"] == "no_change" else job["state"] if job else "idle",
+             "error": MESSAGES.get(job["error"]) if job and job["state"] == "failed" and job["error"] in MESSAGES else None,
+             "review": None if manifest is None else {
+@@ -336,6 +390,9 @@ class Edits:
+                 "sfx": manifest["sfx"],
+                 "music": manifest["music"],
+                 "aspect": manifest["aspect"],
++                "parent": manifest.get("parent"),
++                "target": manifest.get("target"),
++                "detail": manifest.get("detail"),
+                 "playback": self._playback_grant(scope, manifest["id"]),
+                 "stale": manifest["cut_revision"] != current_cut,
+                 "approval": None,  # Story 4.3 owns approval; a preview is never an approval.
+diff --git a/hosted/persistence/migrations/006_edit_revisions.sql b/hosted/persistence/migrations/006_edit_revisions.sql
+new file mode 100644
+index 0000000..02af79e
+--- /dev/null
++++ b/hosted/persistence/migrations/006_edit_revisions.sql
+@@ -0,0 +1,16 @@
++-- Additive parent-linked edit revisions. Initial 4.1 rows keep NULL in every new column, so their
++-- stored manifests and bindings stay valid. A revision names the exact prior preview, the single
++-- aspect it changes, and a content-addressed identity for replay; raw request text is identity
++-- only and is never handed to the worker or engine.
++ALTER TABLE edit_jobs ADD COLUMN parent TEXT;
++ALTER TABLE edit_jobs ADD COLUMN target TEXT;
++ALTER TABLE edit_jobs ADD COLUMN request TEXT;
++ALTER TABLE edit_jobs ADD COLUMN request_digest TEXT;
++ALTER TABLE edit_jobs ADD COLUMN operation TEXT;
++
++ALTER TABLE edit_revisions ADD COLUMN parent TEXT;
++ALTER TABLE edit_revisions ADD COLUMN target TEXT;
++ALTER TABLE edit_revisions ADD COLUMN request_digest TEXT;
++ALTER TABLE edit_revisions ADD COLUMN detail TEXT;
++
++CREATE INDEX IF NOT EXISTS edit_revisions_parent ON edit_revisions (project_id, parent);
+diff --git a/hosted/persistence/sqlite.py b/hosted/persistence/sqlite.py
+index aa530a6..602f997 100644
+--- a/hosted/persistence/sqlite.py
++++ b/hosted/persistence/sqlite.py
+@@ -36,7 +36,7 @@ from threading import RLock
+ from ..access import Account, Accounts, LinkRecord, Links, Session, Sessions
+ from ..admission import EventLog, EventRecord, Grant, GrantEvent, Grants
+ from ..cuts import CutError, binding
+-from ..edits import EditError, binding as edit_binding
++from ..edits import EditError, binding as edit_binding, canonical, snapshot_style
+ from ..entitlements import MasterConsumption, PolicyRecord, PolicyStore, PROGRAM
+ from ..projects import (
+     CREATED, DELETED, DENIED, REPLAYED, PROJECT_NOT_IN_SETUP, STAGE_SETUP, STAGE_CUT_REVIEW,
+@@ -48,7 +48,7 @@ from ..projects import (
+ )
+ 
+ MIGRATIONS = Path(__file__).resolve().parent / "migrations"
+-SCHEMA_VERSION = "005_styled_previews"
++SCHEMA_VERSION = "006_edit_revisions"
+ 
+ 
+ def _iso(value):
+@@ -919,7 +919,9 @@ class SqliteEdits:
+                 if (working["cut_revision"] == cut_revision
+                         and working["style_pin"] == project["style_pin"]
+                         and working["guidance_digest"] == snapshot.guidance_digest
+-                        and working["instructions_digest"] == snapshot.instructions_digest):
++                        and working["instructions_digest"] == snapshot.instructions_digest
++                        and working["parent"] is None and working["target"] is None
++                        and working["request_digest"] is None):
+                     return working["id"], True
+                 raise EditError("edit_in_progress")
+             # Cut approval, currency, stage and active cut-job absence are checked atomically here.
+@@ -945,6 +947,63 @@ class SqliteEdits:
+                  now + self.queue_seconds))
+             return job_id, False
+ 
++    def revise(self, scope, revision, text, resolve):
++        """Queue one bounded revision against the exact current preview, in one transaction."""
++        with self.db.transaction() as connection:
++            project = self._live(connection, *scope)
++            if project is None:
++                raise EditError("not_found")
++            if (project["stage"] != STAGE_EDIT_REVIEW or project["edit_revision"] != revision):
++                raise EditError("stale_revision")
++            parent = self._manifest(connection, project["id"], revision)
++            if parent is None or parent.get("cut_revision") != project["cut_revision"]:
++                raise EditError("stale_revision")
++            if not connection.execute(
++                    "SELECT 1 FROM cut_approvals WHERE project_id = ? AND revision = ?",
++                    (project["id"], project["cut_revision"])).fetchone():
++                raise EditError("stale_revision")
++            parent_job = connection.execute(
++                "SELECT guidance, cut_manifest FROM edit_jobs WHERE project_id = ? "
++                "AND state = 'completed' ORDER BY rowid DESC LIMIT 1", (project["id"],)).fetchone()
++            if parent_job is None:
++                raise EditError("stale_revision")
++            guidance = json.loads(parent_job["guidance"])
++            from ..edit_requests import detail_from_manifest
++            view = dict(parent)
++            view["_guidance"] = guidance
++            view["revision_detail"] = parent.get("revision_detail") or detail_from_manifest(parent, guidance)
++            operation = resolve(text, view)
++            request_digest = canonical(operation)
++
++            now = self.clock()
++            self._expire(connection, now)
++            working = connection.execute(
++                "SELECT * FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
++                (project["id"],)).fetchone()
++            if working is not None:
++                if (working["parent"] == revision and working["target"] == operation["target"]
++                        and working["request_digest"] == request_digest
++                        and working["cut_revision"] == project["cut_revision"]
++                        and working["style_pin"] == project["style_pin"]):
++                    return working["id"], True
++                raise EditError("edit_in_progress")
++
++            pin = json.loads(project["style_pin"])
++            source_pin = _Pin(pin["style_id"], pin["version"], pin.get("instructions"))
++            snapshot = snapshot_style(source_pin, operation["guidance"] or guidance)
++            job_id = secrets.token_hex(16)
++            connection.execute(
++                "INSERT INTO edit_jobs (id, project_id, account, program, cut_revision, style_pin, "
++                "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state, "
++                "parent, target, request, request_digest, operation) "
++                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
++                (job_id, project["id"], project["account"], project["program"],
++                 project["cut_revision"], project["style_pin"], snapshot.guidance_digest,
++                 snapshot.instructions_digest, json.dumps(snapshot.guidance, sort_keys=True),
++                 parent_job["cut_manifest"], now + self.queue_seconds, revision, operation["target"],
++                 text.strip(), request_digest, json.dumps(operation, sort_keys=True)))
++            return job_id, False
++
+     def status(self, scope):
+         with self.db.transaction() as connection:
+             now = self.clock()
+@@ -957,17 +1016,20 @@ class SqliteEdits:
+                 "WHERE project_id = ? ORDER BY rowid DESC LIMIT 1",
+                 (project["id"],)).fetchone()
+             job = dict(latest) if latest else None
++            busy = connection.execute(
++                "SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
++                (project["id"],)).fetchone()
++            approved_cut = connection.execute(
++                "SELECT 1 FROM cut_approvals WHERE project_id = ? AND revision = ?",
++                (project["id"], project["cut_revision"])).fetchone()
+             can_start = bool(
+                 project["stage"] == STAGE_CUT_REVIEW and project["cut_revision"]
+-                and project["style_pin"] is not None
+-                and not connection.execute(
+-                    "SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
+-                    (project["id"],)).fetchone()
+-                and connection.execute(
+-                    "SELECT 1 FROM cut_approvals WHERE project_id = ? AND revision = ?",
+-                    (project["id"], project["cut_revision"])).fetchone())
+-            return (self._manifest(connection, project["id"], project["edit_revision"]),
+-                    job, project["stage"], can_start, project["cut_revision"])
++                and project["style_pin"] is not None and not busy and approved_cut)
++            manifest = self._manifest(connection, project["id"], project["edit_revision"])
++            can_revise = bool(
++                project["stage"] == STAGE_EDIT_REVIEW and manifest is not None and not busy
++                and manifest.get("cut_revision") == project["cut_revision"] and approved_cut)
++            return (manifest, job, project["stage"], can_start, can_revise, project["cut_revision"])
+ 
+     def revision(self, scope, revision):
+         with self.db.transaction() as connection:
+@@ -987,11 +1049,15 @@ class SqliteEdits:
+         connection.execute(
+             "UPDATE edit_jobs SET state = 'failed', error = 'queue_expired', lease = NULL, expires = NULL "
+             "WHERE state = 'queued' AND queued_until <= ?", (now,))
+-        # Return any project whose only job just expired to cut review.
++        # Return a project whose only job just expired to the stage of its latest attempt. A
++        # revision failure must leave the previous preview reviewable, not send the creator back
++        # to cut review.
+         connection.execute(
+-            "UPDATE projects SET stage = ? WHERE stage = ? AND id NOT IN "
++            "UPDATE projects SET stage = CASE WHEN (SELECT parent FROM edit_jobs WHERE project_id = "
++            "projects.id ORDER BY rowid DESC LIMIT 1) IS NOT NULL THEN ? ELSE ? END "
++            "WHERE stage = ? AND id NOT IN "
+             "(SELECT project_id FROM edit_jobs WHERE state IN ('queued', 'running'))",
+-            (STAGE_CUT_REVIEW, STAGE_STYLING))
++            (STAGE_EDIT_REVIEW, STAGE_CUT_REVIEW, STAGE_STYLING))
+ 
+     def claim(self):
+         with self.db.transaction() as connection:
+@@ -1007,8 +1073,8 @@ class SqliteEdits:
+                 "UPDATE edit_jobs SET state = 'running', attempt = attempt + 1, lease = ?, expires = ?, "
+                 "error = NULL WHERE id = ?", (lease, expires, row["id"]))
+             connection.execute(
+-                "UPDATE projects SET stage = ? WHERE id = ? AND stage = ?",
+-                (STAGE_STYLING, row["project_id"], STAGE_CUT_REVIEW))
++                "UPDATE projects SET stage = ? WHERE id = ? AND stage IN (?, ?)",
++                (STAGE_STYLING, row["project_id"], STAGE_CUT_REVIEW, STAGE_EDIT_REVIEW))
+             return {**dict(row), "state": "running", "attempt": row["attempt"] + 1, "lease": lease,
+                     "expires": expires, "error": None}
+ 
+@@ -1021,6 +1087,8 @@ class SqliteEdits:
+                 or project["style_pin"] != row["style_pin"]
+                 or project["stage"] not in (STAGE_CUT_REVIEW, STAGE_STYLING)):
+             return None
++        if row["parent"] is not None and project["edit_revision"] != row["parent"]:
++            return None
+         return project
+ 
+     def work_input(self, job):
+@@ -1036,9 +1104,11 @@ class SqliteEdits:
+                 "UPDATE edit_jobs SET state = ?, error = ?, lease = NULL, expires = NULL WHERE id = ?",
+                 (state, error, job["id"]))
+             connection.execute(
+-                "UPDATE projects SET stage = ? WHERE id = ? AND stage = ? AND NOT EXISTS "
++                "UPDATE projects SET stage = CASE WHEN ? IS NOT NULL THEN ? ELSE ? END "
++                "WHERE id = ? AND stage = ? AND NOT EXISTS "
+                 "(SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running'))",
+-                (STAGE_CUT_REVIEW, job["project_id"], STAGE_STYLING, job["project_id"]))
++                (job["parent"], STAGE_EDIT_REVIEW, STAGE_CUT_REVIEW, job["project_id"],
++                 STAGE_STYLING, job["project_id"]))
+             return True
+ 
+     def publish(self, job, manifest):
+@@ -1050,8 +1120,11 @@ class SqliteEdits:
+                     return False
+                 revision = manifest["id"]
+                 connection.execute(
+-                    "INSERT INTO edit_revisions (id, project_id, cut_revision, manifest) VALUES (?, ?, ?, ?)",
+-                    (revision, project["id"], job["cut_revision"], encoded))
++                    "INSERT INTO edit_revisions (id, project_id, cut_revision, manifest, parent, target, "
++                    "request_digest, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
++                    (revision, project["id"], job["cut_revision"], encoded, job["parent"],
++                     job["target"], job["request_digest"],
++                     json.dumps(manifest["detail"], sort_keys=True) if "detail" in manifest else None))
+                 connection.execute(
+                     "UPDATE projects SET edit_revision = ?, stage = ? WHERE id = ?",
+                     (revision, STAGE_EDIT_REVIEW, project["id"]))
+diff --git a/hosted/test_api.py b/hosted/test_api.py
+index 270ce69..33670d5 100644
+--- a/hosted/test_api.py
++++ b/hosted/test_api.py
+@@ -789,3 +789,63 @@ class EditApiTests(unittest.TestCase):
+             self.assertEqual(connection.execute("SELECT count(*) FROM edit_jobs").fetchone()[0], 0)
+         self.assertEqual(self.fixture.call("GET", self.base,
+                                            cookie=self.owner).json()["stage"], "cut_review")
++
++    def test_revise_route_is_strict_named_and_publishes_a_parent_linked_preview(self):
++        call = self.fixture.call
++        parts = self.fixture.composition
++        from .edit_worker import Engine as EditEngine, Worker as EditWorker
++        from .test_edits import ffmpeg_renderer
++
++        self.assertEqual(call("POST", self.base + "/start", body={"revision": self.revision},
++                              cookie=self.owner).status, 202)
++        self.assertTrue(EditWorker(parts.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
++        preview = call("GET", self.base, cookie=self.owner).json()["review"]
++        route = self.base + "/revise"
++        owner_body = {"revision": preview["id"], "text": "matikan efek suara"}
++
++        self.assertEqual(call("POST", route, body=owner_body).status, 401)
++        self.assertEqual(call("POST", route, body=owner_body, cookie=self.owner, origin=None).status, 403)
++        self.assertEqual(call("POST", route, body={}, cookie=self.owner).status, 400)
++        self.assertEqual(call("POST", route, body={"revision": preview["id"], "text": "x",
++                                                   "extra": 1}, cookie=self.owner).status, 400)
++        for text, status, code in (("make it better", 422, "ambiguous_revision"),
++                                   ("captions and music", 422, "ambiguous_revision"),
++                                   ("change the speaker's voice", 422, "unsupported_revision"),
++                                   ("no music", 422, "no_change")):
++            answer = call("POST", route, body={"revision": preview["id"], "text": text},
++                          cookie=self.owner)
++            self.assertEqual((answer.status, answer.json()["error"]), (status, code), text)
++            if code != "no_change":
++                self.assertTrue(answer.json().get("guidance"), text)
++        stale = call("POST", route, body={"revision": "0" * 32, "text": "matikan efek suara"},
++                     cookie=self.owner)
++        self.assertEqual((stale.status, stale.json()["error"]), (409, "stale_revision"))
++
++        queued = call("POST", route, body=owner_body, cookie=self.owner)
++        self.assertEqual((queued.status, queued.json()["outcome"]), (202, "queued"))
++        replay = call("POST", route, body=owner_body, cookie=self.owner)
++        self.assertEqual((replay.status, replay.json()["outcome"]), (200, "replayed"))
++        self.assertEqual(replay.json()["job_id"], queued.json()["job_id"])
++        status = call("GET", self.base, cookie=self.owner).json()
++        self.assertFalse(status["can_revise"])
++        self.assertTrue(status["revision_guidance"])
++        self.assertEqual(status["review"]["id"], preview["id"])
++
++        self.assertTrue(EditWorker(parts.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
++        after = call("GET", self.base, cookie=self.owner).json()
++        self.assertTrue(after["can_revise"])
++        self.assertEqual(after["review"]["parent"], preview["id"])
++        self.assertEqual(after["review"]["target"], "sound")
++        self.assertEqual(after["review"]["sfx"], "off")
++        self.assertEqual(after["review"]["cut_revision"], self.revision)
++        self.assertEqual(after["review"]["approval"], None)
++        for revision, grant in ((preview["id"], preview["playback"]),
++                                (after["review"]["id"], after["review"]["playback"])):
++            media = call("GET", f"{self.base}/{revision}/video?playback={grant}", cookie=self.owner)
++            self.assertEqual(media.status, 200)
++        account_id = parts.access.accounts.by_address("creator@example.invalid").id
++        self.assertEqual(parts.store.snapshot(account_id)["masters_consumed"], 0)
++        with parts.database.transaction() as connection:
++            self.assertEqual(connection.execute(
++                "SELECT count(*) FROM edit_revisions WHERE project_id = ?",
++                (self.project.id,)).fetchone()[0], 2)
+diff --git a/hosted/test_edits.py b/hosted/test_edits.py
+index 46997a9..c0e96b2 100644
+--- a/hosted/test_edits.py
++++ b/hosted/test_edits.py
+@@ -22,6 +22,7 @@ from .api.app import Composition
+ from .config import Config
+ from .cut_worker import Worker as CutWorker
+ from .edit_worker import Engine as EditEngine, Worker as EditWorker
++from .edit_requests import detail_from_manifest, revision_for
+ from .edits import EditError, binding, canonical, verification_receipt, validate_manifest
+ from .projects import STAGE_CUT_REVIEW, STAGE_EDIT_REVIEW, STAGE_STYLING, ProjectError, StylePin
+ from .style_analysis import CaptionGuidance, PacingGuidance
+@@ -173,6 +174,27 @@ class EditsTests(unittest.TestCase):
+         self.assertEqual(len(self.parts.style_catalog._entries), 1)
+         self.assertEqual(len(job_id), 32)
+ 
++    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
++    def test_real_worker_caption_revision_changes_guidance_only(self):
++        revision = self.approved_cut(fixture_video(self.directory))
++        self.register_style()
++        self.start(revision)
++        self.assertTrue(EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
++        preview = self.state()["review"]
++        self.assertIsNone(preview["detail"])  # 4.1 identity stays untouched
++        self.edits.revise(self.owner, self.project.id, preview["id"], "make the captions bigger")
++        self.assertTrue(EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
++        after = self.state()["review"]
++        self.assertEqual(after["parent"], preview["id"])
++        self.assertEqual(after["target"], "captions")
++        self.assertEqual(after["detail"]["captions"]["size_pct"], 9.0)
++        for key in ("cards", "zooms", "sfx", "music", "aspect"):
++            self.assertEqual(after[key], preview[key], key)
++        scope = (self.project.account, self.project.program, self.project.id)
++        self.assertNotEqual(self.store.revision(scope, after["id"])["guidance_digest"],
++                            self.store.revision(scope, preview["id"])["guidance_digest"])
++        self.assertEqual(self.store.revision(scope, after["id"])["style_version"], "1")
++
+     def test_unapproved_and_superseded_cut_are_refused(self):
+         self.seed_cut(approved=False)
+         self.register_style()
+@@ -452,3 +474,165 @@ class EditsTests(unittest.TestCase):
+             self.assertTrue(self.edits.publish(job, data, video))
+         self.assertEqual(self.state()["stage"], STAGE_EDIT_REVIEW)
+         self.assertIsNotNone(self.state()["review"])
++
++    # ----------------------------------------------------------- revision matrix
++    def publish_preview(self, revision, **behavior):
++        """Seed one published preview without a render, for revision-boundary tests."""
++        self.start(revision)
++        job = self.store.claim()
++        cut_sha = hashlib.sha256(b"cut-bytes").hexdigest()
++        data = synthetic_manifest(job, cut_sha=cut_sha, cut_bytes=9)
++        data.update(behavior)
++        key = "9" * 64
++        data["artifact"] = {"bytes": 13, "sha256": hashlib.sha256(b"preview-bytes").hexdigest()}
++        data["verification"] = verification_receipt(job, cut_sha, data["plan_sha256"], data["artifact"])
++        with self.edits.videos.create(key) as stream:
++            stream.write(b"preview-bytes")
++        self.edits.videos.finalize(key)
++        published = {**data, "id": "d" * 32, "artifact": {**data["artifact"], "key": key}}
++        self.assertTrue(self.store.publish(job, published))
++        return published["id"]
++
++    def test_resolver_grammar_maps_one_supported_aspect_and_refuses_rest(self):
++        parent = {"captions": "3 captions", "cards": "1 cards", "zooms": "2 zooms",
++                  "sfx": "on", "music": "off"}
++        parent["revision_detail"] = detail_from_manifest(
++            parent, {"captions": {"present": True, "size_pct": 6.0, "words_per_caption": 3}})
++        parent["_guidance"] = {"captions": {"present": True, "size_pct": 6.0, "words_per_caption": 3}}
++        cases = (
++            ("make the captions bigger", "captions", "caption_size_up"),
++            ("perbesar teks", "captions", "caption_size_up"),
++            ("hide captions", "captions", "captions_hide"),
++            ("sembunyikan teks", "captions", "captions_hide"),
++            ("fewer words per caption", "captions", "caption_words_down"),
++            ("kurangi kata per teks", "captions", "caption_words_down"),
++            ("no zoom", "visuals", "zoom_off"),
++            ("matikan zoom", "visuals", "zoom_off"),
++            ("more cards", "visuals", "cards_more"),
++            ("tambah kartu", "visuals", "cards_more"),
++            ("fewer cards", "visuals", "cards_fewer"),
++            ("kurangi kartu", "visuals", "cards_fewer"),
++            ("add music", "music", "music_on"),
++            ("tambahkan musik", "music", "music_on"),
++            ("no sound effects", "sound", "sfx_off"),
++            ("matikan efek suara", "sound", "sfx_off"),
++            ("make the captions bigger for all my videos", "captions", "caption_size_up"),
++            ("only make the captions bigger, please", "captions", "caption_size_up"),
++        )
++        for text, target, action in cases:
++            with self.subTest(text=text):
++                operation = revision_for(text, parent)
++                self.assertEqual((operation["target"], operation["action"]), (target, action))
++                for key in ("captions", "visuals", "music", "sound"):
++                    if key != target:
++                        self.assertEqual(operation["detail"][key], parent["revision_detail"][key], key)
++        for text, code in (("make it better", "ambiguous_revision"),
++                           ("captions and music", "ambiguous_revision"),
++                           ("change the speaker's voice", "unsupported_revision"),
++                           ("ubah suara pembicara", "unsupported_revision")):
++            with self.subTest(text=text):
++                with self.assertRaises(EditError) as caught:
++                    revision_for(text, parent)
++                self.assertEqual(caught.exception.code, code)
++                self.assertTrue(caught.exception.guidance)
++        hidden = {**parent, "revision_detail": {**parent["revision_detail"],
++                  "captions": {"present": False, "size_pct": None, "words_per_caption": None}}}
++        with self.assertRaises(EditError) as caught:
++            revision_for("hide captions", hidden)
++        self.assertEqual(caught.exception.code, "no_change")
++        muted = {**parent, "sfx": "off", "revision_detail": {**parent["revision_detail"], "sound": "off"}}
++        with self.assertRaises(EditError) as caught:
++            revision_for("matikan efek suara", muted)
++        self.assertEqual(caught.exception.code, "no_change")
++        empty = {**parent, "cards": "0 cards", "revision_detail": {**parent["revision_detail"],
++                 "visuals": {"zooms": 2, "cards": 0}}}
++        with self.assertRaises(EditError) as caught:
++            revision_for("fewer cards", empty)
++        self.assertEqual(caught.exception.code, "no_change")
++        for text in ("no music", "matikan musik", "sound effects on", "nyalakan efek suara"):
++            with self.subTest(text=text):
++                with self.assertRaises(EditError) as caught:
++                    revision_for(text, parent)
++                self.assertEqual(caught.exception.code, "no_change")
++
++    def test_revision_boundaries_no_change_stale_and_replay(self):
++        revision, _ = self.seed_cut()
++        self.register_style()
++        preview = self.publish_preview(revision)
++        before = self.state()["review"]
++        self.assertIsNone(before["parent"])
++        self.assertTrue(self.state()["can_revise"])
++        for text, code in (("make it better", "ambiguous_revision"),
++                           ("captions and music", "ambiguous_revision"),
++                           ("change the speaker's voice", "unsupported_revision")):
++            with self.subTest(text=text):
++                with self.assertRaises(EditError) as caught:
++                    self.edits.revise(self.owner, self.project.id, preview, text)
++                self.assertEqual(caught.exception.code, code)
++                self.assertEqual(self.state()["review"]["id"], preview)
++                self.assertIsNone(self.store.claim())
++        first, replay = self.edits.revise(self.owner, self.project.id, preview,
++                                          "matikan efek suara")
++        self.assertFalse(replay)
++        second, replay = self.edits.revise(self.owner, self.project.id, preview,
++                                           "matikan efek suara")
++        self.assertEqual((second, replay), (first, True))
++        status = self.state()
++        self.assertFalse(status["can_revise"])
++        self.assertEqual(status["review"]["id"], preview)
++        with self.assertRaises(EditError) as caught:
++            self.edits.revise(self.owner, self.project.id, "0" * 32, "matikan efek suara")
++        self.assertEqual(caught.exception.code, "stale_revision")
++        with self.assertRaises(ProjectError):
++            self.edits.revise(self.other, self.project.id, preview, "matikan efek suara")
++        job = self.store.claim()
++        self.assertEqual(job["parent"], preview)
++        self.assertEqual(job["target"], "sound")
++        with self.assertRaises(EditError) as caught:
++            self.edits.publish(job, synthetic_manifest(job), Path("absent"))
++        self.assertEqual(caught.exception.code, "processing_failed")
++        self.assertEqual(self.state()["review"]["id"], preview)
++        self.assertEqual(self.parts.projects.open(self.owner, self.project.id).stage, STAGE_STYLING)
++
++    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
++    def test_real_worker_revision_changes_only_named_target_and_keeps_lineage(self):
++        revision = self.approved_cut(fixture_video(self.directory))
++        self.register_style()
++        self.start(revision)
++        self.assertTrue(EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
++        preview = self.state()["review"]
++        before = {key: preview[key] for key in ("captions", "cards", "zooms", "sfx", "music", "aspect")}
++        pin = self.parts.projects.open(self.owner, self.project.id).style_pin
++        job_id, replay = self.edits.revise(self.owner, self.project.id, preview["id"],
++                                           "matikan efek suara")
++        self.assertFalse(replay)
++        self.assertTrue(EditWorker(self.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
++        after = self.state()["review"]
++        self.assertEqual(after["parent"], preview["id"])
++        self.assertEqual(after["target"], "sound")
++        self.assertEqual(after["cut_revision"], revision)
++        self.assertEqual(after["style_version"], preview["style_version"])
++        self.assertEqual(after["style_id"], preview["style_id"])
++        self.assertEqual(after["sfx"], "off")
++        self.assertNotEqual(after["id"], preview["id"])
++        for key in ("captions", "cards", "zooms", "music", "aspect"):
++            self.assertEqual(after[key], before[key], key)
++        project = self.parts.projects.open(self.owner, self.project.id)
++        self.assertEqual(project.style_pin, pin)
++        self.assertEqual(project.edit_revision, after["id"])
++        with self.parts.database.transaction() as connection:
++            self.assertEqual(connection.execute(
++                "SELECT cut_revision FROM projects WHERE id = ?", (self.project.id,)).fetchone()[0],
++                revision)
++        self.assertIsNone(after["approval"])
++        self.assertEqual(self.parts.store.snapshot(self.owner.account)["masters_consumed"], 0)
++        with self.parts.database.transaction() as connection:
++            self.assertEqual(connection.execute(
++                "SELECT count(*) FROM cut_approvals").fetchone()[0], 1)
++            self.assertEqual(connection.execute(
++                "SELECT parent FROM edit_revisions WHERE id = ?", (after["id"],)).fetchone()[0],
++                preview["id"])
++            self.assertEqual(connection.execute(
++                "SELECT count(*) FROM edit_revisions WHERE project_id = ?",
++                (self.project.id,)).fetchone()[0], 2)
++        self.assertEqual(len(self.parts.style_catalog._entries), 1)
+diff --git a/hosted/test_persistence.py b/hosted/test_persistence.py
+index a0ce3d4..9558c6c 100644
+--- a/hosted/test_persistence.py
++++ b/hosted/test_persistence.py
+@@ -7,6 +7,7 @@ import unittest
+ from concurrent.futures import ThreadPoolExecutor
+ from contextlib import closing
+ import hashlib
++import json
+ import time
+ from dataclasses import replace
+ from datetime import datetime, timedelta, timezone
+@@ -109,8 +110,8 @@ class PersistenceTests(unittest.TestCase):
+ 
+     def test_migrations_are_recorded_and_idempotent(self):
+         expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review",
+-                    "004_cut_approvals", "005_styled_previews")
+-        self.assertEqual(SCHEMA_VERSION, "005_styled_previews")
++                    "004_cut_approvals", "005_styled_previews", "006_edit_revisions")
++        self.assertEqual(SCHEMA_VERSION, "006_edit_revisions")
+         self.assertEqual(self.fixture.db.migrations(), expected)
+         self.fixture.db.migrate()
+         self.assertEqual(self.fixture.db.migrations(), expected)
+@@ -121,6 +122,12 @@ class PersistenceTests(unittest.TestCase):
+         self.assertIn("edit_revision", columns)
+         self.assertIn("edit_jobs", tables)
+         self.assertIn("edit_revisions", tables)
++        with self.fixture.db.transaction() as connection:
++            for table in ("edit_jobs", "edit_revisions"):
++                fields = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
++                self.assertIn("parent", fields)
++                self.assertIn("target", fields)
++                self.assertIn("request_digest", fields)
+ 
+     def test_cut_approval_migration_preserves_legacy_draft_without_approving_it(self):
+         legacy_dir = self.enterContext(tempfile.TemporaryDirectory())
+@@ -550,3 +557,53 @@ class StyledPreviewPersistenceTests(unittest.TestCase):
+                     row = connection.execute(
+                         "SELECT edit_revision FROM projects WHERE id = ?", (project.id,)).fetchone()
+                     self.assertTrue(row is None or row[0] is None)
++
++    def test_revision_request_replays_and_is_fenced_by_cut_change_and_deletion(self):
++        from .edit_requests import revision_for
++        project, revision, confirmation = self.prepare("edit-revision-durable")
++        scope = project.account, project.program, project.id
++        preview = "d" * 32
++        guidance = {"captions": {"present": True, "y_pct": 70, "size_pct": 6.0,
++                                 "words_per_caption": 3, "lines": 2, "case": "sentence"}}
++        manifest = {"cut_revision": revision, "captions": "3 captions", "cards": "0 cards",
++                    "zooms": "2 zooms", "sfx": "on", "music": "off"}
++        with self.fixture.db.transaction() as connection:
++            connection.execute(
++                "INSERT INTO edit_jobs (id, project_id, account, program, cut_revision, style_pin, "
++                "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state) "
++                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed')",
++                ("c" * 32, project.id, project.account, project.program, revision,
++                 json.dumps({"style_id": "style", "version": "1"}), "g" * 64, "i" * 64,
++                 json.dumps(guidance), json.dumps({"tokens": []}), 0.0))
++            connection.execute(
++                "INSERT INTO edit_revisions (id, project_id, cut_revision, manifest) VALUES (?, ?, ?, ?)",
++                (preview, project.id, revision, json.dumps(manifest)))
++            connection.execute(
++                "UPDATE projects SET stage = 'edit_review', edit_revision = ? WHERE id = ?",
++                (preview, project.id))
++
++        job_id, replay = self.edits.revise(scope, preview, "matikan efek suara", revision_for)
++        self.assertFalse(replay)
++        self.assertEqual(self.edits.revise(scope, preview, "matikan efek suara", revision_for),
++                         (job_id, True))
++        with self.fixture.db.transaction() as connection:
++            row = connection.execute("SELECT * FROM edit_jobs WHERE id = ?", (job_id,)).fetchone()
++            self.assertEqual(row["parent"], preview)
++            self.assertEqual(row["target"], "sound")
++            self.assertEqual(len(row["request_digest"]), 64)
++            self.assertEqual(json.loads(row["operation"])["action"], "sfx_off")
++            self.assertEqual(len(row["request"]), len("matikan efek suara"))
++        job = self.edits.claim()
++        self.assertEqual(job["id"], job_id)
++        self.fixture.reopen()
++        edits = SqliteEdits(self.fixture.store, SqliteCuts(self.fixture.store))
++        self.assertIsNotNone(edits.work_input(job))
++        with self.fixture.db.transaction() as connection:
++            connection.execute("UPDATE projects SET cut_revision = ? WHERE id = ?", ("0" * 32, project.id))
++        self.assertFalse(edits.work_input(job))
++        with self.fixture.db.transaction() as connection:
++            connection.execute("UPDATE projects SET cut_revision = ? WHERE id = ?", (revision, project.id))
++        confirmation = self.fixture.projects.delete_confirmation(self.creator, project.id)
++        deleted = self.fixture.projects.delete_project(self.creator, confirmation)
++        self.assertEqual(deleted.outcome, "deleted")
++        self.assertFalse(edits.work_input(job))
+diff --git a/hosted/test_web.py b/hosted/test_web.py
+index dfafab1..125681a 100644
+--- a/hosted/test_web.py
++++ b/hosted/test_web.py
+@@ -163,3 +163,26 @@ class SourceInventoryTests(unittest.TestCase):
+         self.assertIn(".preview-grid", css)
+         self.assertIn("aspect-ratio: 9 / 16", css)
+         self.assertIn("@media (min-width: 900px) { .preview-grid", css)
++
++    def test_edit_revision_composer_is_labelled_and_locked_in_source(self):
++        page = render("project", signed_in=True)
++        self.assertIn('id="edit-revision"', page)
++        self.assertIn('label for="edit-note"', page)
++        self.assertIn('aria-describedby="edit-note-help"', page)
++        self.assertIn('maxlength="200"', page)
++        self.assertRegex(page,
++            r'<p[^>]*id="edit-clarification"[^>]*role="status"[^>]*aria-live="polite"[^>]*hidden')
++        self.assertIn('id="edit-send"', page)
++        self.assertIn("matikan efek suara", page)
++        script = (STATIC / "app.js").read_text(encoding="utf-8")
++        flow = script.split("function startEditReview", 1)[1]
++        for snippet in ('endpoint + "/revise"', "revision: visibleRevision", "text: typed",
++                        "revisionSubmitting", "lockRevision", "note.value = \"\"",
++                        "note.setAttribute(\"aria-invalid\", \"true\")",
++                        "error.payload.guidance", '"This change request is already queued or processing."',
++                        'data.can_revise', "form.addEventListener(\"submit\"", "note.readOnly"):
++            self.assertIn(snippet, flow)
++        self.assertNotIn("innerHTML", flow)
++        css = (STATIC / "app.css").read_text(encoding="utf-8")
++        self.assertIn("#edit-revision", css)
++        self.assertIn("#edit-clarification", css)
+diff --git a/hosted/web/pages/project.html b/hosted/web/pages/project.html
+index 754fbd0..0708191 100644
+--- a/hosted/web/pages/project.html
++++ b/hosted/web/pages/project.html
+@@ -75,5 +75,15 @@
+           final render allowance and your saved style are unchanged.</p>
+       </div>
+     </div>
++    <form id="edit-revision">
++      <label for="edit-note">Ask for a change</label>
++      <p id="edit-note-help" class="field-note">Describe one thing to change in plain English or
++        Indonesian, for example “make the captions bigger”, “no zoom”, “add music” or
++        “matikan efek suara”. Only that aspect changes in the next preview.</p>
++      <textarea id="edit-note" name="revision" required maxlength="200"
++                aria-describedby="edit-note-help"></textarea>
++      <p id="edit-clarification" class="status" role="status" aria-live="polite" hidden></p>
++      <button id="edit-send" type="submit" disabled>Request change</button>
++    </form>
+   </div>
+ </section>
+diff --git a/hosted/web/static/app.css b/hosted/web/static/app.css
+index 4dcc835..92ba056 100644
+--- a/hosted/web/static/app.css
++++ b/hosted/web/static/app.css
+@@ -283,6 +283,15 @@ button:disabled { cursor: progress; opacity: .72; }
+ .preview-details { min-width: 0; }
+ .preview-details p { overflow-wrap: anywhere; }
+ 
++/* The revision composer stays with the preview it changes; one visual language as the cut note. */
++#edit-revision {
++  margin-top: var(--space-panel);
++  padding-top: var(--space-panel);
++  border-top: 1px solid var(--hairline);
++}
++#edit-revision textarea { min-height: 72px; resize: vertical; }
++#edit-clarification { margin: var(--space-inline) 0; }
++
+ .empty {
+   background: var(--panel);
+   border: 1px dashed var(--control-outline);
+diff --git a/hosted/web/static/app.js b/hosted/web/static/app.js
+index 3a7db9c..7bede6d 100644
+--- a/hosted/web/static/app.js
++++ b/hosted/web/static/app.js
+@@ -666,12 +666,22 @@ function startEditReview(endpoint) {
+   const styleVersion = document.getElementById("edit-style-version");
+   const behavior = document.getElementById("edit-behavior");
+   const provenance = document.getElementById("edit-provenance");
++  const form = document.getElementById("edit-revision");
++  const note = document.getElementById("edit-note");
++  const clarification = document.getElementById("edit-clarification");
++  const send = document.getElementById("edit-send");
+   let visibleRevision = null;
+   let timer;
+   let generation = 0;
+   let submitting = false;
++  let revisionSubmitting = false;
+   let lastFailure = null;
+ 
++  function lockRevision(locked) {
++    send.disabled = locked || !form.dataset.ready || !visibleRevision;
++    note.readOnly = locked;
++  }
++
+   function short(id) { return id ? id.slice(0, 8) : "—"; }
+ 
+   // Announce a live-region change only when the text really changes: no repeated chatter on poll.
+@@ -733,6 +743,8 @@ function startEditReview(endpoint) {
+       start.disabled = false;
+       start.textContent = data.state === "failed" ? "Retry styling" : "Start styling";
+       if (data.review) draw(data.review, reloadPlayback);
++      form.dataset.ready = data.can_revise ? "1" : "";
++      lockRevision(false);
+       const identity = data.review
+         ? " · result " + data.review.id + " · cut " + data.review.cut_revision
+           + " · style " + data.review.style_version
+@@ -774,6 +786,9 @@ function startEditReview(endpoint) {
+         video.load();
+         replacement.hidden = true;
+         start.hidden = true;
++        form.dataset.ready = "";
++        clarification.hidden = true;
++        clarification.textContent = "";
+         live(status, "This edit preview is not available.", "error");
+         return;
+       }
+@@ -807,6 +822,39 @@ function startEditReview(endpoint) {
+     }
+   }
+ 
++  async function submitRevision() {
++    if (revisionSubmitting || !visibleRevision || send.disabled) return;
++    revisionSubmitting = true;
++    const typed = note.value;
++    lockRevision(true);
++    clearTimeout(timer);
++    const request = ++generation;
++    try {
++      const answer = await api(endpoint + "/revise", {
++        method: "POST", body: { revision: visibleRevision, text: typed } });
++      if (request !== generation) return;
++      note.value = "";
++      note.removeAttribute("aria-invalid");
++      live(clarification, "Change request accepted. The current preview stays available until the new one is ready.", "muted");
++      await refresh(null, false, answer.outcome === "replayed"
++        ? "This change request is already queued or processing." : null);
++    } catch (error) {
++      if (request !== generation) return;
++      if (error.status === 401) { toSignIn(); return; }
++      if (error.payload) {
++        live(clarification, (error.payload.message || "That change could not be applied.")
++          + ((error.payload.guidance && " " + error.payload.guidance) || ""), "error");
++        note.setAttribute("aria-invalid", "true");
++      } else {
++        live(clarification, "The change could not be submitted. Your unsent request is still here; try again.", "error");
++      }
++      await refresh();
++    } finally {
++      revisionSubmitting = false;
++      lockRevision(false);
++    }
++  }
++
+   function showPlaybackError() {
+     playbackError.hidden = false;
+     refreshPlayback.hidden = false;
+@@ -814,6 +862,8 @@ function startEditReview(endpoint) {
+   video.addEventListener("error", () => { if (video.error && video.hasAttribute("src")) showPlaybackError(); });
+   refreshPlayback.addEventListener("click", () => { if (!submitting) refresh(null, true); });
+   start.addEventListener("click", submit);
++  form.addEventListener("submit", event => { event.preventDefault(); submitRevision(); });
++  note.addEventListener("input", () => { note.removeAttribute("aria-invalid"); });
+   panel.hidden = false;
+   refresh();
+ }

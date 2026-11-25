@@ -119,13 +119,14 @@ class Composition:
     outbox: LocalOutbox
     cuts: Cuts
     style_catalog: StyleCatalog
+    interpreter: object | None
     edits: Edits
 
     def close(self):
         self.database.close()
 
     @classmethod
-    def build(cls, config, *, database=None):
+    def build(cls, config, *, database=None, interpreter="from_env"):
         if config.environment == PRODUCTION:
             # Config already refuses this; keep the invariant true for a hand-built config too.
             raise ValueError("this build has no production adapters; production is blocked")
@@ -161,12 +162,18 @@ class Composition:
             except OSError:
                 raise EditError("cut_unavailable") from None
 
+        if interpreter == "from_env":
+            from ..edit_interpretation import OpenAIInterpreter
+            try:
+                interpreter = OpenAIInterpreter.from_env()
+            except EditError:
+                interpreter = None
         edits = Edits(projects, admission, config.state_dir,
                       store=SqliteEdits(store, cuts_store),
                       playback_secret=config.confirmation_secret,
-                      styles=style_catalog, cut_media=cut_media)
+                      styles=style_catalog, cut_media=cut_media, interpreter=interpreter)
         return cls(config, database, waitlist, access, admission, sessions, policies, master_history,
-                   store, entitlements, projects, outbox, cuts, style_catalog, edits)
+                   store, entitlements, projects, outbox, cuts, style_catalog, interpreter, edits)
 
 
 class Application:
@@ -297,13 +304,20 @@ class Application:
                       "unrestorable_span": 422, "cut_not_allowed": 403}.get(error.code, 409)
             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
 
-    def edit(self, principal, project_id, action, *, revision=None, playback=None):
+    def edit(self, principal, project_id, action, *, revision=None, text=None, consent=False,
+             playback=None):
         self._require(principal)
         try:
             if action == "status":
                 return self.parts.edits.status(principal, project_id)
             if action == "video":
                 return self.parts.edits.playback(principal, project_id, revision, playback)
+            if action == "revise":
+                if (not isinstance(revision, str) or not isinstance(text, str)
+                        or type(consent) is not bool):
+                    raise ApiError(400, "invalid_request", "Send a revision, a request and a consent choice.")
+                job_id, replayed = self.parts.edits.revise(principal, project_id, revision, text, consent)
+                return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
             if action != "start":
                 raise ApiError(400, "invalid_request", "Unknown edit action.")
             job_id, replayed = self.parts.edits.request(principal, project_id, revision)
@@ -311,7 +325,10 @@ class Application:
         except ProjectError:
             raise ApiError(404, "not_found", "This edit preview is not available.") from None
         except EditError as error:
-            status = {"not_found": 404, "playback_expired": 410, "edit_not_allowed": 403}.get(error.code, 409)
+            status = {"not_found": 404, "playback_expired": 410, "edit_not_allowed": 403,
+                      "needs_clarification": 422, "unsupported_revision": 422,
+                      "revision_egress_not_consented": 422, "provider_decision_invalid": 422,
+                      "no_change": 422, "interpretation_unavailable": 503}.get(error.code, 409)
             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
 
     def delete_preview(self, principal, project_id):

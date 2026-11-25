@@ -7,6 +7,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import hashlib
+import json
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -109,8 +110,8 @@ class PersistenceTests(unittest.TestCase):
 
     def test_migrations_are_recorded_and_idempotent(self):
         expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review",
-                    "004_cut_approvals", "005_styled_previews")
-        self.assertEqual(SCHEMA_VERSION, "005_styled_previews")
+                    "004_cut_approvals", "005_styled_previews", "006_edit_revisions")
+        self.assertEqual(SCHEMA_VERSION, "006_edit_revisions")
         self.assertEqual(self.fixture.db.migrations(), expected)
         self.fixture.db.migrate()
         self.assertEqual(self.fixture.db.migrations(), expected)
@@ -118,9 +119,16 @@ class PersistenceTests(unittest.TestCase):
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(projects)")}
             tables = {row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'")}
+            fields = {table: {row["name"] for row in connection.execute(
+                f"PRAGMA table_info({table})")} for table in ("edit_jobs", "edit_revisions")}
         self.assertIn("edit_revision", columns)
         self.assertIn("edit_jobs", tables)
         self.assertIn("edit_revisions", tables)
+        self.assertIn("edit_revision_turns", tables)
+        for table in ("edit_jobs", "edit_revisions"):
+            for column in ("parent", "target", "request", "request_digest", "operation",
+                           "decision_digest", "model", "prompt_sha256", "detail", "applied_operations"):
+                self.assertIn(column, fields[table], f"{table}.{column}")
 
     def test_cut_approval_migration_preserves_legacy_draft_without_approving_it(self):
         legacy_dir = self.enterContext(tempfile.TemporaryDirectory())
@@ -550,3 +558,73 @@ class StyledPreviewPersistenceTests(unittest.TestCase):
                     row = connection.execute(
                         "SELECT edit_revision FROM projects WHERE id = ?", (project.id,)).fetchone()
                     self.assertTrue(row is None or row[0] is None)
+
+    def test_revision_replays_survives_reopen_and_is_fenced_by_cut_and_deletion(self):
+        from .edit_interpretation import PROMPT_SHA256, interpreted_action
+        from .edits import detail_from_manifest
+
+        project, revision, _ = self.prepare("edit-revision-durable")
+        scope = project.account, project.program, project.id
+        preview = "d" * 32
+        guidance = {"captions": {"present": True, "y_pct": 70, "size_pct": 6.0,
+                                 "words_per_caption": 3, "lines": 2, "case": "sentence"}}
+        manifest = {"cut_revision": revision, "captions": "3 captions", "cards": "0 cards",
+                    "zooms": "1 zooms", "sfx": "on", "music": "off"}
+        with self.fixture.db.transaction() as connection:
+            connection.execute(
+                "INSERT INTO edit_jobs (id, project_id, account, program, cut_revision, style_pin, "
+                "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed')",
+                ("c" * 32, project.id, project.account, project.program, revision,
+                 json.dumps({"style_id": "style", "version": "1"}), "g" * 64, "i" * 64,
+                 json.dumps(guidance), json.dumps({"tokens": []}), 0.0))
+            connection.execute(
+                "INSERT INTO edit_revisions (id, project_id, cut_revision, manifest) VALUES (?, ?, ?, ?)",
+                (preview, project.id, revision, json.dumps(manifest)))
+            connection.execute(
+                "UPDATE projects SET stage = 'edit_review', edit_revision = ? WHERE id = ?",
+                (preview, project.id))
+
+        decision = interpreted_action({"action": "sfx_off"})
+        detail = detail_from_manifest(manifest, guidance)
+        detail["sound"] = "off"
+        operation = {"target": "sound", "action": "sfx_off", "detail": detail, "guidance": None}
+        job_id, replay = self.edits.revise(scope, preview, "matikan efek suara", decision,
+                                           operation, "fixture", PROMPT_SHA256)
+        self.assertFalse(replay)
+        self.assertEqual(self.edits.revise(scope, preview, "matikan efek suara", decision,
+                                           operation, "fixture", PROMPT_SHA256), (job_id, True))
+        with self.fixture.db.transaction() as connection:
+            row = connection.execute("SELECT * FROM edit_jobs WHERE id = ?", (job_id,)).fetchone()
+            self.assertEqual(row["parent"], preview)
+            self.assertEqual(row["target"], "sound")
+            self.assertEqual(row["request"], "matikan efek suara")
+            self.assertEqual(len(row["request_digest"]), 64)
+            self.assertEqual(row["decision_digest"], decision.digest)
+            self.assertEqual(row["model"], "fixture")
+            self.assertEqual(row["prompt_sha256"], PROMPT_SHA256)
+            self.assertEqual(json.loads(row["operation"]), operation)
+            self.assertEqual(json.loads(row["applied_operations"]), [operation])
+            turns = connection.execute(
+                "SELECT kind, request, parent FROM edit_revision_turns WHERE project_id = ? ORDER BY rowid",
+                (project.id,)).fetchall()
+            self.assertEqual([(t["kind"], t["request"], t["parent"]) for t in turns],
+                             [("revision", "matikan efek suara", preview)])
+
+        job = self.edits.claim()
+        self.assertEqual(job["id"], job_id)
+        self.fixture.reopen()
+        edits = SqliteEdits(self.fixture.store, SqliteCuts(self.fixture.store))
+        self.assertIsNotNone(edits.work_input(job))
+        with self.fixture.db.transaction() as connection:
+            connection.execute("UPDATE projects SET cut_revision = ? WHERE id = ?", ("0" * 32, project.id))
+        self.assertFalse(edits.work_input(job))
+        with self.fixture.db.transaction() as connection:
+            connection.execute("UPDATE projects SET cut_revision = ? WHERE id = ?", (revision, project.id))
+        self.assertTrue(edits.work_input(job))
+        confirmation = self.fixture.projects.delete_confirmation(self.creator, project.id)
+        self.assertEqual(self.fixture.projects.delete_project(self.creator, confirmation).outcome, "deleted")
+        self.assertFalse(edits.work_input(job))
+        with self.fixture.db.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_revision_turns").fetchone()[0], 0)
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_jobs").fetchone()[0], 0)
