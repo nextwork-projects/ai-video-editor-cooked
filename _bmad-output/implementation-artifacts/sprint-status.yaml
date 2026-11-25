@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-20-2026 17:42
-last_updated: 11-24-2026 18:59
+last_updated: 11-25-2026 19:01
 project: ai-video-editor-cooked
 project_key: NOKEY
 tracking_system: file-system
@@ -55,10 +55,10 @@ development_status:
   3-2-restore-removals-and-approve-the-cut: done
   epic-3-retrospective: optional
 
-  epic-4: backlog
-  4-1-produce-a-styled-preview-from-the-approved-cut: backlog
-  4-2-revise-visuals-and-audio-through-conversation: backlog
-  4-3-approve-the-styled-edit: backlog
+  epic-4: done
+  4-1-produce-a-styled-preview-from-the-approved-cut: done
+  4-2-revise-visuals-and-audio-through-conversation: done
+  4-3-approve-the-styled-edit: done
   epic-4-retrospective: optional
 
   epic-5: backlog
