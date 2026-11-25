@@ -51,6 +51,10 @@ CUT_REQUEST = re.compile(r"^/api/work/([0-9a-f]{32})/cut/(start|corrections|appr
 CUT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/cut/([0-9a-f]{32})/(video|captions)$")
 CUT_BODY_FIELDS = {"start": set(), "corrections": {"revision", "text"},
                    "approve": {"revision"}, "styling-eligibility": {"revision"}}
+EDIT_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/edit$")
+EDIT_START = re.compile(r"^/api/work/([0-9a-f]{32})/edit/start$")
+EDIT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/video$")
+EDIT_BODY_FIELDS = {"start": {"revision"}}
 
 
 class Refused(Exception):
@@ -211,7 +215,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # --------------------------------------------------------------------- GET
     def do_HEAD(self):
-        if CUT_MEDIA.fullmatch(urlsplit(self.path).path):
+        path = urlsplit(self.path).path
+        if CUT_MEDIA.fullmatch(path) or EDIT_MEDIA.fullmatch(path):
             self.do_GET()
         else:
             self._error(Refused(404, "not_found"))
@@ -275,6 +280,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if match := CUT_STATUS.fullmatch(path):
                 self._json(200, self.app.cut(self._require_principal(), match[1], "status"))
+                return
+            if match := EDIT_STATUS.fullmatch(path):
+                self._json(200, self.app.edit(self._require_principal(), match[1], "status"))
+                return
+            if match := EDIT_MEDIA.fullmatch(path):
+                principal = self._require_principal()
+                try:
+                    grant = parse_qs(urlsplit(self.path).query, max_num_fields=8).get("playback", [])
+                except ValueError:
+                    raise Refused(404, "not_found") from None
+                if len(grant) != 1:
+                    raise Refused(404, "not_found")
+                media = self.app.edit(principal, match[1], "video", revision=match[2], playback=grant[0])
+                self._cut_video(*media)
                 return
             if match := CUT_MEDIA.fullmatch(path):
                 principal = self._require_principal()
@@ -345,6 +364,14 @@ class Handler(BaseHTTPRequestHandler):
                 answer = self.app.cut(principal, project, action,
                                       revision=payload.get("revision"), text=payload.get("text"))
                 status = 202 if "outcome" in answer and answer["outcome"] == "queued" else 200
+                self._json(status, answer)
+                return
+            if match := EDIT_START.fullmatch(path):
+                principal = self._require_principal()
+                if set(payload) != EDIT_BODY_FIELDS["start"]:
+                    raise Refused(400, "invalid_request", "Send only the cut revision for this styling request.")
+                answer = self.app.edit(principal, match[1], "start", revision=payload.get("revision"))
+                status = 202 if answer["outcome"] == "queued" else 200
                 self._json(status, answer)
                 return
             match = DELETE_PREVIEW.match(path)

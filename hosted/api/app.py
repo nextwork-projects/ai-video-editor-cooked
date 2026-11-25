@@ -19,11 +19,12 @@ from ..access import Access, AccessError, ELIGIBILITY_DENIED, Principal
 from ..admission import PRODUCTION, Admission
 from ..config import Config
 from ..cuts import Cuts, CutError
+from ..edits import Edits, EditError, StyleCatalog
 from ..entitlements import PROGRAM, SCOPE_PROGRAM, EntitlementError, Entitlements, seed_early_access_defaults
 from ..mailbox import LocalOutbox, OutboxError
 from ..persistence import (
-    SCHEMA_VERSION, Database, SqliteAccounts, SqliteCuts, SqliteEventLog, SqliteGrants, SqliteLinks,
-    SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions, open_database,
+    SCHEMA_VERSION, Database, SqliteAccounts, SqliteCuts, SqliteEdits, SqliteEventLog, SqliteGrants,
+    SqliteLinks, SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions, open_database,
 )
 from ..projects import (
     DELETE_CONFIRMATION_MESSAGE, DeleteConfirmation, ProjectError, Projects,
@@ -92,6 +93,7 @@ def project_view(project):
         "has_source": project.source is not None,
         "instructions_count": len(project.instructions),
         "results_count": len(project.results),
+        "edit_revision": project.edit_revision,
     }
 
 
@@ -116,6 +118,8 @@ class Composition:
     projects: Projects
     outbox: LocalOutbox
     cuts: Cuts
+    style_catalog: StyleCatalog
+    edits: Edits
 
     def close(self):
         self.database.close()
@@ -143,10 +147,26 @@ class Composition:
         entitlements = Entitlements(policies, store, program=PROGRAM)
         projects = Projects(store, admission, entitlements)
         outbox = LocalOutbox(config.outbox_path)
+        cuts_store = SqliteCuts(store)
+        cuts = Cuts(projects, admission, config.state_dir, store=cuts_store,
+                    playback_secret=config.confirmation_secret)
+        style_catalog = StyleCatalog()
+
+        def cut_media(scope, revision):
+            manifest = cuts.store.revision(scope, revision)
+            if manifest is None:
+                raise EditError("cut_unavailable")
+            try:
+                return cuts.videos.finalized_path(manifest["artifact"]["key"])
+            except OSError:
+                raise EditError("cut_unavailable") from None
+
+        edits = Edits(projects, admission, config.state_dir,
+                      store=SqliteEdits(store, cuts_store),
+                      playback_secret=config.confirmation_secret,
+                      styles=style_catalog, cut_media=cut_media)
         return cls(config, database, waitlist, access, admission, sessions, policies, master_history,
-                   store, entitlements, projects, outbox,
-                   Cuts(projects, admission, config.state_dir, store=SqliteCuts(store),
-                        playback_secret=config.confirmation_secret))
+                   store, entitlements, projects, outbox, cuts, style_catalog, edits)
 
 
 class Application:
@@ -246,8 +266,10 @@ class Application:
         if not isinstance(project_id, str) or not PROJECT_ID.match(project_id):
             raise ApiError(404, "not_found", "That project is not available.")
         try:
-            return project_view(self.parts.projects.open(principal, project_id))
-        except ProjectError:
+            view = project_view(self.parts.projects.open(principal, project_id))
+            view["preview"] = self.parts.edits.status(principal, project_id)
+            return view
+        except (ProjectError, EditError):
             raise ApiError(404, "not_found", "That project is not available.") from None
 
     def cut(self, principal, project_id, action, *, revision=None, text=None, playback=None):
@@ -273,6 +295,23 @@ class Application:
         except CutError as error:
             status = {"not_found": 404, "playback_expired": 410, "ambiguous_correction": 422,
                       "unrestorable_span": 422, "cut_not_allowed": 403}.get(error.code, 409)
+            raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
+
+    def edit(self, principal, project_id, action, *, revision=None, playback=None):
+        self._require(principal)
+        try:
+            if action == "status":
+                return self.parts.edits.status(principal, project_id)
+            if action == "video":
+                return self.parts.edits.playback(principal, project_id, revision, playback)
+            if action != "start":
+                raise ApiError(400, "invalid_request", "Unknown edit action.")
+            job_id, replayed = self.parts.edits.request(principal, project_id, revision)
+            return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
+        except ProjectError:
+            raise ApiError(404, "not_found", "This edit preview is not available.") from None
+        except EditError as error:
+            status = {"not_found": 404, "playback_expired": 410, "edit_not_allowed": 403}.get(error.code, 409)
             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
 
     def delete_preview(self, principal, project_id):

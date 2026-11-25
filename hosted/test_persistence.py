@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import hashlib
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -15,12 +17,13 @@ from unittest.mock import patch
 from .access import InMemoryWaitlist, LinkRecord, Principal
 from .admission import DEVELOPMENT, GRANTED, TEST_GRANT, EventRecord, Grant, GrantEvent
 from .cuts import CutError
+from .edits import EditError
 from .entitlements import (
     PROGRAM, Entitlements, InMemoryUsageLedger, PolicyRecord, SCOPE_ACCOUNT, SCOPE_PROGRAM,
 )
 from .persistence import (
-    Database, SqliteAccounts, SqliteCuts, SqliteEventLog, SqliteGrants, SqliteLinks, SqliteMasterHistory,
-    SqlitePolicyStore, SqliteProjects, SqliteSessions,
+    SCHEMA_VERSION, Database, SqliteAccounts, SqliteCuts, SqliteEdits, SqliteEventLog, SqliteGrants,
+    SqliteLinks, SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions,
 )
 from .persistence.sqlite import MIGRATIONS
 from .projects import (
@@ -105,10 +108,19 @@ class PersistenceTests(unittest.TestCase):
         self.fixture.cleanup()
 
     def test_migrations_are_recorded_and_idempotent(self):
-        expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review", "004_cut_approvals")
+        expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review",
+                    "004_cut_approvals", "005_styled_previews")
+        self.assertEqual(SCHEMA_VERSION, "005_styled_previews")
         self.assertEqual(self.fixture.db.migrations(), expected)
         self.fixture.db.migrate()
         self.assertEqual(self.fixture.db.migrations(), expected)
+        with self.fixture.db.transaction() as connection:
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(projects)")}
+            tables = {row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertIn("edit_revision", columns)
+        self.assertIn("edit_jobs", tables)
+        self.assertIn("edit_revisions", tables)
 
     def test_cut_approval_migration_preserves_legacy_draft_without_approving_it(self):
         legacy_dir = self.enterContext(tempfile.TemporaryDirectory())
@@ -443,3 +455,98 @@ class MigrationTests(unittest.TestCase):
             for path in sorted(root.rglob("*"), reverse=True):
                 path.unlink() if path.is_file() else path.rmdir()
             root.rmdir()
+
+
+class StyledPreviewPersistenceTests(unittest.TestCase):
+    """Styling dispatch and cut/deletion writers serialize on the same durable transaction."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="kembar-edit-store-"))
+        self.fixture = Fixture(self.root, capacity=2)
+        self.creator = self.fixture.sign_in()
+        self.fixture.grant(self.creator)
+        self.cuts = SqliteCuts(self.fixture.store)
+        self.edits = SqliteEdits(self.fixture.store, self.cuts)
+
+    def tearDown(self):
+        self.fixture.cleanup()
+
+    def prepare(self, command):
+        project = self.fixture.projects.claim(self.creator, command).project
+        self.fixture.store.pin_setup_style(project.account, project.program, project.id,
+                                           StylePin("style", "1"))
+        revision = hashlib.sha256(command.encode()).hexdigest()
+        with self.fixture.db.transaction() as connection:
+            connection.execute(
+                "INSERT INTO cut_revisions (id, project_id, parent, manifest) VALUES (?, ?, NULL, ?)",
+                (revision, project.id, "{}"))
+            connection.execute(
+                "INSERT INTO cut_approvals (id, project_id, revision, approved_at) VALUES (?, ?, ?, ?)",
+                (hashlib.sha256(revision.encode()).hexdigest(), project.id, revision,
+                 "1970-01-01T00:00:00Z"))
+            connection.execute("UPDATE projects SET stage = 'cut_review', cut_revision = ? WHERE id = ?",
+                               (revision, project.id))
+        confirmation = self.fixture.projects.delete_confirmation(self.creator, project.id)
+        return project, revision, confirmation
+
+    def test_edit_start_and_deletion_or_cut_publication_commit_in_one_order(self):
+        for start_first in (True, False):
+            with self.subTest(start_first=start_first):
+                project, revision, confirmation = self.prepare(f"edit-race-{start_first}")
+                scope = (project.account, project.program, project.id)
+                entered, release = Event(), Event()
+
+                def pause(*_):
+                    entered.set()
+                    if not release.wait(5):
+                        raise RuntimeError("test did not release the writer")
+
+                def start():
+                    def resolve(_scope, _pin):
+                        pause()
+                        raise EditError("style_unavailable")
+                    return self.edits.request(scope, revision, resolve, lambda *_: None)
+
+                def delete():
+                    original = self.fixture.store._valid_confirmation
+
+                    def paused_valid(subject):
+                        pause()
+                        return original(subject)
+
+                    with patch.object(self.fixture.store, "_valid_confirmation", side_effect=paused_valid):
+                        return self.fixture.projects.delete_project(self.creator, confirmation)
+
+                def publish_cut():
+                    with self.fixture.db.transaction() as connection:
+                        connection.execute(
+                            "UPDATE projects SET cut_revision = ? WHERE id = ?", ("0" * 32, project.id))
+
+                holder = start if start_first else delete
+                other = publish_cut if start_first else start
+                with ThreadPoolExecutor(2) as pool:
+                    first = pool.submit(holder)
+                    self.assertTrue(entered.wait(5))
+                    second = pool.submit(other)
+                    time.sleep(0.05)
+                    self.assertFalse(second.done(), "competing writer did not wait on the transaction")
+                    release.set()
+
+                    def outcome(future):
+                        try:
+                            return future.result(timeout=5)
+                        except EditError as error:
+                            return error.code
+
+                    first_result, second_result = outcome(first), outcome(second)
+                if start_first:
+                    self.assertEqual(first_result, "style_unavailable")
+                else:
+                    self.assertEqual(first_result.outcome, "deleted")
+                with self.fixture.db.transaction() as connection:
+                    self.assertEqual(connection.execute(
+                        "SELECT count(*) FROM edit_revisions WHERE project_id = ?",
+                        (project.id,)).fetchone()[0], 0)
+                    row = connection.execute(
+                        "SELECT edit_revision FROM projects WHERE id = ?", (project.id,)).fetchone()
+                    self.assertTrue(row is None or row[0] is None)

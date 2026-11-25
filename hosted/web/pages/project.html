@@ -46,3 +46,34 @@
     <button id="cut-approve" type="button" disabled>Approve cut</button>
   </div>
 </section>
+
+<section id="edit-panel" class="panel" hidden aria-labelledby="edit-title">
+  <h2 id="edit-title">Edit preview</h2>
+  <p class="stage-header" id="edit-stage-header" role="status" aria-live="polite">Edit preview · loading…</p>
+  <p id="edit-status" class="status" role="status" aria-live="polite"></p>
+  <button id="edit-start" type="button" hidden>Start styling</button>
+  <div id="edit-review" hidden>
+    <h3 id="edit-version">Edit preview</h3>
+    <p id="edit-replacement" role="status" aria-live="polite" hidden></p>
+    <div class="preview-grid">
+      <div class="preview-player">
+        <video id="edit-video" controls preload="metadata" playsinline aria-label="Styled edit preview video"></video>
+        <p id="edit-playback-error" role="status" hidden>Playback is unavailable or the link expired.</p>
+        <button id="edit-refresh-playback" type="button" class="secondary" hidden>Refresh playback</button>
+      </div>
+      <div class="preview-details">
+        <dl class="facts">
+          <div><dt>Result</dt><dd id="edit-result">—</dd></div>
+          <div><dt>Cut revision</dt><dd id="edit-cut-revision">—</dd></div>
+          <div><dt>Style version</dt><dd id="edit-style-version">—</dd></div>
+        </dl>
+        <h3>What this preview applies</h3>
+        <p id="edit-behavior">Captions, visuals and sound come from the selected style and the approved cut.</p>
+        <h3>Provenance</h3>
+        <p id="edit-provenance" class="meta"></p>
+        <p class="meta">This is an edit preview, not an approved master. Approving the edit comes later; the
+          final render allowance and your saved style are unchanged.</p>
+      </div>
+    </div>
+  </div>
+</section>

@@ -71,6 +71,8 @@ function formatSize(bytes) {
 function stageLabel(stage) {
   if (stage === "setup") return "Setup";
   if (stage === "cut_review") return "Cut review";
+  if (stage === "styling") return "Styling";
+  if (stage === "edit_review") return "Edit preview review";
   return stage ? String(stage) : "—";
 }
 
@@ -399,6 +401,7 @@ function startProject() {
       body.hidden = false;
       clearStatus(status);
       startCutReview("/api/work/" + encodeURIComponent(projectId) + "/cut");
+      startEditReview("/api/work/" + encodeURIComponent(projectId) + "/edit");
     } catch (error) {
       if (error.status === 401) { toSignIn(); return; }
       showInlineFailure(status, (error.payload && error.payload.message) || "This project could not be loaded.", () => load());
@@ -642,6 +645,175 @@ function startCutReview(endpoint) {
       submit("corrections", { revision: visibleRevision, text: note.value }, true);
     }
   });
+  panel.hidden = false;
+  refresh();
+}
+
+/* ------------------------------------------------------------ edit preview */
+function startEditReview(endpoint) {
+  const panel = document.getElementById("edit-panel");
+  const status = document.getElementById("edit-status");
+  const header = document.getElementById("edit-stage-header");
+  const start = document.getElementById("edit-start");
+  const review = document.getElementById("edit-review");
+  const version = document.getElementById("edit-version");
+  const replacement = document.getElementById("edit-replacement");
+  const video = document.getElementById("edit-video");
+  const playbackError = document.getElementById("edit-playback-error");
+  const refreshPlayback = document.getElementById("edit-refresh-playback");
+  const result = document.getElementById("edit-result");
+  const cutRevision = document.getElementById("edit-cut-revision");
+  const styleVersion = document.getElementById("edit-style-version");
+  const behavior = document.getElementById("edit-behavior");
+  const provenance = document.getElementById("edit-provenance");
+  let visibleRevision = null;
+  let timer;
+  let generation = 0;
+  let submitting = false;
+  let lastFailure = null;
+
+  function short(id) { return id ? id.slice(0, 8) : "—"; }
+
+  // Announce a live-region change only when the text really changes: no repeated chatter on poll.
+  function live(node, message, kind) {
+    if (!node) return;
+    node.hidden = false;
+    if (node.textContent !== message) node.textContent = message;
+    if (kind) node.dataset.kind = kind;
+    else delete node.dataset.kind;
+  }
+
+  function failure(message, retry) {
+    if (lastFailure === message) return;
+    lastFailure = message;
+    showInlineFailure(status, message, retry);
+  }
+
+  function draw(preview, reloadPlayback) {
+    const changed = visibleRevision !== preview.id;
+    if (!changed && !reloadPlayback) return;
+    playbackError.hidden = true;
+    refreshPlayback.hidden = true;
+    const resource = endpoint + "/" + encodeURIComponent(preview.id) + "/video";
+    const grant = "?playback=" + encodeURIComponent(preview.playback);
+    video.src = resource + grant;
+    if (!changed) return;
+    if (visibleRevision) {
+      live(replacement, "This edit preview replaces " + short(visibleRevision)
+        + ". Review the new version; approval does not carry over.", "muted");
+    } else {
+      replacement.hidden = true;
+      replacement.textContent = "";
+    }
+    visibleRevision = preview.id;
+    result.textContent = short(preview.id);
+    cutRevision.textContent = short(preview.cut_revision);
+    styleVersion.textContent = short(preview.style_version);
+    const p = preview.provenance || {};
+    behavior.textContent = (preview.captions || "Captions from the selected style.")
+      + " " + (preview.cards || "") + " " + (preview.zooms || "")
+      + " Sound effects: " + (preview.sfx || "—") + ". Music: " + (preview.music || "—")
+      + ". Framing: " + (preview.aspect || "9:16") + ".";
+    provenance.textContent = [p.engine_commit, p.style_id, p.style_version, p.cut_revision,
+      p.guidance_digest, p.instructions_digest].filter(Boolean)
+      .map((value, i) => (i % 2 === 0 ? "" : " ") + String(value).slice(0, 12)).join(" · ");
+    review.hidden = false;
+  }
+
+  async function refresh(requestError, reloadPlayback = false, notice = null) {
+    clearTimeout(timer);
+    const request = ++generation;
+    start.disabled = true;
+    try {
+      const data = await api(endpoint);
+      if (request !== generation) return;
+      const busy = data.state === "queued" || data.state === "running";
+      document.getElementById("project-stage").textContent = stageLabel(data.stage);
+      start.hidden = !data.can_start || busy;
+      start.disabled = false;
+      start.textContent = data.state === "failed" ? "Retry styling" : "Start styling";
+      if (data.review) draw(data.review, reloadPlayback);
+      const identity = data.review
+        ? " · result " + data.review.id + " · cut " + data.review.cut_revision
+          + " · style " + data.review.style_version
+        : "";
+      const label = busy ? "Previous preview" : data.review && data.review.stale
+        ? "Stale edit preview" : data.review ? "Edit preview" : "No preview yet";
+      live(header, stageLabel(data.stage) + " · " + label + identity);
+      live(version, (busy ? "Previous preview" : data.state === "failed" ? "Last confirmed preview"
+        : data.review && data.review.stale ? "Stale edit preview"
+          : data.review ? "Edit preview" : "No preview")
+        + " · " + (data.review ? short(data.review.id) : "—"));
+      lastFailure = null;
+      if (requestError) live(status, requestError, "error");
+      else if (busy) {
+        live(status, notice || (data.review
+          ? "Styling is processing. The previous preview is still available."
+          : "Preparing your edit preview. You can leave and return to this project."), "muted");
+      } else if (data.error) {
+        live(status, data.error + (data.review
+          ? " The previous preview is unchanged. You can retry." : ""), "error");
+      } else if (data.review && data.review.stale) {
+        live(status, "This preview was made from an older cut. Review the current cut and start styling again.",
+          "error");
+      } else if (data.review) {
+        live(status, "Edit preview ready for review. It is not an approved master.", "muted");
+      } else {
+        live(status, data.can_start ? "Ready to style the approved cut."
+          : "Approve the current cut and select a named style before styling.", "muted");
+      }
+      if (busy) timer = setTimeout(() => refresh(), 2000);
+    } catch (error) {
+      if (request !== generation) return;
+      if (error.status === 401) { toSignIn(); return; }
+      start.disabled = true;
+      if (error.status === 404) {
+        review.hidden = true;
+        video.removeAttribute("src");
+        video.replaceChildren();
+        video.load();
+        replacement.hidden = true;
+        start.hidden = true;
+        live(status, "This edit preview is not available.", "error");
+        return;
+      }
+      if (visibleRevision) live(version, "Last loaded preview · " + short(visibleRevision));
+      failure("The edit preview status could not be loaded.", () => refresh());
+    }
+  }
+
+  async function submit() {
+    if (submitting) return;
+    submitting = true;
+    clearTimeout(timer);
+    const request = ++generation;
+    start.disabled = true;
+    try {
+      const cut = await api(endpoint.replace(/\/edit$/, "/cut"));
+      const revision = cut.review && cut.review.id;
+      if (!revision) throw new Error("The approved cut is not available.");
+      const result = await api(endpoint + "/start", { method: "POST", body: { revision } });
+      if (request !== generation) return;
+      await refresh(null, false, result.outcome === "replayed"
+        ? "This styling request is already queued or processing." : null);
+    } catch (error) {
+      if (request !== generation) return;
+      if (error.status === 401) { toSignIn(); return; }
+      await refresh((error.payload && error.payload.message)
+        ? error.payload.message + ((error.payload.guidance && " " + error.payload.guidance) || "")
+        : error.message);
+    } finally {
+      submitting = false;
+    }
+  }
+
+  function showPlaybackError() {
+    playbackError.hidden = false;
+    refreshPlayback.hidden = false;
+  }
+  video.addEventListener("error", () => { if (video.error && video.hasAttribute("src")) showPlaybackError(); });
+  refreshPlayback.addEventListener("click", () => { if (!submitting) refresh(null, true); });
+  start.addEventListener("click", submit);
   panel.hidden = false;
   refresh();
 }

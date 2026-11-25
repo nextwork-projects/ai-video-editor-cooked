@@ -20,6 +20,8 @@ DENIED = "denied"
 DELETED = "deleted"
 STAGE_SETUP = "setup"
 STAGE_CUT_REVIEW = "cut_review"
+STAGE_STYLING = "styling"
+STAGE_EDIT_REVIEW = "edit_review"
 
 NO_IDENTITY_CONTEXT = "no_identity_context"
 NO_COMMAND_CONTEXT = "no_command_context"
@@ -92,6 +94,7 @@ class Project:
     source: str | None = None
     results: tuple[str, ...] = ()
     style_pin: StylePin | None = None
+    edit_revision: str | None = None
 
     def __post_init__(self):
         for name in ("id", "account", "command", "stage"):
@@ -109,6 +112,9 @@ class Project:
             raise ValueError("source must be a non-empty string or None")
         if self.style_pin is not None and type(self.style_pin) is not StylePin:
             raise ValueError("style_pin must be a StylePin or None")
+        if self.edit_revision is not None and (not isinstance(self.edit_revision, str)
+                                                or not self.edit_revision.strip()):
+            raise ValueError("edit_revision must be a non-empty string or None")
         if not isinstance(self.created_at, datetime):
             raise ValueError("created_at must be a datetime")
         instant = self.created_at
@@ -161,6 +167,7 @@ def _contents_digest(project):
         "source": project.source,
         "results": list(project.results),
         "style_pin": asdict(project.style_pin) if project.style_pin is not None else None,
+        "edit_revision": project.edit_revision,
     }
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode("utf-8")).hexdigest()
 

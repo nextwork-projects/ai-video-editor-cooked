@@ -20,7 +20,9 @@ from .admission import TEST_GRANT, GrantEvent
 from .api.app import Application, Composition
 from .api.http import KembarServer
 from .config import Config
+from .edits import canonical, guidance_dict
 from .cut_worker import Worker
+from .style_analysis import CaptionGuidance
 from .test_cuts import HAS_FFMPEG, FixtureEditorial, attach_fixture, fixture_engine, fixture_video
 from .web import PAGE_TITLES
 
@@ -685,3 +687,105 @@ class ReadinessTokenTests(unittest.TestCase):
         allowed = self.fixture.call("GET", "/api/readiness",
                                     headers={"Authorization": "Bearer " + "r" * 40})
         self.assertEqual(allowed.status, 200)
+
+
+@unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+class EditApiTests(unittest.TestCase):
+    """The authenticated HTTP surface for starting, reading and playing a styled preview."""
+
+    def setUp(self):
+        self.fixture = ServerFixture()
+        self.addCleanup(self.fixture.close)
+        parts = self.fixture.composition
+        self.owner = self.fixture.sign_in("creator@example.invalid")
+        self.other = self.fixture.sign_in("other@example.invalid")
+        self.fixture.grant("creator@example.invalid", "edit-http-grant")
+        principal = self.fixture.application.principal_for(self.owner)
+        self.project = parts.projects.claim(principal, "edit-http-journey").project
+        attach_fixture(parts, principal, self.project, fixture_video(self.fixture.root))
+        self.guidance = {"captions": CaptionGuidance(True, 70, 6.0, 3, 2, "sentence")}
+        parts.style_catalog.add(self.project.account, self.project.program, "style", "1",
+                                self.guidance, approved=True)
+        worker = Worker(parts.cuts, FixtureEditorial(), fixture_engine(self.fixture.root))
+        parts.cuts.request(principal, self.project.id)
+        self.assertTrue(worker.run_once())
+        self.revision = parts.cuts.status(principal, self.project.id)["review"]["id"]
+        parts.cuts.approve(principal, self.project.id, self.revision)
+        self.base = f"/api/work/{self.project.id}/edit"
+
+    def test_authenticated_status_start_media_and_boundaries(self):
+        call = self.fixture.call
+        parts = self.fixture.composition
+        before = parts.store.snapshot(parts.access.accounts.by_address(
+            "creator@example.invalid").id)
+
+        self.assertEqual(call("GET", self.base).status, 401)
+        self.assertEqual(call("GET", self.base, cookie=self.other).status, 404)
+        status = call("GET", self.base, cookie=self.owner).json()
+        self.assertEqual(status["stage"], "cut_review")
+        self.assertTrue(status["can_start"])
+        self.assertIsNone(status["review"])
+
+        start = self.base + "/start"
+        self.assertEqual(call("POST", start, body={"revision": self.revision}).status, 401)
+        self.assertEqual(call("POST", start, body={"revision": self.revision},
+                              cookie=self.owner, origin=None).status, 403)
+        self.assertEqual(call("POST", start, body={}, cookie=self.owner).status, 400)
+        self.assertEqual(call("POST", start, body={"revision": "0" * 32},
+                              cookie=self.owner).json()["error"], "stale_revision")
+        queued = call("POST", start, body={"revision": self.revision}, cookie=self.owner)
+        self.assertEqual((queued.status, queued.json()["outcome"]), (202, "queued"))
+        replay = call("POST", start, body={"revision": self.revision}, cookie=self.owner)
+        self.assertEqual((replay.status, replay.json()["outcome"]), (200, "replayed"))
+        self.assertEqual(replay.json()["job_id"], queued.json()["job_id"])
+        self.assertEqual(call("GET", self.base, cookie=self.owner).json()["state"], "queued")
+
+        from .edit_worker import Engine as EditEngine, Worker as EditWorker
+        from .test_edits import ffmpeg_renderer
+        self.assertTrue(EditWorker(parts.edits, EditEngine(renderer=ffmpeg_renderer)).run_once())
+        preview = call("GET", self.base, cookie=self.owner).json()
+        self.assertEqual(preview["stage"], "edit_review")
+        self.assertEqual(preview["review"]["cut_revision"], self.revision)
+        self.assertIsNone(preview["review"]["approval"])
+        self.assertEqual(preview["review"]["aspect"], "9:16")
+        self.assertEqual(preview["review"]["provenance"]["guidance_digest"], canonical(
+            {"style_id": "style", "version": "1", "guidance": guidance_dict(self.guidance)}))
+
+        media = f"{self.base}/{preview['review']['id']}/video"
+        self.assertEqual(call("GET", media, cookie=self.other).status, 404)
+        self.assertEqual(call("GET", media, cookie=self.owner).status, 404)
+        url = media + "?playback=" + preview["review"]["playback"]
+        whole = call("GET", url, cookie=self.owner)
+        self.assertEqual(whole.status, 200)
+        self.assertEqual(whole.body[4:8], b"ftyp")
+        self.assertEqual(call("HEAD", url, cookie=self.owner).body, b"")
+        partial = call("GET", url, cookie=self.owner, headers={"Range": "bytes=0-19"})
+        self.assertEqual((partial.status, partial.headers["Content-Range"]),
+                         (206, f"bytes 0-19/{len(whole.body)}"))
+        self.assertEqual(partial.body, whole.body[:20])
+
+        opened = call("GET", f"/api/work/{self.project.id}", cookie=self.owner).json()
+        self.assertEqual(opened["edit_revision"], preview["review"]["id"])
+        self.assertEqual(opened["preview"]["review"]["id"], preview["review"]["id"])
+        after = parts.store.snapshot(parts.access.accounts.by_address(
+            "creator@example.invalid").id)
+        self.assertEqual(after["masters_consumed"], before["masters_consumed"])
+        self.assertEqual(after["projects_held"], before["projects_held"])
+        self.assertEqual(len(parts.style_catalog._entries), 1)
+        with parts.database.transaction() as connection:
+            self.assertEqual(connection.execute(
+                "SELECT count(*) FROM edit_revisions WHERE project_id = ?",
+                (self.project.id,)).fetchone()[0], 1)
+
+    def test_named_style_refusal_does_not_queue_or_change_state(self):
+        parts = self.fixture.composition
+        parts.style_catalog._entries.clear()
+        refused = self.fixture.call("POST", self.base + "/start",
+                                    body={"revision": self.revision}, cookie=self.owner)
+        self.assertEqual(refused.status, 409)
+        self.assertEqual(refused.json()["error"], "style_not_selected")
+        self.assertIn("style", (refused.json()["guidance"] or "").lower())
+        with parts.database.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_jobs").fetchone()[0], 0)
+        self.assertEqual(self.fixture.call("GET", self.base,
+                                           cookie=self.owner).json()["stage"], "cut_review")

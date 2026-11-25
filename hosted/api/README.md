@@ -77,6 +77,9 @@ API (JSON, `no-store`):
 | `POST /api/work/<id>/cut/corrections` | session, same origin | queue correction intent for the current draft; JSON `{ "revision": "...", "text": "..." }` |
 | `POST /api/work/<id>/cut/approve` | session, same origin | record one approval for the exact reviewed revision; JSON `{ "revision": "..." }`; repeated approval returns the same event |
 | `POST /api/work/<id>/cut/styling-eligibility` | session, same origin | confirm the current revision is approved; JSON `{ "revision": "..." }`; starts no styling and reserves no quota |
+| `GET /api/work/<id>/edit` | session | styling status, `can_start`, and the current review preview with cut/style identity, provenance and a short-lived `review.playback` grant |
+| `POST /api/work/<id>/edit/start` | session, same origin | queue styling for the exact approved cut revision; JSON `{ "revision": "..." }`; repeated identical active requests replay the same job ID |
+| `GET` or `HEAD /api/work/<id>/edit/<revision>/video?playback=<grant>` | owner session and matching grant | private 9:16 edit-preview MP4, supports a single byte range |
 
 | `POST /api/work/<id>/delete-preview` | session | project identity, contents digest, consequence text, signed token |
 | `POST /api/work/<id>/delete` | session | `{contents, token}`; `deleted`, `stale_confirmation`, `delete_unavailable` |
@@ -97,6 +100,17 @@ an adjacent removal returns `overlapping_removal` with recovery guidance, and a 
 punctuation-only span returns `unrestorable_span`; neither queues a job nor changes the current
 revision. Approval authorizes styling only: no styling job, master reservation or stage change.
 
+Styling submissions return `202` with `{ "job_id": "...", "outcome": "queued" }`, or `200` with
+`"outcome": "replayed"` for an identical active job. `GET .../edit` reports the immutable preview
+revision, its cut revision, style version and provenance, and `review.approval` is always `null` -
+a preview is not an approval. Starting with an unapproved or superseded cut returns
+`cut_not_approved` or `stale_revision`; a missing, unapproved, stale-version or foreign named style
+returns `style_not_selected`, `style_not_approved`, `style_stale_version` or `style_foreign`, each with
+recovery text that says to reselect or approve that style. No style is substituted and no job is
+queued. An expired, foreign, wrong-revision or tampered media grant returns a generic `404` (or `410`
+for expiry); no object key or path is disclosed. Styling never consumes the master allowance, writes
+a saved style or creates an edit approval, learning action or final render.
+
 Errors are `{"error": "<code>", "message": "...", "guidance": "..."}` with a truthful status. A
 request without the exact `Origin`, without `Content-Type: application/json`, or over 16 KiB is
 refused before any operation. `POST` is the only mutating method; unknown routes are `404`.
@@ -113,6 +127,7 @@ refused before any operation. `POST` is the only mutating method; unknown routes
 | `Grants`, `EventLog` | `grants`, `events` |
 | `ProjectStore` | `projects`, `project_tombstones` |
 | Cut dispatch and review | `cut_jobs`, `cut_revisions`, project cut pointer |
+| Edit dispatch and published previews | `edit_jobs`, `edit_revisions`, `projects.edit_revision` |
 
 Migrations are files in `hosted/persistence/migrations/`, applied in one transaction and recorded in
 `schema_migrations`; `GET /api/readiness` reports the applied set. Project creation, deletion and
@@ -158,5 +173,5 @@ absent waitlist, wrong file mode, bad origin or a production request.
 ## Checks
 
 ```sh
-python3 -m unittest -v hosted.test_config hosted.test_persistence hosted.test_api hosted.test_web hosted.test_cuts
+python3 -m unittest -v hosted.test_config hosted.test_persistence hosted.test_api hosted.test_web hosted.test_cuts hosted.test_edits
 ```

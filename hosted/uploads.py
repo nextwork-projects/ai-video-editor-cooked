@@ -199,6 +199,11 @@ class PrivateLocalObjects:
                     self._allocated.discard(key)
 
 
+def edit_objects(state_dir):
+    """A distinct private root for styled-preview media, never the raw or cut key space."""
+    return PrivateLocalObjects(Path(state_dir) / "edit-objects")
+
+
 @dataclass
 class _Intent:
     id: str

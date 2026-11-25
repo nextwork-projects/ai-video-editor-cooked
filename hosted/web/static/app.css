@@ -255,6 +255,34 @@ button:disabled { cursor: progress; opacity: .72; }
 #cut-video { display: block; max-width: 100%; }
 #cut-transcript { overflow-wrap: anywhere; }
 
+.stage-header {
+  margin: 0 0 var(--space-inline);
+  padding: var(--space-control) var(--space-panel);
+  border-radius: var(--radius-s);
+  border: 1px solid var(--hairline);
+  border-left: 4px solid var(--sky);
+  background: var(--panel-raised);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-grid { display: grid; grid-template-columns: 1fr; gap: var(--space-gutter); }
+@media (min-width: 900px) { .preview-grid { grid-template-columns: 1fr 1.35fr; align-items: start; } }
+
+.preview-player { min-width: 0; }
+#edit-video {
+  display: block;
+  width: 100%;
+  max-width: 340px;
+  aspect-ratio: 9 / 16;
+  height: auto;
+  background: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-s);
+}
+.preview-details { min-width: 0; }
+.preview-details p { overflow-wrap: anywhere; }
+
 .empty {
   background: var(--panel);
   border: 1px dashed var(--control-outline);

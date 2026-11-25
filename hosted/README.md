@@ -112,6 +112,37 @@ storage, deployment isolation, deletion retention, or reconciliation of orphaned
 and workspaces after a process crash. Project deletion immediately revokes new review and media
 requests; bytes already sent and any retained storage copies are outside that logical revocation.
 
+## Styled preview from the approved cut (Story 4.1)
+
+Styling starts **only** from an approved, current cut and an exact, approved named style pinned to the
+project. `Edits.request` rechecks approval, cut currency, stage, active-job absence and style
+ownership/version/approval in one serialized transaction; the style catalog is process-local in this
+proof of concept, so the dispatch transaction snapshots the style id, version, instructions and
+content-addressed guidance into the immutable `edit_jobs` row. The worker never reads a saved style,
+a personal profile, `taste.json`, custom presets, a local review server or a browser login.
+
+The hosted adapter (`edit_worker.py`) materializes the pinned cut artifact and caption words from
+account-scoped objects into an isolated scratch directory with a worker-local `AI_EDITOR_HOME`, writes
+a pinned `style.json`, calls the unmodified cooked. `plan.py build` and `check.py plan`, renders through
+`edit.py`, and submits a manifest carrying engine, style and cut provenance. Only a complete manifest
+with the exact attempt binding, matching digests and provenance advances the project from `styling`
+to `edit_review`; staged or failed output is never reviewable. Results are fenced by the live lease,
+the current cut/style pin, the subject generation and the publication transaction. Stale, duplicate,
+expired, tampered and deleted-subject results cannot publish.
+
+The preview is shown in the project workspace as an **edit preview, never a master**. It carries a
+9:16 player with labeled controls and no autoplay audio, the exact result id, cut revision and style
+version in the stage header, and a textual provenance summary. A short-lived, owner-scoped playback
+grant serves the private `edit-objects` artifact through the project page; missing, expired, foreign
+or wrong-revision grants return a generic not-found. Styling never writes master history, never
+changes a saved named style or its pin, and creates no edit approval, learning proposal or final
+render - those belong to later stories. Media access and commands are account-private.
+
+Run `python3 -m unittest -v hosted.test_edits hosted.test_api.EditApiTests hosted.test_web` for the
+domain, real-worker/FFmpeg, HTTP and source checks. `python3 -m hosted.edit_worker` runs the separate
+worker against the same state directory; its default renderer needs the installed cooked. renderer,
+while the tests inject an FFmpeg renderer that produces a real playable 9:16 artifact.
+
 ## What is here
 
 `entitlements.py` is story 1.1: project capacity and master-render allowance as effective-dated,
@@ -335,6 +366,11 @@ These tests verify the callable service; deployed end-to-end upload has not been
 - `cuts.py` is the cut-review domain boundary: owner-scoped requests and approval, revision-bound manifest validation, verified restorations, immutable revisions and short-lived playback grants.
 - `cut_worker.py` runs the pinned cooked. engine in an isolated workspace, clips hosted keep padding at removed speech without modifying the local engine, and publishes only verified, provenance-bearing results; it fails closed without an approved provider.
 - `persistence/migrations/004_cut_approvals.sql` stores one approval per project and revision; the transactional styling gate lives next to the publication fence in `persistence/sqlite.py`.
+
+- `edits.py` is the styled-preview domain boundary: revision-bound jobs, manifest validation, digest
+  and binding helpers, scoped commands and playback grants. `edit_worker.py` reuses the unmodified
+  `plan.py`/`check.py`/`edit.py` behind an isolated, stateless adapter. Migration
+  `005_styled_previews.sql` adds immutable edit jobs/revisions and `projects.edit_revision`.
 - `browser_cut_smoke.py` is an opt-in local replay that drives the real review in headless Chrome: restore, replacement, approval, reload durability, stale-approval recovery and unsent-note preservation.
 
 ### Private style drafts

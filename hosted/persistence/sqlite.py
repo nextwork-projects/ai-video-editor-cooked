@@ -27,6 +27,7 @@ import json
 import secrets
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from time import time
 from pathlib import Path
@@ -35,9 +36,11 @@ from threading import RLock
 from ..access import Account, Accounts, LinkRecord, Links, Session, Sessions
 from ..admission import EventLog, EventRecord, Grant, GrantEvent, Grants
 from ..cuts import CutError, binding
+from ..edits import EditError, binding as edit_binding
 from ..entitlements import MasterConsumption, PolicyRecord, PolicyStore, PROGRAM
 from ..projects import (
-    CREATED, DELETED, DENIED, REPLAYED, PROJECT_NOT_IN_SETUP, STAGE_SETUP, STAGE_CUT_REVIEW, STALE_CONFIRMATION,
+    CREATED, DELETED, DENIED, REPLAYED, PROJECT_NOT_IN_SETUP, STAGE_SETUP, STAGE_CUT_REVIEW,
+    STAGE_STYLING, STAGE_EDIT_REVIEW, STALE_CONFIRMATION,
     STYLE_PIN_CONFLICT, UNKNOWN_PROJECT,
     DELETE_CONFIRMATION_MESSAGE, DELETE_REPLAYED_GUIDANCE, DELETE_STALE_GUIDANCE,
     ClaimResult, DeleteConfirmation, DeleteResult, NewProject, Project, ProjectError,
@@ -45,7 +48,7 @@ from ..projects import (
 )
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
-SCHEMA_VERSION = "004_cut_approvals"
+SCHEMA_VERSION = "005_styled_previews"
 
 
 def _iso(value):
@@ -457,7 +460,8 @@ class SqliteProjects(ProjectStore):
         return Project(row["id"], row["account"], row["program"], row["command"],
                        _moment(row["created_at"]), row["stage"],
                        tuple(json.loads(row["instructions"])), row["source"],
-                       tuple(json.loads(row["results"])), pin)
+                       tuple(json.loads(row["results"])), pin,
+                       row["edit_revision"] if "edit_revision" in row.keys() else None)
 
     def _live(self, connection, account, program, project_id):
         row = connection.execute(
@@ -856,6 +860,216 @@ class SqliteCuts:
         except _CutLeaseExpired:
             return False
         return True
+
+
+class _EditLeaseExpired(Exception):
+    """Roll back a result if the lease elapses while the publish transaction runs."""
+
+
+class SqliteEdits:
+    """Dispatch, fence and immutable publication for revision-bound styled previews.
+
+    Every start reuses the cut store's approval check inside the caller's write transaction. The
+    style catalog is process-local in this proof of concept, so the exact pinned identity and
+    guidance are snapshotted into the job here; the worker never reads a saved style again.
+    """
+
+    def __init__(self, projects, cuts_store, *, clock=time, lease_seconds=900, max_attempts=2,
+                 queue_seconds=3600):
+        if not 0 < lease_seconds <= 900 or not 1 <= max_attempts <= 3 or not 0 < queue_seconds <= 3600:
+            raise ValueError("invalid edit lease or retry bound")
+        self.projects = projects
+        self.cuts = cuts_store
+        self.db = projects.db
+        self.clock = clock
+        self.lease_seconds = lease_seconds
+        self.max_attempts = max_attempts
+        self.queue_seconds = queue_seconds
+
+    @staticmethod
+    def _live(connection, account, program, project_id):
+        return connection.execute(
+            "SELECT * FROM projects WHERE id = ? AND account = ? AND program = ?",
+            (project_id, account, program)).fetchone()
+
+    @staticmethod
+    def _manifest(connection, project_id, revision):
+        row = connection.execute(
+            "SELECT manifest FROM edit_revisions WHERE project_id = ? AND id = ?",
+            (project_id, revision)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def request(self, scope, cut_revision, resolve_style, check_cut):
+        with self.db.transaction() as connection:
+            project = self._live(connection, *scope)
+            if project is None:
+                raise EditError("not_found")
+            if project["cut_revision"] != cut_revision:
+                raise EditError("stale_revision")
+            if project["style_pin"] is None:
+                raise EditError("style_not_selected")
+            pin = json.loads(project["style_pin"])
+            snapshot = resolve_style(scope, _Pin(pin["style_id"], pin["version"], pin.get("instructions")))
+            now = self.clock()
+            self._expire(connection, now)
+            working = connection.execute(
+                "SELECT * FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
+                (project["id"],)).fetchone()
+            if working is not None:
+                if (working["cut_revision"] == cut_revision
+                        and working["style_pin"] == project["style_pin"]
+                        and working["guidance_digest"] == snapshot.guidance_digest
+                        and working["instructions_digest"] == snapshot.instructions_digest):
+                    return working["id"], True
+                raise EditError("edit_in_progress")
+            # Cut approval, currency, stage and active cut-job absence are checked atomically here.
+            try:
+                self.cuts.require_styling_approval(connection, scope, cut_revision)
+            except CutError as error:
+                raise EditError({"not_ready": "stale_revision"}.get(error.code, error.code)) from None
+            check_cut(scope, cut_revision)
+            instructions = snapshot.instructions
+            if instructions is not None and (type(instructions) is not str or len(instructions) > 4000):
+                raise EditError("style_unavailable")
+            manifest = self.cuts.revision(scope, cut_revision)
+            if manifest is None:
+                raise EditError("cut_unavailable")
+            job_id = secrets.token_hex(16)
+            connection.execute(
+                "INSERT INTO edit_jobs (id, project_id, account, program, cut_revision, style_pin, "
+                "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')",
+                (job_id, project["id"], project["account"], project["program"], cut_revision,
+                 project["style_pin"], snapshot.guidance_digest, snapshot.instructions_digest,
+                 json.dumps(snapshot.guidance, sort_keys=True), json.dumps(manifest, sort_keys=True),
+                 now + self.queue_seconds))
+            return job_id, False
+
+    def status(self, scope):
+        with self.db.transaction() as connection:
+            now = self.clock()
+            self._expire(connection, now)
+            project = self._live(connection, *scope)
+            if project is None:
+                raise EditError("not_found")
+            latest = connection.execute(
+                "SELECT state, error, expires, attempt, queued_until FROM edit_jobs "
+                "WHERE project_id = ? ORDER BY rowid DESC LIMIT 1",
+                (project["id"],)).fetchone()
+            job = dict(latest) if latest else None
+            can_start = bool(
+                project["stage"] == STAGE_CUT_REVIEW and project["cut_revision"]
+                and project["style_pin"] is not None
+                and not connection.execute(
+                    "SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
+                    (project["id"],)).fetchone()
+                and connection.execute(
+                    "SELECT 1 FROM cut_approvals WHERE project_id = ? AND revision = ?",
+                    (project["id"], project["cut_revision"])).fetchone())
+            return (self._manifest(connection, project["id"], project["edit_revision"]),
+                    job, project["stage"], can_start, project["cut_revision"])
+
+    def revision(self, scope, revision):
+        with self.db.transaction() as connection:
+            if self._live(connection, *scope) is None:
+                return None
+            return self._manifest(connection, scope[2], revision)
+
+    def _expire(self, connection, now):
+        # An elapsed running lease is retryable below the bound, not a failed job.
+        connection.execute(
+            "UPDATE edit_jobs SET state = 'queued', error = 'lease_expired', lease = NULL, expires = NULL, "
+            "queued_until = ? WHERE state = 'running' AND expires <= ? AND attempt < ?",
+            (now + self.queue_seconds, now, self.max_attempts))
+        connection.execute(
+            "UPDATE edit_jobs SET state = 'failed', error = 'attempts_exhausted', lease = NULL, expires = NULL "
+            "WHERE state = 'running' AND expires <= ? AND attempt >= ?", (now, self.max_attempts))
+        connection.execute(
+            "UPDATE edit_jobs SET state = 'failed', error = 'queue_expired', lease = NULL, expires = NULL "
+            "WHERE state = 'queued' AND queued_until <= ?", (now,))
+        # Return any project whose only job just expired to cut review.
+        connection.execute(
+            "UPDATE projects SET stage = ? WHERE stage = ? AND id NOT IN "
+            "(SELECT project_id FROM edit_jobs WHERE state IN ('queued', 'running'))",
+            (STAGE_CUT_REVIEW, STAGE_STYLING))
+
+    def claim(self):
+        with self.db.transaction() as connection:
+            now = self.clock()
+            self._expire(connection, now)
+            row = connection.execute(
+                "SELECT * FROM edit_jobs WHERE state = 'queued' OR (state = 'running' AND expires <= ?) "
+                "ORDER BY rowid LIMIT 1", (now,)).fetchone()
+            if row is None:
+                return None
+            lease, expires = secrets.token_hex(16), now + self.lease_seconds
+            connection.execute(
+                "UPDATE edit_jobs SET state = 'running', attempt = attempt + 1, lease = ?, expires = ?, "
+                "error = NULL WHERE id = ?", (lease, expires, row["id"]))
+            connection.execute(
+                "UPDATE projects SET stage = ? WHERE id = ? AND stage = ?",
+                (STAGE_STYLING, row["project_id"], STAGE_CUT_REVIEW))
+            return {**dict(row), "state": "running", "attempt": row["attempt"] + 1, "lease": lease,
+                    "expires": expires, "error": None}
+
+    def _current(self, connection, job):
+        row = connection.execute("SELECT * FROM edit_jobs WHERE id = ?", (job["id"],)).fetchone()
+        if row is None or dict(row) != job or row["state"] != "running" or row["expires"] <= self.clock():
+            return None
+        project = self._live(connection, row["account"], row["program"], row["project_id"])
+        if (project is None or project["cut_revision"] != row["cut_revision"]
+                or project["style_pin"] != row["style_pin"]
+                or project["stage"] not in (STAGE_CUT_REVIEW, STAGE_STYLING)):
+            return None
+        return project
+
+    def work_input(self, job):
+        with self.db.transaction() as connection:
+            return self._current(connection, job) is not None
+
+    def fail(self, job, error, *, retry=False):
+        with self.db.transaction() as connection:
+            if self._current(connection, job) is None:
+                return False
+            state = "queued" if retry and job["attempt"] < self.max_attempts else "failed"
+            connection.execute(
+                "UPDATE edit_jobs SET state = ?, error = ?, lease = NULL, expires = NULL WHERE id = ?",
+                (state, error, job["id"]))
+            connection.execute(
+                "UPDATE projects SET stage = ? WHERE id = ? AND stage = ? AND NOT EXISTS "
+                "(SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running'))",
+                (STAGE_CUT_REVIEW, job["project_id"], STAGE_STYLING, job["project_id"]))
+            return True
+
+    def publish(self, job, manifest):
+        encoded = json.dumps(manifest, allow_nan=False)
+        try:
+            with self.db.transaction() as connection:
+                project = self._current(connection, job)
+                if project is None or manifest.get("binding") != edit_binding(job):
+                    return False
+                revision = manifest["id"]
+                connection.execute(
+                    "INSERT INTO edit_revisions (id, project_id, cut_revision, manifest) VALUES (?, ?, ?, ?)",
+                    (revision, project["id"], job["cut_revision"], encoded))
+                connection.execute(
+                    "UPDATE projects SET edit_revision = ?, stage = ? WHERE id = ?",
+                    (revision, STAGE_EDIT_REVIEW, project["id"]))
+                connection.execute(
+                    "UPDATE edit_jobs SET state = 'completed', lease = NULL, expires = NULL WHERE id = ?",
+                    (job["id"],))
+                if job["expires"] <= self.clock():
+                    raise _EditLeaseExpired()
+        except _EditLeaseExpired:
+            return False
+        return True
+
+
+@dataclass(frozen=True)
+class _Pin:
+    style_id: str
+    version: str
+    instructions: str | None = None
 
 
 def open_database(path):

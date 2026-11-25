@@ -127,3 +127,39 @@ class SourceInventoryTests(unittest.TestCase):
                         'result.state === "no_change"', "node.textContent !== message"):
             self.assertIn(snippet, script)
         self.assertNotIn("innerHTML", script)
+
+    def test_edit_preview_has_stage_header_labelled_player_and_no_autoplay(self):
+        page = render("project", signed_in=True)
+        self.assertIn('id="edit-panel"', page)
+        self.assertRegex(page,
+            r'<p[^>]*id="edit-stage-header"[^>]*role="status"[^>]*aria-live="polite"')
+        self.assertRegex(page, r'<video[^>]*id="edit-video"[^>]*controls')
+        video = re.search(r'<video[^>]*id="edit-video"[^>]*>', page).group(0)
+        self.assertNotIn("autoplay", video)
+        self.assertIn("aria-label", video)
+        self.assertIn('playsinline', video)
+        self.assertIn('aria-label="Styled edit preview video"', page)
+        self.assertRegex(page, r'<p[^>]*id="edit-status"[^>]*role="status"[^>]*aria-live="polite"')
+        self.assertRegex(page, r'<button[^>]*id="edit-start"[^>]*type="button"[^>]*hidden>Start styling')
+        self.assertIn("Cut revision", page)
+        self.assertIn("Style version", page)
+        self.assertIn("edit preview, not an approved master", page.lower())
+        self.assertIn("final render allowance and your saved style are unchanged", page.lower())
+        script = (STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function startEditReview(endpoint)", script)
+        self.assertIn('startEditReview("/api/work/" + encodeURIComponent(projectId) + "/edit")', script)
+        flow = script.split("function startEditReview", 1)[1]
+        for snippet in ("request !== generation", "setTimeout(() => refresh(), 2000)",
+                        '"Previous preview"', '"Last confirmed preview"', '"Edit preview"',
+                        '"Stale edit preview"', 'data.review.stale', 'data.review.id',
+                        'data.review.cut_revision', 'data.review.style_version', "older cut",
+                        "node.textContent !== message", 'video.src = resource + grant',
+                        '"Styling is processing. The previous preview is still available."',
+                        '"This styling request is already queued or processing."'):
+            self.assertIn(snippet, flow)
+        self.assertNotIn("innerHTML", flow)
+        css = (STATIC / "app.css").read_text(encoding="utf-8")
+        self.assertIn(".stage-header", css)
+        self.assertIn(".preview-grid", css)
+        self.assertIn("aspect-ratio: 9 / 16", css)
+        self.assertIn("@media (min-width: 900px) { .preview-grid", css)
