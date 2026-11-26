@@ -22,7 +22,7 @@ jobs:
           python hosted/entitlements.py demo
           python hosted/access.py demo
           python hosted/admission.py demo
-          python -m unittest -v hosted.test_projects hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests hosted.test_style_drafts hosted.test_style_review hosted.test_named_styles hosted.test_cuts hosted.test_persistence hosted.test_edits
+          python -m unittest -v hosted.test_projects hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests hosted.test_style_drafts hosted.test_style_review hosted.test_named_styles hosted.test_cuts hosted.test_persistence hosted.test_edits hosted.test_learning
 
   # Manifests, skill and agent frontmatter, the shared contracts copy. Linux only: nothing OS-specific.
   plugins:
@@ -176,7 +176,7 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg chromium
       - name: Browser cut review smoke
         run: python -m hosted.browser_cut_smoke
-      - name: Browser edit approval smoke
+      - name: Browser edit approval and learning smoke
         run: python -m hosted.browser_edit_smoke
 
   # Plugin evals (tests/run_evals.sh): real model calls, so manual only and only when the repo has

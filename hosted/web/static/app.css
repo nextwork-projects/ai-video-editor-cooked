@@ -390,6 +390,12 @@ dialog::backdrop { background: rgba(7, 26, 36, .78); }
 .edit-approval p { overflow-wrap: anywhere; }
 .preview-details dd { overflow-wrap: anywhere; }
 .stage-header { overflow-wrap: anywhere; }
+#learning-panel { margin-top: var(--space-gutter); padding-top: var(--space-panel); border-top: 1px solid var(--hairline); }
+#learning-panel, #learning-panel dd, #learning-panel li { min-width: 0; overflow-wrap: anywhere; }
+#learning-panel h4 { margin-bottom: var(--space-inline); }
+#learning-panel ul { padding-left: var(--space-panel); }
+#learning-panel li + li { margin-top: var(--space-inline); }
+#learning-conflict { color: var(--secondary-text); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

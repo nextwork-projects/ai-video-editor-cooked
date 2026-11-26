@@ -201,13 +201,18 @@ class _SavedStyleRecord:
 
 
 class InMemoryStyleDrafts:
-    """Process-local queue and catalog. Review, worker transitions and style saves share one lock."""
+    """Process-local draft queue with an optional durable named-catalog port.
 
-    def __init__(self):
+    Review, worker transitions and approved saves share one lock. The catalog port stores saved
+    identities/history; source media processing is unchanged and still requires explicit adapters.
+    """
+
+    def __init__(self, *, catalog=None):
         self._jobs = {}
         self._records = {}
         self._styles = {}
         self._lock = Lock()
+        self._catalog = catalog
 
     def add(self, job):
         with self._lock:
@@ -292,10 +297,14 @@ class InMemoryStyleDrafts:
 
     def save_style(self, scope, draft_id, version, name):
         with self._lock:
+            display = _style_name(name)
+            if self._catalog is not None and display is not None and type(version) is str:
+                replay = self._catalog.saved_replay(scope, draft_id, version, display)
+                if replay is not None:
+                    return NamedStyleResult("saved", style=replay)
             found = self._records.get(draft_id)
             if found is None or found.scope != scope:
                 return _style_denied("unknown_draft", "This draft is not available.")
-            display = _style_name(name)
             if display is None:
                 return _style_denied("invalid_name", "Enter a name of 1–100 characters without control characters.")
             name_key = normalize("NFKC", normalize("NFKC", display).casefold())
@@ -314,6 +323,9 @@ class InMemoryStyleDrafts:
             if existing is not None:
                 return _style_denied("duplicate_name", "Choose another name for this style.")
 
+            if self._catalog is not None:
+                return self._catalog.save_approved(scope, draft_id, version, display, view.draft)
+
             id_ = "style_" + secrets.token_hex(16)
             if id_ in self._styles:
                 raise ValueError("style id already exists")
@@ -323,11 +335,17 @@ class InMemoryStyleDrafts:
             return result
 
     def list_styles(self, scope):
+        if self._catalog is not None:
+            return self._catalog.list_styles(scope)
         with self._lock:
             return NamedStyleResult("listed", styles=tuple(style.view for style in self._styles.values()
                                                          if style.scope == scope))
 
     def select_style(self, scope, style_id, version, instructions, pin_project):
+        if self._catalog is not None:
+            if type(version) is not str:
+                return _style_denied("stale_version", "Reload saved styles and review the version before selecting it.")
+            return self._catalog.select_style(scope, style_id, version, instructions, pin_project)
         # Catalog lock before project publication fence; no project operation acquires this lock.
         with self._lock:
             saved = self._styles.get(style_id)

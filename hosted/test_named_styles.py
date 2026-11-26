@@ -116,6 +116,73 @@ class NamedStylesTests(TestCase):
         self.assertEqual(self.references.open_media.call_count, 3)
         self.analyzer.analyze.assert_called_once()
 
+    def test_durable_catalog_bridge_keeps_owned_versions_and_name_concurrency(self):
+        import tempfile
+        from pathlib import Path
+        from hosted.persistence import open_database, SqliteStyleCatalog
+        from hosted.edits import StyleCatalog
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        db = open_database(root / "catalog.sqlite3")
+        self.addCleanup(db.close)
+        second_db = open_database(root / "catalog.sqlite3")
+        self.addCleanup(second_db.close)
+        catalog, other_catalog = SqliteStyleCatalog(db), SqliteStyleCatalog(second_db)
+        self.drafts._catalog = catalog
+        proposal = self.proposal()
+        first = self.save(proposal, "Durable name").style
+        self.assertEqual(self.save(proposal, "Durable name").style, first)
+        resolver = StyleCatalog(other_catalog)
+        # The same opaque style ID in another account cannot shadow a valid owned pin.
+        resolver.add(self.other.account, self.admission.program, first.id, first.version,
+                     {"captions": CaptionGuidance(False)}, name="Other owner's style")
+        pin = StylePin(first.id, first.version, "video-local")
+        exact = resolver.resolve((self.owner.account, self.admission.program, "unused"), pin)
+        self.assertEqual(exact.guidance["captions"]["present"], True)
+        self.assertEqual(exact.instructions, "video-local")
+        resolver.add(self.owner.account, self.admission.program, first.id, "unapproved", {},
+                     name="Durable name", approved=False)
+        self.assertEqual(self.api.list_styles(self.owner).styles, (first,))
+        fresh_drafts = InMemoryStyleDrafts(catalog=other_catalog)
+        fresh_api = StyleDrafts(fresh_drafts, self.admission, projects=self.projects)
+        self.assertEqual(fresh_api.list_styles(self.owner).styles, (first,))
+        self.assertEqual(fresh_api.save_style(self.owner, proposal.draft_id, version=proposal.version,
+                                               name="Durable name").style, first)
+        project = self.projects.claim(self.owner, "cold-select").project
+        self.assertEqual(fresh_api.select_style(self.owner, project.id, style_id=first.id,
+                                                 version=first.version).outcome, "selected")
+
+        staging_admission = self.admit(STAGING)
+        staging_projects = self.project_api(InMemoryProjects(), staging_admission)
+        staging_drafts = InMemoryStyleDrafts(catalog=other_catalog)
+        staging_api = StyleDrafts(staging_drafts, staging_admission, private_references=self.references,
+                                  projects=staging_projects)
+        staged = staging_api.submit(self.owner, traits=("captions",), instructions=BRIEF,
+                                    reference_ids=REFERENCES)
+        self.assertTrue(StyleDraftWorker(staging_drafts, staging_admission, self.analyzer,
+                                         private_references=self.references).run(staged.draft_id))
+        staged_proposal = staging_api.status(self.owner, staged.draft_id)
+        staged_proposal = staging_api.approve(self.owner, staged.draft_id, version=staged_proposal.version)
+        self.assertEqual(staging_api.save_style(self.owner, staged_proposal.draft_id,
+                                                version=staged_proposal.version, name="Staging only").reason,
+                         "catalog_unavailable")
+        staging_project = staging_projects.claim(self.owner, "staging-select").project
+        self.assertEqual(staging_api.select_style(self.owner, staging_project.id, style_id=first.id,
+                                                  version=first.version).reason, "unknown_style")
+        self.assertEqual(fresh_api.list_styles(self.owner).styles, (first,))
+
+        another = self.proposal()
+        self.assertEqual(self.save(another, "Durable name").reason, "duplicate_name")
+        self.assertEqual(fresh_api.list_styles(self.owner).styles, (first,))
+        barrier = Barrier(2, timeout=5)
+        def save(port):
+            barrier.wait()
+            return port.save_approved(self.api._scope(self.owner.account), proposal.draft_id,
+                                      proposal.version, "Concurrent durable", proposal.draft)
+        with ThreadPoolExecutor(2) as pool:
+            results = tuple(pool.map(save, (catalog, other_catalog)))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(len(self.api.list_styles(self.owner).styles), 2)
+
     def test_names_are_trimmed_validated_and_normalized_for_uniqueness(self):
         approved = self.proposal()
         for invalid in (None, {}, " \u2003 ", "a" * 101, "\tHey", "Hi\n", "a\x00b", "a\x85b", "a\ud800",

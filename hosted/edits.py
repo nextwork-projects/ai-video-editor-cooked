@@ -359,26 +359,29 @@ def snapshot_style(pin, guidance, *, version=None):
 
 
 class StyleCatalog:
-    """Process-local saved-style resolver for this proof of concept.
+    """Saved-style resolver with an optional durable catalog port.
 
-    The named-style catalog is process-local here; the dispatch transaction snapshots the exact
-    identity and guidance into the job, so the worker never consults this registry and cannot drift
-    to a different version. Entries are account/program scoped, so a foreign or unapproved style is
-    a named refusal rather than a silent substitution.
+    Hosted composition always supplies durable storage. `_entries` remains a development fixture
+    inventory; resolving hosted pins never depends on that process-local inventory.
     """
 
-    def __init__(self):
+    def __init__(self, store=None):
         self._entries = {}
+        self.store = store
 
-    def add(self, account, program, style_id, version, guidance, *, approved=True):
+    def add(self, account, program, style_id, version, guidance, *, approved=True, name=None):
         snapshot = snapshot_style(_Pin(style_id, version, None), guidance, version=version)
+        if self.store is not None:
+            self.store.register(account, program, snapshot, name=name, approved=approved)
         self._entries[(account, program, style_id, version)] = (snapshot, bool(approved))
         return snapshot
 
     def resolve(self, scope, pin):
+        if self.store is not None:
+            return self.store.resolve(scope, pin)
         account, program, _ = scope
         key = (account, program, pin.style_id, pin.version)
-        for (other_account, other_program, other_id, other_version) in self._entries:
+        for (other_account, other_program, other_id, other_version) in (() if key in self._entries else self._entries):
             if (other_id, other_version) == (pin.style_id, pin.version) and (
                     other_account, other_program) != (account, program):
                 raise EditError("style_foreign")

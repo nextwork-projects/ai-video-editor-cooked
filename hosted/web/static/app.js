@@ -678,6 +678,7 @@ function startCutReview(endpoint) {
 
 /* ------------------------------------------------------------ edit preview */
 function startEditReview(endpoint) {
+  const learning = startLearningReview(endpoint.replace(/\/edit$/, "/learning"));
   const panel = document.getElementById("edit-panel");
   const status = document.getElementById("edit-status");
   const header = document.getElementById("edit-stage-header");
@@ -795,6 +796,7 @@ function startEditReview(endpoint) {
   async function refresh(requestError, reloadPlayback = false, notice = null) {
     clearTimeout(timer);
     const request = ++generation;
+    learning.invalidate();
     start.disabled = true;
     approve.disabled = true;
     statusConfirmed = false;
@@ -810,10 +812,10 @@ function startEditReview(endpoint) {
       start.textContent = data.state === "failed" ? "Retry styling" : "Start styling";
       if (data.review) draw(data.review, reloadPlayback);
       approve.disabled = !data.can_approve || !data.review || data.review.id !== visibleRevision;
-      live(approvalStatus, !data.review ? "" : data.approval_blocker
+       live(approvalStatus, !data.review ? "" : data.approval_blocker
         ? data.approval_message || "Reload the current preview before approving."
         : data.approval_usable ? "Approved edit · " + data.review.id
-          + ". Approval does not start learning or a master render."
+          + ". Learning reviews the applied changes; your saved style is unchanged."
         : "This edit is not approved. Review this exact revision before approving.");
       drawTurns(data.conversation);
       form.dataset.ready = data.can_revise ? "1" : "";
@@ -827,6 +829,7 @@ function startEditReview(endpoint) {
             + "and change requests are not available.";
       }
       lockRevision(revisionSubmitting);
+      learning.confirm(data);
       const identity = data.review
         ? " · result " + data.review.id + " · cut " + data.review.cut_revision
           + " · style " + data.review.style_id + " · version " + data.review.style_version
@@ -874,6 +877,7 @@ function startEditReview(endpoint) {
       lockRevision(true);
       live(approvalStatus, "Current preview and approval status are unconfirmed. Retry to check.");
       if (error.status === 404) {
+        learning.hide();
         review.hidden = true;
         video.removeAttribute("src");
         video.replaceChildren();
@@ -904,6 +908,7 @@ function startEditReview(endpoint) {
     start.disabled = true;
     approve.disabled = true;
     statusConfirmed = false;
+    learning.invalidate();
     lockRevision(true);
     notifyReview("edit", true);
     try {
@@ -934,6 +939,7 @@ function startEditReview(endpoint) {
       return;
     }
     revisionSubmitting = true;
+    learning.invalidate();
     approve.disabled = true;
     notifyReview("edit", true);
     const typed = note.value;
@@ -973,6 +979,7 @@ function startEditReview(endpoint) {
   async function approveEdit() {
     if (submitting || revisionSubmitting || approve.disabled || !statusConfirmed || !visibleRevision) return;
     submitting = true;
+    learning.invalidate();
     const revision = visibleRevision;
     const request = ++generation;
     clearTimeout(timer);
@@ -1012,6 +1019,7 @@ function startEditReview(endpoint) {
       ++generation;
       clearTimeout(timer);
       statusConfirmed = false;
+      learning.invalidate();
       start.disabled = true;
       approve.disabled = true;
       lockRevision(true);
@@ -1021,6 +1029,176 @@ function startEditReview(endpoint) {
   window.addEventListener("focus", () => { if (!submitting && !revisionSubmitting) refresh(); });
   panel.hidden = false;
   refresh();
+}
+
+function startLearningReview(endpoint) {
+  const panel = document.getElementById("learning-panel");
+  const status = document.getElementById("learning-status");
+  const identity = document.getElementById("learning-identity");
+  const conflict = document.getElementById("learning-conflict");
+  const details = document.getElementById("learning-details");
+  const candidates = document.getElementById("learning-candidates");
+  const exclusions = document.getElementById("learning-exclusions");
+  const changes = document.getElementById("learning-changes");
+  const retry = document.getElementById("learning-retry");
+  const refresh = document.getElementById("learning-refresh");
+  const proceed = document.getElementById("learning-continue");
+  let generation = 0, source = null, current = null, submitting = false, confirmed = false, timer;
+  let pendingContinue = null;
+  const dismissed = new Set();
+
+  function key(data) { return endpoint + ":" + data.analysis_id; }
+  function continued(data) {
+    try { return dismissed.has(key(data)) || sessionStorage.getItem(key(data)) === "continued"; }
+    catch (_) { return dismissed.has(key(data)); }
+  }
+  function announce(text) {
+    if (status.textContent !== text) status.textContent = text;
+  }
+  function clearResult() {
+    details.hidden = true;
+    candidates.replaceChildren(); exclusions.replaceChildren(); changes.replaceChildren();
+    identity.replaceChildren();
+    conflict.hidden = true; conflict.textContent = "";
+    panel.removeAttribute("data-analysis");
+    panel.removeAttribute("data-proposal");
+    panel.removeAttribute("data-state");
+  }
+  function controls() {
+    const canStart = current && current.state === "idle" && current.approval_id;
+    retry.disabled = submitting || !confirmed || !source || !current || !(current.can_retry || canStart)
+      || current.revision !== source.revision || current.approval_id !== source.approval
+      || ["queued", "running"].includes(current.state) || continued(current);
+    retry.textContent = canStart ? "Start learning" : "Retry learning";
+    refresh.disabled = submitting || !source;
+  }
+  function invalidate() {
+    ++generation; clearTimeout(timer); source = null; confirmed = false; current = null;
+    clearResult(); controls();
+    panel.dataset.state = "unconfirmed";
+    panel.dataset.proposal = "";
+    if (!panel.hidden) announce("Current edit approval is unconfirmed. Refresh the edit to check.");
+  }
+  function list(node, rows, empty) {
+    node.replaceChildren();
+    if (!rows.length) node.append(el("li", { text: empty }));
+    for (const row of rows) {
+      node.append(el("li", {}, el("p", { text: row.summary }),
+        el("p", { class: "meta", text: "Applied in edit: " + row.evidence.map(id => id.slice(0, 8)).join(", ") })));
+    }
+  }
+  function draw(data) {
+    clearResult();
+    const style = data.style || {};
+    const facts = [["Edit revision", data.revision], ["Cut revision", data.cut_revision],
+      ["Named style", style.name || "Name unavailable"], ["Base version", style.base_version],
+      ["Current version", style.current_version || "Unavailable"]];
+    for (const [label, value] of facts) identity.append(el("div", {}, el("dt", { text: label }), el("dd", { text: value || "—" })));
+    panel.dataset.analysis = data.analysis_id || "";
+    panel.dataset.proposal = data.proposal_id || "";
+    panel.dataset.state = data.state;
+    refresh.hidden = true;
+    if (continued(data)) {
+      announce("Continued without saving. Your saved style is unchanged.");
+      return;
+    }
+    if (data.state === "queued" || data.state === "running") {
+      announce("Checking the applied changes for reusable preferences… Nothing has been saved.");
+    } else if (data.state === "ready" && data.result) {
+      announce(data.result.summary);
+      details.hidden = false;
+      list(candidates, data.result.candidates, "No reusable changes.");
+      list(exclusions, data.result.exclusions, "No video-specific exclusions.");
+      changes.replaceChildren();
+      for (const change of data.result.changes) changes.append(el("li", {
+        text: ({captions: "Captions", visuals: "Visuals", music: "Music", sound: "Sound effects"}[change.target]
+          || "Change") + " · " + change.action.replaceAll("_", " ") + " · " + change.revision.slice(0, 8) }));
+      if (!data.result.changes.length) changes.append(el("li", { text: "No applied corrections." }));
+      if (data.conflict) {
+        conflict.hidden = false;
+        conflict.textContent = "This style has a newer approved version. These suggestions use the displayed base version. A new review is required; nothing was saved.";
+      }
+    } else {
+      announce(data.message || (data.state === "idle" ? "This edit was approved before learning was available. Approve it again to start learning."
+        : "This learning review is no longer current. Review the current edit before retrying."));
+    }
+  }
+  async function load() {
+    if (!source) return;
+    const expected = { ...source }, request = ++generation;
+    clearTimeout(timer); confirmed = false; controls();
+    try {
+      const data = await api(endpoint);
+      if (request !== generation || !source || source.revision !== expected.revision
+        || source.approval !== expected.approval) return;
+      current = data;
+      confirmed = data.revision === expected.revision && data.approval_id === expected.approval;
+      if (!confirmed) {
+        clearResult();
+        announce(data.state === "idle" && data.revision === expected.revision && !data.approval_id
+          ? "This edit is not approved yet. Approve it to start learning."
+          : "This learning review does not match the approved edit. Refresh the edit to check.");
+        return;
+      }
+      if (pendingContinue === JSON.stringify(source) && data.analysis_id) {
+        dismissed.add(key(data));
+        try { sessionStorage.setItem(key(data), "continued"); } catch (_) { /* Optional browser memory. */ }
+        pendingContinue = null;
+      }
+      draw(data);
+      if (["queued", "running"].includes(data.state)) timer = setTimeout(load, 1000);
+    } catch (error) {
+      if (request !== generation) return;
+      confirmed = false; current = null; clearResult();
+      if (error.status === 401) { toSignIn(); return; }
+      if (error.status === 404) { hide(); return; }
+      announce("Learning could not be confirmed. Refresh to check, or continue without saving.");
+      refresh.hidden = false;
+    } finally { controls(); }
+  }
+  function confirm(data) {
+    if (!data.review || !data.approval_usable || data.approval_blocker || data.review.stale) {
+      invalidate(); panel.hidden = true; return;
+    }
+    source = { revision: data.review.id, approval: data.review.approval.id };
+    panel.hidden = false;
+    load();
+  }
+  retry.addEventListener("click", async () => {
+    if (retry.disabled || !source || !current) return;
+    const expected = { ...source }, analysis = current.analysis_id, request = ++generation;
+    submitting = true; confirmed = false; clearTimeout(timer); clearResult(); controls();
+    announce("Checking the applied changes again…");
+    try {
+      if (current.state === "idle") {
+        await api(endpoint + "/request", { method: "POST", body: { revision: expected.revision } });
+      } else {
+        await api(endpoint + "/retry", { method: "POST", body: { revision: expected.revision, analysis_id: analysis } });
+      }
+      if (request !== generation || !source || source.revision !== expected.revision) return;
+      await load();
+    } catch (error) {
+      if (request !== generation) return;
+      announce(error.message || "Learning could not be restarted. Refresh to check.");
+      refresh.hidden = false;
+    } finally { submitting = false; controls(); }
+  });
+  refresh.addEventListener("click", load);
+  proceed.addEventListener("click", () => {
+    if (current && current.analysis_id) {
+      dismissed.add(key(current));
+      try { sessionStorage.setItem(key(current), "continued"); } catch (_) { /* Optional browser memory. */ }
+    } else if (source) pendingContinue = JSON.stringify(source);
+    clearResult(); controls();
+    announce("Continued without saving. Your saved style is unchanged.");
+    document.getElementById("learning-title").focus();
+  });
+  function hide() {
+    invalidate();
+    panel.hidden = true;
+    status.textContent = "";
+  }
+  return { invalidate, confirm, hide };
 }
 
 /* -------------------------------------------------------------- references */

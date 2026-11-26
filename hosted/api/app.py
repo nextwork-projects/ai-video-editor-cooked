@@ -20,11 +20,14 @@ from ..admission import PRODUCTION, Admission
 from ..config import Config
 from ..cuts import Cuts, CutError
 from ..edits import Edits, EditError, StyleCatalog
+from ..learning import Learning, LearningError
+from ..style_drafts import InMemoryStyleDrafts, StyleDrafts
 from ..entitlements import PROGRAM, SCOPE_PROGRAM, EntitlementError, Entitlements, seed_early_access_defaults
 from ..mailbox import LocalOutbox, OutboxError
 from ..persistence import (
     SCHEMA_VERSION, Database, SqliteAccounts, SqliteCuts, SqliteEdits, SqliteEventLog, SqliteGrants,
-    SqliteLinks, SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions, open_database,
+    SqliteLinks, SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions,
+    SqliteStyleCatalog, SqliteLearning, open_database,
 )
 from ..projects import (
     DELETE_CONFIRMATION_MESSAGE, DeleteConfirmation, ProjectError, Projects,
@@ -121,6 +124,8 @@ class Composition:
     style_catalog: StyleCatalog
     interpreter: object | None
     edits: Edits
+    learning: Learning
+    style_drafts: StyleDrafts
 
     def close(self):
         self.database.close()
@@ -151,7 +156,9 @@ class Composition:
         cuts_store = SqliteCuts(store)
         cuts = Cuts(projects, admission, config.state_dir, store=cuts_store,
                     playback_secret=config.confirmation_secret)
-        style_catalog = StyleCatalog()
+        catalog_store = SqliteStyleCatalog(database)
+        style_catalog = StyleCatalog(catalog_store)
+        style_drafts = StyleDrafts(InMemoryStyleDrafts(catalog=catalog_store), admission, projects=projects)
 
         def cut_media(scope, revision):
             manifest = cuts.store.revision(scope, revision)
@@ -168,12 +175,17 @@ class Composition:
                 interpreter = OpenAIInterpreter.from_env()
             except EditError:
                 interpreter = None
+        learning_store = SqliteLearning(None, catalog_store)
+        edits_store = SqliteEdits(store, cuts_store, learning=learning_store)
         edits = Edits(projects, admission, config.state_dir,
-                      store=SqliteEdits(store, cuts_store),
+                      store=edits_store,
                       playback_secret=config.confirmation_secret,
                       styles=style_catalog, cut_media=cut_media, interpreter=interpreter)
+        learning_store.bind_edits(edits.store)
+        learning = Learning(projects, store=learning_store)
         return cls(config, database, waitlist, access, admission, sessions, policies, master_history,
-                   store, entitlements, projects, outbox, cuts, style_catalog, interpreter, edits)
+                   store, entitlements, projects, outbox, cuts, style_catalog, interpreter, edits,
+                   learning, style_drafts)
 
 
 class Application:
@@ -313,7 +325,16 @@ class Application:
             if action == "video":
                 return self.parts.edits.playback(principal, project_id, revision, playback)
             if action == "approve":
-                return {"approval": self.parts.edits.approve(principal, project_id, revision)}
+                approval = self.parts.edits.approve(principal, project_id, revision)
+                payload = {"approval": approval}
+                try:
+                    learning = self.parts.learning.status(principal, project_id)
+                except (LearningError, ProjectError):
+                    learning = None
+                if (learning is not None and learning.get("revision") == revision
+                        and learning.get("approval_id") == approval["id"]):
+                    payload["learning"] = learning
+                return payload
             if action == "learning-prerequisite":
                 return self.parts.edits.learning_prerequisite(principal, project_id, revision)
             if action == "master-prerequisite":
@@ -336,6 +357,21 @@ class Application:
                       "revision_egress_not_consented": 422, "provider_decision_invalid": 422,
                       "no_change": 422, "interpretation_unavailable": 503}.get(error.code, 409)
             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
+
+    def learning(self, principal, project_id, action, *, revision=None, analysis_id=None):
+        self._require(principal)
+        try:
+            if action == "status":
+                return self.parts.learning.status(principal, project_id)
+            if action == "request":
+                return self.parts.learning.request(principal, project_id, revision)
+            if action == "retry":
+                return self.parts.learning.retry(principal, project_id, revision, analysis_id)
+            raise ApiError(400, "invalid_request", "Unknown learning action.")
+        except ProjectError:
+            raise ApiError(404, "not_found", "This learning review is not available.") from None
+        except (LearningError, EditError) as error:
+            raise ApiError(404 if error.code == "not_found" else 409, error.code, error.message) from None
 
     def delete_preview(self, principal, project_id):
         self._require(principal)

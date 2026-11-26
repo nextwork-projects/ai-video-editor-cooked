@@ -204,6 +204,7 @@ class EditsTests(unittest.TestCase):
         cut_sha = hashlib.sha256(b"cut-bytes").hexdigest()
         data = synthetic_manifest(job, cut_sha=cut_sha, cut_bytes=9)
         data.update(behavior)
+        data["provenance"].update(behavior)
         key = "9" * 64
         data["artifact"] = {"bytes": 13, "sha256": hashlib.sha256(b"preview-bytes").hexdigest()}
         data["verification"] = verification_receipt(job, cut_sha, data["plan_sha256"],
@@ -305,6 +306,8 @@ class EditsTests(unittest.TestCase):
         for options, code in cases:
             with self.subTest(code=code):
                 self.parts.style_catalog._entries.clear()
+                with self.parts.database.transaction() as connection:
+                    connection.execute("DELETE FROM named_styles")
                 if code != "style_not_selected":
                     self.register_style(**options)
                 with self.assertRaises(EditError) as caught:
@@ -333,11 +336,10 @@ class EditsTests(unittest.TestCase):
         job = self.store.claim()
         self.assertEqual(job["id"], first)
         self.assertEqual(self.start(revision), (first, True))
-        # A changed guidance snapshot for the same exact pin is a different request.
-        self.register_style(guidance={"captions": CaptionGuidance(False)})
-        with self.assertRaises(EditError) as caught:
-            self.start(revision)
-        self.assertEqual(caught.exception.code, "edit_in_progress")
+        # The durable catalog refuses changing content under an immutable existing version.
+        with self.assertRaisesRegex(ValueError, "immutable style version"):
+            self.register_style(guidance={"captions": CaptionGuidance(False)})
+        self.assertEqual(self.start(revision), (first, True))
 
     def test_stale_tampered_expired_and_deleted_results_are_fenced(self):
         revision, _ = self.seed_cut()

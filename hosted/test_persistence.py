@@ -110,8 +110,9 @@ class PersistenceTests(unittest.TestCase):
 
     def test_migrations_are_recorded_and_idempotent(self):
         expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review",
-                    "004_cut_approvals", "005_styled_previews", "006_edit_revisions", "007_edit_approvals")
-        self.assertEqual(SCHEMA_VERSION, "007_edit_approvals")
+                    "004_cut_approvals", "005_styled_previews", "006_edit_revisions", "007_edit_approvals",
+                    "008_learning_proposals")
+        self.assertEqual(SCHEMA_VERSION, "008_learning_proposals")
         self.assertEqual(self.fixture.db.migrations(), expected)
         self.fixture.db.migrate()
         self.assertEqual(self.fixture.db.migrations(), expected)
@@ -126,6 +127,8 @@ class PersistenceTests(unittest.TestCase):
         self.assertIn("edit_revisions", tables)
         self.assertIn("edit_revision_turns", tables)
         self.assertIn("edit_approvals", tables)
+        for table in ("named_styles", "named_style_versions", "learning_jobs", "learning_proposals"):
+            self.assertIn(table, tables)
         for table in ("edit_jobs", "edit_revisions"):
             for column in ("parent", "target", "request", "request_digest", "operation",
                            "decision_digest", "model", "prompt_sha256", "detail", "applied_operations"):

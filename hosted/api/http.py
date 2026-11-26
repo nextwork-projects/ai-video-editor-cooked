@@ -57,6 +57,8 @@ EDIT_REVISE = re.compile(r"^/api/work/([0-9a-f]{32})/edit/revise$")
 EDIT_APPROVAL = re.compile(r"^/api/work/([0-9a-f]{32})/edit/(approve|learning-prerequisite|master-prerequisite)$")
 EDIT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/video$")
 EDIT_BODY_FIELDS = {"start": {"revision"}, "revise": {"revision", "text", "consent"}}
+LEARNING_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/learning$")
+LEARNING_COMMAND = re.compile(r"^/api/work/([0-9a-f]{32})/learning/(request|retry)$")
 
 
 class Refused(Exception):
@@ -286,6 +288,9 @@ class Handler(BaseHTTPRequestHandler):
             if match := EDIT_STATUS.fullmatch(path):
                 self._json(200, self.app.edit(self._require_principal(), match[1], "status"))
                 return
+            if match := LEARNING_STATUS.fullmatch(path):
+                self._json(200, self.app.learning(self._require_principal(), match[1], "status"))
+                return
             if match := EDIT_MEDIA.fullmatch(path):
                 principal = self._require_principal()
                 try:
@@ -375,6 +380,14 @@ class Handler(BaseHTTPRequestHandler):
                 answer = self.app.edit(principal, match[1], "start", revision=payload.get("revision"))
                 status = 202 if answer["outcome"] == "queued" else 200
                 self._json(status, answer)
+                return
+            if match := LEARNING_COMMAND.fullmatch(path):
+                principal = self._require_principal()
+                fields = {"revision", "analysis_id"} if match[2] == "retry" else {"revision"}
+                if set(payload) != fields or any(type(payload[k]) is not str for k in fields):
+                    raise Refused(400, "invalid_request", "Send only the exact edit and learning review identity.")
+                answer = self.app.learning(principal, match[1], match[2], **payload)
+                self._json(202 if answer["state"] == "queued" and not answer["replayed"] else 200, answer)
                 return
             if match := EDIT_APPROVAL.fullmatch(path):
                 principal = self._require_principal()

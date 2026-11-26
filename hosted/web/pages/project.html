@@ -82,6 +82,27 @@
           approval and regenerated styling before you can approve the edit again.</p>
       </div>
     </div>
+    <section id="learning-panel" aria-labelledby="learning-title" hidden>
+      <h3 id="learning-title" tabindex="-1">Learning from this edit</h3>
+      <p id="learning-status" class="status" role="status" aria-live="polite"></p>
+      <dl id="learning-identity" class="facts"></dl>
+      <p id="learning-conflict" role="status" aria-live="polite" hidden></p>
+      <div id="learning-details" hidden>
+        <h4>Applied changes</h4>
+        <ul id="learning-changes"></ul>
+        <h4>Reusable candidates</h4>
+        <ul id="learning-candidates"></ul>
+        <h4>Kept with this video</h4>
+        <ul id="learning-exclusions"></ul>
+      </div>
+      <p class="meta">These suggestions come from verified changes to this edit. Your saved style
+        and final render allowance are unchanged. Saving preferences is not available here.</p>
+      <div class="actions">
+        <button id="learning-retry" type="button" class="secondary" disabled>Retry learning</button>
+        <button id="learning-refresh" type="button" class="secondary" hidden>Refresh learning</button>
+        <button id="learning-continue" type="button" class="secondary">Continue without saving</button>
+      </div>
+    </section>
     <details id="edit-interpreter" class="meta">
       <summary>How change requests are interpreted</summary>
       <p id="edit-interpreter-detail">A change request is sent to a configured interpreter only after you

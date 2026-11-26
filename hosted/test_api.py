@@ -735,6 +735,8 @@ class EditApprovalApiTests(unittest.TestCase):
         saved = self.post("approve")
         self.assertEqual(saved.status, 200)
         approval = saved.json()["approval"]
+        self.assertEqual(saved.json()["learning"]["revision"], self.preview)
+        self.assertEqual(saved.json()["learning"]["approval_id"], approval["id"])
         self.assertEqual(self.post("approve").json()["approval"], approval)
         status = self.fixture.call("GET", self.base, cookie=self.owner).json()
         self.assertEqual(status["review"]["approval"], approval)
@@ -750,6 +752,17 @@ class EditApprovalApiTests(unittest.TestCase):
             self.assertIn("No downstream action", result["message"])
         self.assertEqual(self.parts.store.snapshot(self.principal.account), before)
         self.assertEqual(self.parts.style_catalog._entries, entries)
+
+    def test_learning_status_failure_does_not_turn_committed_approval_into_http_500(self):
+        from .learning import LearningError
+        with patch.object(self.parts.learning, "status", side_effect=LearningError("not_found")):
+            response = self.post("approve")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.json()["approval"]["revision"], self.preview)
+        self.assertNotIn("learning", response.json())
+        with self.parts.database.transaction() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM edit_approvals WHERE revision = ?",
+                                                (self.preview,)).fetchone()[0], 1)
 
     def test_pending_replacement_failure_and_deleted_subject_refuse_by_name(self):
         saved = self.post("approve").json()["approval"]
@@ -771,6 +784,96 @@ class EditApprovalApiTests(unittest.TestCase):
                                            cookie=self.owner).json()["outcome"], "deleted")
         for action in ("approve", "learning-prerequisite", "master-prerequisite"):
             self.assertEqual(self.post(action).status, 404)
+
+
+class LearningApiTests(unittest.TestCase):
+    def setUp(self):
+        EditApprovalApiTests.setUp(self)
+        self.learning_base = f"/api/work/{self.project.id}/learning"
+        self.parts.style_catalog.add(self.project.account, self.project.program, "style", "1", {},
+                                     name="Documentary")
+
+    def post(self, action, **kwargs):
+        return EditApprovalApiTests.post(self, action, **kwargs)
+
+    def learning(self, action=None, body=None, **kwargs):
+        return self.fixture.call("POST" if action else "GET", self.learning_base + ("/" + action if action else ""),
+                                 body=body, cookie=kwargs.pop("cookie", self.owner), **kwargs)
+
+    def apply_sound_change(self, text="no sound"):
+        from .test_edits import FixtureInterpreter, synthetic_revision_manifest
+        self.parts.edits._interpreter = FixtureInterpreter({text: {"action": "sfx_off"}})
+        response = self.fixture.call("POST", self.base + "/revise", cookie=self.owner,
+                                     body={"revision": self.preview, "text": text, "consent": True})
+        self.assertEqual(response.status, 202)
+        job = self.parts.edits.store.claim()
+        self.preview = job["id"]
+        self.assertTrue(self.parts.edits.store.publish(job, {**synthetic_revision_manifest(job), "id": self.preview}))
+
+    def test_learning_http_owner_origin_strict_bodies_replay_and_no_mutation(self):
+        from .learning_worker import Worker as LearningWorker
+        before = self.parts.store.snapshot(self.principal.account)
+        self.apply_sound_change()
+        body = {"revision": self.preview}
+        for route in (self.learning_base, self.learning_base + "/request", self.learning_base + "/retry"):
+            method = "GET" if route == self.learning_base else "POST"
+            supplied = None if method == "GET" else {**body, **({"analysis_id": "a" * 32} if route.endswith("retry") else {})}
+            self.assertEqual(self.fixture.call(method, route, body=supplied).status, 401)
+            self.assertEqual(self.fixture.call(method, route, body=supplied, cookie=self.other).status, 404)
+        self.assertEqual(self.learning("request", body).json()["error"], "edit_not_approved")
+        for action, fields in (("request", body), ("retry", {**body, "analysis_id": "a" * 32})):
+            self.assertEqual(self.learning(action, fields, origin=None).status, 403)
+            self.assertEqual(self.learning(action, fields, origin="https://foreign.invalid").status, 403)
+            self.assertEqual(self.learning(action, fields, headers={"Content-Type": "text/plain"}).status, 415)
+            for bad in ({}, {**fields, "extra": True}, {**fields, "revision": None}, {**fields, "revision": []}):
+                self.assertEqual(self.learning(action, bad).status, 400)
+        approved = self.post("approve").json()
+        queued = approved["learning"]
+        self.assertEqual(queued["state"], "queued")
+        self.assertEqual(self.post("approve").json()["learning"]["analysis_id"], queued["analysis_id"])
+        replay = self.learning("request", body)
+        self.assertEqual(replay.status, 200)
+        self.assertTrue(replay.json()["replayed"])
+        self.assertEqual(self.learning("retry", {**body, "analysis_id": queued["analysis_id"]}).json()["error"], "not_retryable")
+        self.assertEqual(self.learning("retry", {**body, "analysis_id": "0" * 32}).status, 404)
+        self.assertTrue(LearningWorker(self.parts.learning).run_once())
+        ready = self.learning().json()
+        self.assertTrue(ready["reviewable"])
+        self.assertEqual(ready["style"]["name"], "Documentary")
+        self.assertEqual(ready["result"]["candidates"][0]["setting"], "sound")
+        self.assertEqual(len(ready["proposal_id"]), 32)
+        retried = self.learning("retry", {**body, "analysis_id": ready["analysis_id"]})
+        self.assertEqual(retried.status, 202)
+        self.assertNotEqual(retried.json()["analysis_id"], ready["analysis_id"])
+        self.assertEqual(self.learning("retry", {**body, "analysis_id": ready["analysis_id"]}).status, 404)
+        self.assertEqual(self.parts.store.snapshot(self.principal.account), before)
+        self.assertEqual(self.parts.style_catalog.resolve((self.project.account, self.project.program, self.project.id),
+                         self.parts.projects.open(self.principal, self.project.id).style_pin).guidance, {})
+
+    def test_http_empty_scope_stale_approval_and_catalog_failure_truth(self):
+        from .learning_worker import Worker as LearningWorker
+        self.apply_sound_change("no sound for this edit only")
+        queued = self.post("approve").json()["learning"]
+        self.assertTrue(LearningWorker(self.parts.learning).run_once())
+        empty = self.learning().json()
+        self.assertFalse(empty["reviewable"])
+        self.assertEqual(empty["result"]["candidates"], [])
+        self.assertEqual(empty["result"]["exclusions"][0]["reason"], "current_video_only")
+        with patch.object(self.parts.style_catalog.store, "version", side_effect=RuntimeError("private history")):
+            response = self.learning("retry", {"revision": self.preview, "analysis_id": queued["analysis_id"]})
+        self.assertEqual(response.status, 200)
+        self.assertEqual((response.json()["state"], response.json()["error"]), ("failed", "catalog_unavailable"))
+        failed = response.json()
+        # A still-visible old preview cannot retry while an edit replacement is queued.
+        from .test_edits import FixtureInterpreter
+        self.parts.edits._interpreter = FixtureInterpreter({"no zoom": {"action": "zoom_off"}})
+        self.parts.edits.revise(self.principal, self.project.id, self.preview, "no zoom", True)
+        refusal = self.learning("retry", {"revision": self.preview, "analysis_id": failed["analysis_id"]})
+        self.assertEqual((refusal.status, refusal.json()["error"]), (409, "edit_in_progress"))
+        stale = self.learning().json()
+        self.assertEqual(stale["state"], "stale")
+        self.assertIsNone(stale["result"])
+        self.assertIsNone(stale["proposal_id"])
 
 
 class ReadinessTokenTests(unittest.TestCase):
@@ -889,6 +992,8 @@ class EditApiTests(unittest.TestCase):
     def test_named_style_refusal_does_not_queue_or_change_state(self):
         parts = self.fixture.composition
         parts.style_catalog._entries.clear()
+        with parts.database.transaction() as connection:
+            connection.execute("DELETE FROM named_styles")
         refused = self.fixture.call("POST", self.base + "/start",
                                     body={"revision": self.revision}, cookie=self.owner)
         self.assertEqual(refused.status, 409)

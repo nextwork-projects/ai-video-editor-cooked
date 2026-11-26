@@ -30,6 +30,19 @@ def sources():
 
 
 class SourceInventoryTests(unittest.TestCase):
+    def test_learning_review_has_real_retry_continue_and_uncertainty_cleanup(self):
+        page = render("project", signed_in=True)
+        for identifier in ("learning-panel", "learning-identity", "learning-details", "learning-candidates",
+                           "learning-exclusions", "learning-changes", "learning-retry", "learning-continue"):
+            self.assertIn(f'id="{identifier}"', page)
+        self.assertRegex(page, r'id="learning-status"[^>]*role="status"[^>]*aria-live="polite"')
+        self.assertIn("Saving preferences is not available here", page)
+        self.assertNotIn('id="learning-save"', page)
+        for label in ("Learning from this edit", "Retry learning", "Continue without saving"):
+            self.assertIn(label, page)
+        self.assertIn('id="learning-conflict"', page)
+        self.assertIn('id="learning-refresh"', page)
+
     def test_no_inherited_creator_facing_controls(self):
         for path in sources():
             text = path.read_text(encoding="utf-8").lower()

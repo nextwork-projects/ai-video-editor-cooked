@@ -80,11 +80,13 @@ API (JSON, `no-store`):
 | `GET /api/work/<id>/edit` | session | styling status, `can_start`, and the current review preview with cut/style identity, provenance and a short-lived `review.playback` grant |
 | `POST /api/work/<id>/edit/start` | session, same origin | queue styling for the exact approved cut revision; JSON `{ "revision": "..." }`; repeated identical active requests replay the same job ID |
 | `POST /api/work/<id>/edit/revise` | session, same origin | interpret one consented change to the current preview; JSON `{ "revision": "...", "text": "...", "consent": true }`; `202` queued / `200` replayed |
-| `POST /api/work/<id>/edit/approve` | session, same origin | approve the exact current published edit; JSON `{ "revision": "..." }`; repeated calls return the same event |
+| `POST /api/work/<id>/edit/approve` | session, same origin | approve the exact current published edit and enqueue/replay learning; JSON `{ "revision": "..." }`; returns `approval` and matching durable `learning` state when readable |
 | `POST /api/work/<id>/edit/learning-prerequisite` | session, same origin | check the current edit approval; JSON `{ "revision": "..." }`; prerequisite only, no learning dispatched |
 | `POST /api/work/<id>/edit/master-prerequisite` | session, same origin | check the current edit approval; JSON `{ "revision": "..." }`; prerequisite only, no render or reservation dispatched |
 | `GET` or `HEAD /api/work/<id>/edit/<revision>/video?playback=<grant>` | owner session and matching grant | private 9:16 edit-preview MP4, supports a single byte range |
-
+| `GET /api/work/<id>/learning` | owner session | latest analysis state, full edit/cut/approval identity, actual style name/base/current versions, proposal ID, candidates/exclusions and conflict |
+| `POST /api/work/<id>/learning/request` | owner session, same origin | exact `{ "revision": "..." }`; enqueue only with current usable approval; replay existing work |
+| `POST /api/work/<id>/learning/retry` | owner session, same origin | exact `{ "revision": "...", "analysis_id": "..." }`; fresh generation/review identity after failure/staleness or explicit reanalysis; queued/running work refuses retry |
 | `POST /api/work/<id>/delete-preview` | session | project identity, contents digest, consequence text, signed token |
 | `POST /api/work/<id>/delete` | session | `{contents, token}`; `deleted`, `stale_confirmation`, `delete_unavailable` |
 | `GET /api/references` | session | reference routes, limits, disclosure; analysis `connected: false` |
@@ -144,7 +146,24 @@ return private `404`. Approval is durable and idempotent, changes no stage and c
 The prerequisite responses explicitly include `prerequisite_only: true`, `dispatched: false` and the
 exact approved edit/cut/style identity. These responses are informational, never authorization tokens:
 future consumers must invoke the shared `require_edit_approval` guard inside their own dispatch write
-transaction. No Epic 5 learning or Epic 6 master work is implemented here.
+transaction. Approval now enqueues/replays Story 5.1 learning in that same transaction; it starts no
+master work. Prerequisite-only routes do not enqueue anything.
+
+Learning commands return `202` only for newly queued work; replays and durable failures return `200`
+with their actual `state` and safe named `error`/recovery `message`. A catalog failure is never reported
+as queued. Results remain proposal-only (`saved: false`). Empty proposals cannot authorize a future
+preference write; stale sources return no current result or proposal ID. A newer approved style head
+sets `conflict: true` with both base/current versions, without rebasing the proposal or editing a style.
+Foreign/deleted projects or mismatched analysis identities return private `404`; unusable approvals,
+active cut/edit replacements and queued/running retries refuse with `409`. Status survives reload.
+The UI's Continue without saving is browser-session dismissal; it makes no preference or master write.
+
+Run `python3 -m hosted.learning_worker once` or `python3 -m hosted.learning_worker serve` with the app's
+state directory/configuration. This worker uses only local validated evidence from successful ancestor
+operations and original requests, with bounded leases/attempts. It supports concrete caption settings,
+no zooms and audio on/off rules; video-only requests, content replacements, card counts and project
+instructions are conservatively excluded. No external learning provider, taste-file write, save API,
+consent ledger or future preference consumption is implemented. See [Story 5.1](../README.md#reusable-learning-after-approval-story-51).
 
 Cut corrections also accept the current cut during `edit_review`. Cut and edit jobs exclude one another
 transactionally. A published correction makes the old edit stale; approve the new cut and regenerate
@@ -170,6 +189,8 @@ refused before any operation. `POST` is the only mutating method; unknown routes
 | Cut dispatch and review | `cut_jobs`, `cut_revisions`, project cut pointer |
 | Edit dispatch and published previews | `edit_jobs`, `edit_revisions`, `projects.edit_revision` |
 | Historical exact edit acceptance | `edit_approvals` (migration 007; existing previews stay unapproved) |
+| Owned immutable catalog and approved head | `named_styles`, `named_style_versions` (migration 008) |
+| Approval-bound analysis and immutable proposals | `learning_jobs`, `learning_proposals` (migration 008) |
 
 Migrations are files in `hosted/persistence/migrations/`, applied in one transaction and recorded in
 `schema_migrations`; `GET /api/readiness` reports the applied set. Project creation, deletion and
@@ -215,5 +236,5 @@ absent waitlist, wrong file mode, bad origin or a production request.
 ## Checks
 
 ```sh
-python3 -m unittest -v hosted.test_config hosted.test_persistence hosted.test_api hosted.test_web hosted.test_cuts hosted.test_edits
+python3 -m unittest -v hosted.test_config hosted.test_persistence hosted.test_api hosted.test_web hosted.test_cuts hosted.test_edits hosted.test_learning
 ```

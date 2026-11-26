@@ -116,8 +116,8 @@ requests; bytes already sent and any retained storage copies are outside that lo
 
 Styling starts **only** from an approved, current cut and an exact, approved named style pinned to the
 project. `Edits.request` rechecks approval, cut currency, stage, active-job absence and style
-ownership/version/approval in one serialized transaction; the style catalog is process-local in this
-proof of concept, so the dispatch transaction snapshots the style id, version, instructions and
+ownership/version/approval in one serialized transaction. The durable catalog retains exact historical
+versions; the dispatch transaction snapshots the style id, version, instructions and
 content-addressed guidance into the immutable `edit_jobs` row. The worker never reads a saved style,
 a personal profile, `taste.json`, custom presets, a local review server or a browser login.
 
@@ -135,8 +135,8 @@ The preview is shown in the project workspace as an **edit preview, never a mast
 version in the stage header, and a textual provenance summary. A short-lived, owner-scoped playback
 grant serves the private `edit-objects` artifact through the project page; missing, expired, foreign
 or wrong-revision grants return a generic not-found. Styling never writes master history, never
-changes a saved named style or its pin, and creates no approval implicitly. Learning proposals and
-final renders belong to later stories. Media access and commands are account-private.
+changes a saved named style or its pin, and creates no approval implicitly. Exact edit approval now
+starts proposal-only learning (Story 5.1 below). Media access and commands are account-private.
 
 Run `python3 -m unittest -v hosted.test_edits hosted.test_api.EditApiTests hosted.test_web` for the
 domain, real-worker/FFmpeg, HTTP and source checks. `python3 -m hosted.edit_worker` runs the separate
@@ -176,13 +176,14 @@ Turns are append-only, scoped to the project and shown as text in the conversati
 approval, or creates an edit approval or learning proposal. A newly published edit requires its own
 explicit approval. Engine scripts stay read-only; the worker keeps isolated scratch/home and never reads a local
 profile, taste, preset or review server. A preference like “make all my videos look like this” applies
-to this preview only; learning is deferred to Epic 5.
+to this preview only until the edit is explicitly approved and learning is reviewed. No preference is saved.
 
 ## Approving the reviewed edit (Story 4.3)
 
 The player identifies the full edit revision, cut revision, selected style id and version. **Approve
 edit** saves one durable event for that exact current preview; repeated calls and reload return the
-same event. Approval stays in `edit_review` and starts no learning, rendering or usage reservation.
+same event. Approval stays in `edit_review` and starts proposal-only learning as described below,
+without rendering or usage reservation.
 The additive `007_edit_approvals` migration preserves existing previews as unapproved.
 
 Historical approval is audit history, not current authorization. Both queued and running cut/edit
@@ -208,6 +209,59 @@ response is never a reusable authorization token.
 reload, failed-refresh, concurrent-revision, recut/regenerate and mobile-layout checks. It uses fixture
 ASR/interpreter decisions and an FFmpeg preview renderer; it verifies the real browser/HTTP/database
 journey, not speech recognition accuracy or the production Remotion renderer.
+
+## Reusable learning after approval (Story 5.1)
+
+Exact usable edit approval enqueues one durable local analysis in the approval transaction. Duplicate
+approval or `Learning.request` replays the latest generation for that revision. The existing standalone
+learning/master prerequisite routes remain informational. Learning is independent of master rendering:
+it reserves no allowance and adds no master prerequisite or branch order.
+
+Run `python3 -m hosted.learning_worker once` to process at most one attempt, or
+`python3 -m hosted.learning_worker serve` for the local worker loop, using the same configuration and
+state directory as the app. The default analyzer is deterministic and local. It sends no correction
+history to an external provider and invokes no taste or styleskill persistence. Attempts have a
+60-second lease, at most two automatic attempts and a one-hour queue deadline. Explicit retry or
+reanalysis creates a new analysis/proposal review identity; old identities cannot authorize saving.
+
+The evidence snapshot follows successful published ancestors back to the original preview. It binds
+each correction to the original completed job request (including legacy NULL revision text), operation,
+manifest hash, and baseline/final effective settings. Unsupported or malformed provenance fails safely.
+The analyzer proposes concrete caption size/word-count changes, hidden captions, no zooms, and
+music/sound on/off rules. It compares each baseline/final setting independently, preserving cumulative
+evidence and cancelling interleaved reversals. Explicit English/Indonesian current-video scope,
+content-specific replacements, card counts and project instructions are excluded conservatively.
+This is bounded supported-operation coverage, not general interpretation of arbitrary preferences.
+
+The panel below the approved preview shows the real owned name, base/current versions, applied
+changes, evidence-linked candidates, exclusions, and honest empty/pending/failed/conflict states.
+Retry actually queues a fresh generation. Continue without saving dismisses the review in this browser
+session without changing the preview or style. Unconfirmed/stale sources hide candidates. A newer
+approved style head is a conflict: original pins stay exact and proposals are never silently rebased.
+
+Migration `008_learning_proposals` adds durable named identities/version history/approved heads and
+project-cascading learning jobs/proposals; migrations 001–007 are untouched. Hosted composition bridges
+the existing `StyleDrafts` approved save/list/select flow through `InMemoryStyleDrafts(catalog=...)`
+to `SqliteStyleCatalog`. Source draft processing still needs its explicit reference/analyzer adapters;
+saved named styles and selection survive reopening. Development registration remains
+`parts.style_catalog.add(account, program, style_id, version, guidance, name="Actual name", approved=True)`.
+Content under an existing version is immutable. Unapproved registrations never advance the selectable
+head. Old unnamed development fixtures resolve existing pins but learning returns `catalog_unavailable`
+until a real name is registered; names are never invented from IDs.
+
+This story has **no preference-save command, consent ledger or future preference consumption**. The
+future `require_proposal(connection, (account, program, project), proposal_id, current_version=...)`
+guard checks nonempty proposals, exact current approval, latest generation, source evidence and the
+reviewed approved head inside the caller's transaction. It returns no reusable authorization token.
+Analysis runs outside write transactions; publication/retry serialize with correction and deletion.
+Deleted projects cascade their learning history and reject late workers. Named styles and master
+usage remain unchanged. Production remains blocked by the existing configuration.
+
+Verification: `python3 -m unittest -v hosted.test_learning hosted.test_edits hosted.test_persistence
+hosted.test_api hosted.test_web hosted.test_named_styles`; the registered Chromium edit smoke also
+executes queued/empty/candidate/exclusion/failure/retry/conflict/reload/continue behavior, status-failure
+and delayed-reply locks, keyboard use and narrow layout. Browser fixtures use injected ASR/interpreter
+decisions and FFmpeg, not production speech recognition or Remotion.
 
 ## What is here
 

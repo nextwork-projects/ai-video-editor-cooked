@@ -9,6 +9,8 @@ from .edit_worker import Engine, Worker as EditWorker
 from .test_cuts import FixtureEditorial, fixture_engine
 import json
 from .test_edits import FixtureInterpreter, GUIDANCE, ffmpeg_renderer
+from .learning import LearningError, LocalAnalyzer
+from .learning_worker import Worker as LearningWorker
 
 
 BROWSER = CUT_BROWSER.split('await send("Network.enable");', 1)[0] + r'''
@@ -16,6 +18,10 @@ const editEndpoint = `/api/work/${project}/edit`;
 const editApprove = id("edit-approve"), editApproval = id("edit-approval-status");
 const editVideo = id("edit-video"), editResult = id("edit-result"), editNote = id("edit-note"), editStyle = id("edit-style-id");
 const editStatus = id("edit-status"), editSend = id("edit-send");
+const learningEndpoint = `/api/work/${project}/learning`;
+const learning = id("learning-panel"), learningStatus = id("learning-status"), learningRetry = id("learning-retry");
+const learningCandidates = id("learning-candidates"), learningExclusions = id("learning-exclusions");
+const learningDetails = id("learning-details");
 await send("Network.enable");
 await send("Network.setCookie", {url: origin, name: "kembar_session", value: cookie, httpOnly: true});
 await send("Page.navigate", {url: `${origin}/work/${project}`});
@@ -47,6 +53,11 @@ await send("Input.dispatchKeyEvent", {type: "rawKeyDown", key: "Enter", code: "E
 await send("Input.dispatchKeyEvent", {type: "char", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13});
 await send("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
 await waitFor(`${editApproval}.textContent.startsWith("Approved edit") && ${editApprove}.disabled`);
+await waitFor(`${learning}.dataset.state === "queued" || ${learning}.dataset.state === "ready"`);
+await waitFor(`${learning}.dataset.state === "ready" && ${learningStatus}.textContent.includes("No reusable preference")`);
+if (!(await evaluate(`${learningCandidates}.textContent.includes("No reusable changes") && !${learningDetails}.hidden`))) {
+  throw Error("Empty learning outcome missing");
+}
 const saved = await evaluate(`api(${JSON.stringify(editEndpoint + "/approve")}, {method: "POST", body: {revision: ${JSON.stringify(first)}}})`);
 const replay = await evaluate(`api(${JSON.stringify(editEndpoint + "/approve")}, {method: "POST", body: {revision: ${JSON.stringify(first)}}})`);
 if (saved.approval.id !== replay.approval.id) throw Error("Approval replay changed identity");
@@ -54,6 +65,7 @@ await evaluate('document.documentElement.dataset.editBeforeReload = "yes"');
 await send("Page.reload");
 await waitFor(`!document.documentElement?.dataset.editBeforeReload && ${editApproval}?.textContent.startsWith("Approved edit")
   && ${editResult}.textContent === ${JSON.stringify(first)} && ${editVideo}.readyState >= 2`);
+await waitFor(`${learning}.dataset.state === "ready" && ${learningStatus}.textContent.includes("No reusable preference")`);
 await evaluate(`${editNote}.value = ${JSON.stringify(unsent)}`);
 
 // Publish a new child through this page's API, then exercise its focus-event refresh.
@@ -71,8 +83,81 @@ await evaluate(`${editApprove}.click()`);
 await waitFor(`${editResult}.textContent !== ${JSON.stringify(second)} && !${editApprove}.disabled
   && ${editApproval}.textContent.startsWith("This edit is not approved")`);
 if (!(await evaluate(`${editNote}.value === ${JSON.stringify(unsent)}`))) throw Error("Stale recovery lost note");
+const beforeScopedChange = await evaluate(`${editResult}.textContent`);
+await evaluate(`api(${JSON.stringify(editEndpoint + "/revise")}, {method: "POST", body: {
+  revision: ${JSON.stringify(beforeScopedChange)}, text: "fewer words only this video", consent: true}})`);
+await waitFor(`api(${JSON.stringify(editEndpoint)}).then(s => s.review.id !== ${JSON.stringify(beforeScopedChange)})`);
+await evaluate('window.dispatchEvent(new Event("focus"))');
+await waitFor(`${editResult}.textContent !== ${JSON.stringify(beforeScopedChange)} && !${editApprove}.disabled`);
 await evaluate(`${editApprove}.click()`);
 await waitFor(`${editApproval}.textContent.startsWith("Approved edit")`);
+await waitFor(`${learning}.dataset.state === "ready" && ${learningCandidates}.textContent.includes("caption size")
+  && ${learningExclusions}.textContent.includes("limits its scope")`);
+const proposal = await evaluate(`${learning}.dataset.proposal`);
+if (proposal.length !== 32) throw Error("Missing proposal review identity");
+
+// Outer edit status failure must clear formerly ready suggestions while preserving playback.
+await send("Network.setBlockedURLs", {urls: [origin + editEndpoint]});
+await evaluate(`${id("edit-refresh-playback")}.click()`);
+await waitFor(`${editApproval}.textContent.includes("unconfirmed") && ${learningRetry}.disabled
+  && ${learningCandidates}.children.length === 0 && ${learningDetails}.hidden`);
+await send("Network.setBlockedURLs", {urls: []});
+await evaluate(`${editStatus}.querySelector("button").click()`);
+await waitFor(`${learning}.dataset.proposal === ${JSON.stringify(proposal)} && !${learningRetry}.disabled`);
+
+// A learning-only refresh failure also removes ready claims and has a working status refresh.
+await send("Network.setBlockedURLs", {urls: [origin + learningEndpoint]});
+await evaluate(`${id("edit-refresh-playback")}.click()`);
+await waitFor(`${learningStatus}.textContent.includes("could not be confirmed") && ${learningDetails}.hidden
+  && ${learningCandidates}.children.length === 0 && ${learningRetry}.disabled && !${id("learning-refresh")}.hidden`);
+await send("Network.setBlockedURLs", {urls: []});
+await evaluate(`${id("learning-refresh")}.click()`);
+await waitFor(`${learning}.dataset.proposal === ${JSON.stringify(proposal)} && !${learningRetry}.disabled`);
+
+// A real fresh generation fails, and retry recovers to a conflict with the preserved base.
+await evaluate(`${learningRetry}.click()`);
+await waitFor(`${learning}.dataset.state === "queued" && ${learningRetry}.disabled`);
+await waitFor(`${learning}.dataset.state === "failed" && !${learningRetry}.disabled`);
+await evaluate(`${learningRetry}.focus()`);
+await send("Input.dispatchKeyEvent", {type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
+await send("Input.dispatchKeyEvent", {type: "char", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13});
+await send("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
+await waitFor(`${learning}.dataset.state === "ready" && !${id("learning-conflict")}.hidden
+  && ${id("learning-identity")}.textContent.includes("Current version2")`);
+if ((await evaluate(`${learning}.dataset.proposal`)) === proposal) throw Error("Retry reused old proposal identity");
+
+// Delay a real learning reply, publish a replacement through the composer, then release the old
+// response. It must not repaint candidates beneath the newly unapproved revision.
+await evaluate(`window.smokeNativeFetch = window.fetch; window.smokeHeld = false;
+  window.fetch = (url, settings) => {
+    if (url === ${JSON.stringify(learningEndpoint)} && !window.smokeHeld) {
+      window.smokeHeld = true;
+      return window.smokeNativeFetch(url, settings).then(response => new Promise(resolve => {
+        window.smokeRelease = () => resolve(response);
+      }));
+    }
+    return window.smokeNativeFetch(url, settings);
+  }`);
+await evaluate(`${id("edit-refresh-playback")}.click()`);
+await waitFor(`!!window.smokeRelease && !${editSend}.disabled || !!window.smokeRelease && !${id("edit-consent")}.disabled`);
+const heldRevision = await evaluate(`${editResult}.textContent`);
+await evaluate(`${editNote}.value = "no zoom only this video";
+  ${id("edit-consent")}.checked = true; ${id("edit-consent")}.dispatchEvent(new Event("change")); ${editSend}.click()`);
+await waitFor(`${editResult}.textContent !== ${JSON.stringify(heldRevision)} && !${editApprove}.disabled`);
+await evaluate(`window.fetch = window.smokeNativeFetch; window.smokeRelease()`);
+if (!(await evaluate(`${learningCandidates}.children.length === 0 && ${learningDetails}.hidden`))) {
+  throw Error("An old learning reply repainted the replacement's candidates");
+}
+await evaluate(`${editApprove}.click()`);
+await waitFor(`${learning}.dataset.state === "ready" && !${learningDetails}.hidden`);
+await evaluate(`${id("learning-continue")}.focus()`);
+await send("Input.dispatchKeyEvent", {type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
+await send("Input.dispatchKeyEvent", {type: "char", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13});
+await send("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
+await waitFor(`${learningStatus}.textContent.startsWith("Continued without saving") && ${learningDetails}.hidden`);
+await send("Page.reload");
+await waitFor(`${learningStatus}?.textContent.startsWith("Continued without saving") && ${editVideo}.readyState >= 2`);
+await evaluate(`${editNote}.value = ${JSON.stringify(unsent)}`);
 
 // The actual cross-panel recut -> approve cut -> regenerate style journey.
 await waitFor(`!${id("cut-send")}.disabled`);
@@ -92,7 +177,14 @@ await waitFor(`${editApproval}.textContent.startsWith("Approved edit")`);
 await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
 if (!(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth + 1
   && ${editApprove}.getBoundingClientRect().width <= window.innerWidth`))) throw Error("Mobile overflow");
-console.log("Browser edit smoke passed: keyboard approval, replay, reload, refresh failure, stale revision, recut and regeneration, mobile layout.");
+await waitFor(`${learning}.dataset.state === "ready"`);
+await evaluate(`(async () => {
+  const preview = await api('/api/work/${project}/delete-preview', {method: "POST", body: {}});
+  await api('/api/work/${project}/delete', {method: "POST", body: {contents: preview.contents, token: preview.token}});
+  window.dispatchEvent(new Event("focus"));
+})()`);
+await waitFor(`${id("edit-review")}.hidden && ${learningCandidates}.children.length === 0 && ${learningRetry}.disabled`);
+console.log("Browser edit/learning smoke passed: queued, empty, candidates, exclusions, failure, retry, conflict, reload, continue, stale-reply/status-failure/deletion locks, keyboard, recut, mobile.");
 socket.close();
 '''
 
@@ -108,17 +200,36 @@ def prepare(parts, principal, project, root):
         connection.execute("UPDATE projects SET style_pin = ? WHERE id = ?",
                            (json.dumps({"style_id": style_id, "version": "1", "instructions": None}),
                             project.id))
-    parts.style_catalog.add(project.account, project.program, style_id, "1", GUIDANCE, approved=True)
+    parts.style_catalog.add(project.account, project.program, style_id, "1", GUIDANCE, approved=True,
+                            name="Documentary captions")
     parts.edits._interpreter = FixtureInterpreter({"no sound": {"action": "sfx_off"},
-                                                   "bigger captions": {"action": "caption_size_up"}})
+                                                   "bigger captions": {"action": "caption_size_up"},
+                                                   "fewer words only this video": {"action": "caption_words_down"},
+                                                   "no zoom only this video": {"action": "zoom_off"}})
     edits = EditWorker(parts.edits, Engine(renderer=ffmpeg_renderer))
     parts.edits.request(principal, project.id, revision)
     assert edits.run_once()
 
+    class FixtureLearning(LocalAnalyzer):
+        def analyze(self, request):
+            generation = request["binding"]["generation"]
+            if generation == 3:
+                raise LearningError("analysis_failed")
+            if generation == 4:
+                parts.style_catalog.add(project.account, project.program, style_id, "2", GUIDANCE,
+                                        name="Documentary captions")
+            return super().analyze(request)
+
+    learning = LearningWorker(parts.learning, FixtureLearning())
+
     class Workers:
+        ticks = 0
         def run_once(self):
             cuts.run_once()
             edits.run_once()
+            self.ticks += 1
+            if self.ticks % 4 == 0:
+                learning.run_once()
 
     return Workers()
 
