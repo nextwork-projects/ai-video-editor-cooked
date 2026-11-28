@@ -415,6 +415,10 @@ body.asidex aside{display:none}body:not(.asidex) .popen{background:var(--railon)
 .phead>span{color:var(--muted);font-size:13px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ptabs{flex-shrink:0}#pmeta{flex:1 0 auto;max-width:100%;text-align:right}   /* no room beside the tabs: its own line, never "3 not..." */
 .mhead2{display:none}
+#ptabs button[hidden]{display:none}
+.tre{display:flex;flex-direction:column;gap:10px;padding-top:4px}.tre b{font-size:15px;color:var(--strong)}.tre p{color:var(--muted);font-size:13px;line-height:18px}
+.trer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px}.trer.on{border-color:var(--line2);background:var(--hover)}.trer button:disabled{opacity:.6;cursor:default}.trer button{height:30px;padding:0 12px;border:1px solid var(--line2);border-radius:8px;font-size:12px;font-weight:600;color:var(--ink)}
+.tre .trnew{height:44px;border-radius:10px;background:var(--strong);color:var(--panel);font-size:14px;font-weight:600}.tre .trnew:hover{opacity:.9}
 #list{flex:1;min-height:0;overflow:auto;padding:4px 16px 16px;display:flex;flex-direction:column;gap:8px;scrollbar-width:thin}
 .claude{display:flex;flex-direction:column;gap:12px;padding:14px;border:1px solid var(--line);border-radius:12px;flex-shrink:0}
 .claude>div{display:flex;flex-direction:column;gap:2px}
@@ -1347,8 +1351,9 @@ function render(){
   $('ncount').textContent=$('ncount2').textContent=noteCount();
   $('mcount').textContent=mine?mine+(p?'':', not sent'):'';
   if(S.trials&&S.trials.v!==trOpened){trOpened=S.trials.v;if(S.trials.state==='proposed')tab='trials'}   // a new plan: open the tab on it
-  if(!S.trials&&tab==='trials')tab='notes';
-  $('ptabs').querySelector('[data-tab=trials]').hidden=!S.trials;document.body.classList.toggle('trtab',tab==='trials');
+  const trOn=!!S.trials||S.stage==='edit';   // on the edit the tab is always there: it lists the trial reels made and makes a new one
+  if(!trOn&&tab==='trials')tab='notes';
+  $('ptabs').querySelector('[data-tab=trials]').hidden=!trOn;document.body.classList.toggle('trtab',tab==='trials');
   [...$('ptabs').children].forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   const nv=(vr.alts||[]).length;
   meta();
@@ -1994,6 +1999,11 @@ function renderList(){
       const ta2=l.querySelector('.trta');if(ta2){ta2.value=trAsk;if(f){ta2.focus();ta2.setSelectionRange(pos,pos)}}}
     return;
   }
+  if(tab==='trials'){   // no plan from Claude yet: the trial reels made on this draft, and a new one in a click (dupTimeline)
+    const trs=(viewRound().alts||[]).filter(a=>a.trial),h=`<div class="tre"><b>Trial reels</b><p>A trial reel is a copy of this edit with a new opening, look or CTA, for Instagram Trial Reels. It keeps every edit you made.</p>
+      ${trs.map(a=>`<div class="trer${a.name===alt?' on':''}"><span>${esc(trLab(a.name))}</span><button data-trv="${esc(a.name)}"${a.name===alt?' disabled':''}>${a.name===alt?'On screen':'Open'}</button></div>`).join('')}
+      <button class="trnew" data-trnew="1">+ New trial reel</button>${trs.length?'':'<p class="trq">Or ask Claude in Notes, for example "make 2 trial reels of this with new hooks".</p>'}</div>`;
+    if($('list')._trh!==h){$('list')._trh=h;$('list').innerHTML=h}return}
   $('list')._trh='';
   if(tab==='rounds'){
     const rs=(S.rounds||[cur()]).filter(r=>r.stage===view.stage).slice().reverse(),p=pending();
@@ -2146,6 +2156,7 @@ $('stages').addEventListener('click',e=>{
   const rs=(S.rounds||[]).filter(r=>r.stage===b.dataset.go);
   if(rs.length){view=rs[rs.length-1];inT=outT=null;setVideo()}render();
 });
+$('list').addEventListener('click',e=>{const b=e.target.closest('[data-trv],[data-trnew]');if(!b||S.trials)return;if(b.dataset.trnew)return dupTimeline(true);const s=$('vsel');if(b.dataset.trv!==alt){s.value=b.dataset.trv;s.dispatchEvent(new Event('change'))}});
 $('ptabs').onclick=e=>{const b=e.target.closest('button');if(b){tab=b.dataset.tab;render()}};
 $('wc').onclick=e=>{const b=e.target.closest('button');if(!b)return;mode=b.dataset.m;setVideo();render()};
 $('ver2').onchange=e=>{cmp=cmpOptions()[+e.target.value];setVideo();render();e.target.blur()};
