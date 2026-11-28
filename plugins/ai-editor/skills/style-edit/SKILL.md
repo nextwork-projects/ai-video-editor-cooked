@@ -144,11 +144,11 @@ for a second approve (Max, 2026-10-15: users did not like the frames step).
 python3 "$S/edit.py" stills edits/<name>
 ```
 
-The first run installs the renderer (a few minutes, once; say so first). Writes one still per beat,
-`stills/sheet.png` (labelled with beat, time and card kind). Review the sheet yourself; open a single still only to
-zoom in. Fix before rendering: a box on the face, a zoom cutting the head, the wrong part of a capture, text too small
-for a phone, a default AI look. `stills-critic` can check it. Then go on to step 6 and render; the user's notes come on
-the rendered edit. Moving cards by hand only when the user asks: `references/render.md` "The live preview".
+The first run installs the renderer (a few minutes, once; say so first). Writes one still per beat and `stills/sheet.png`
+(beat, time, card kind). Review it yourself; open a single still only to zoom in. Fix before rendering: a box on the face,
+a zoom cutting the head, the wrong part of a capture, text too small for a phone, a default AI look (`stills-critic` can
+check). With `recipe.json`: `lib/ai_editor/references.py compare edits/<name>`, Read each draft-over-reference sheet and
+fix what differs. Then step 6 and render; the user's notes come on the rendered edit. Moving cards by hand only when the user asks: `references/render.md` "The live preview".
 
 ## 6. Where to render
 
