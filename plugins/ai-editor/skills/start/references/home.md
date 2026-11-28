@@ -115,6 +115,10 @@ named: watch those moments frame by frame, measure them, and say what you found 
 the style's notes. Read or look at every file. An example video is one more video of the format: pull
 frames from it with ffmpeg and compare it with the downloaded ones (fetch.py takes links only).
 No Gemini key: skip `gemini.py` (do not offer the key in the chat; the page has it).
+With `recipe="<name>"` (New style from a video on Pick a style, 1 to 5 links): after Quick mode, run
+`python3 "${CLAUDE_PLUGIN_ROOT}/lib/ai_editor/recipes.py" from-teardown <root>/creator-teardowns/<handle> "<name>"`. It saves the
+measured style.json as each part's settings and every downloaded video as a measured reference reel (match.py, a minute
+a video). The card shows on Pick a style; the first edit with it shows each part against the reference on the review page.
 
 The scripts report these steps themselves; use these words if you report one (the page lists the ones still to come):
 

@@ -903,7 +903,7 @@ video.ex{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opaci
 .rcard.on .rn .ck{background:var(--ink);border-color:var(--ink);color:var(--onink)}
 .rcard .rw{font-size:13px;line-height:18px;color:var(--t3);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .rcard .rm{font-size:12px;line-height:16px;color:var(--t4);margin-top:auto;padding-top:4px}
-.rmix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.rmix{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
 .rpart{display:flex;gap:14px;align-items:center;min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px}
 .rpart.swp{border-color:var(--ink)}
 .rpart .rp{width:64px;flex-shrink:0;aspect-ratio:4/5;border-radius:6px;background:var(--skbg) center/cover no-repeat}
@@ -912,8 +912,22 @@ video.ex{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opaci
 .rpart b{font-size:13px;line-height:18px;font-weight:500}
 .rpart select{width:100%;height:40px;padding:0 32px 0 12px;border:1px solid var(--ring);border-radius:8px;background:var(--inbg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2378716C' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 12px center;color:var(--ink);font:inherit;font-size:13px;-webkit-appearance:none;appearance:none;text-overflow:ellipsis}
 .rsave{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.rcard .rp.none{display:grid;place-items:center;color:var(--t4);font-size:13px}
+.rnew{border-style:dashed}.rnew .rp{background:none}
+.rmixo{display:flex;align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:none;color:var(--ink);text-align:left;cursor:pointer}
+.rmixo b{font-size:14px;font-weight:500}.rmixo span{font-size:13px;color:var(--t3);flex:1}.rmixo:hover{border-color:var(--ring)}
+.rmore{display:flex;flex-direction:column;gap:12px;margin-top:12px;padding:16px;border:1px solid var(--line);border-radius:10px}
+.rmg{display:flex;gap:20px;align-items:flex-start}.rsets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;flex:1;min-width:0}
+.rset{display:flex;flex-direction:column;gap:6px;min-width:0}.rset .rl{font-size:12px;color:var(--t3)}
+.rset select,.rset input{width:100%;height:40px;padding:0 12px;border:1px solid var(--ring);border-radius:8px;background:var(--inbg);color:var(--ink);font:inherit;font-size:13px}
+.rset select{padding-right:32px;-webkit-appearance:none;appearance:none;background:var(--inbg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2378716C' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 12px center}
+.rprev{position:relative;width:180px;aspect-ratio:9/16;flex-shrink:0;border-radius:8px;background:var(--skbg) center/cover no-repeat;overflow:hidden}
+.rprev::before{content:'';position:absolute;inset:0;backdrop-filter:blur(8px) brightness(.6);-webkit-backdrop-filter:blur(8px) brightness(.6)}
+.rprev span{position:absolute;left:6%;right:6%;transform:translateY(-50%);text-align:center;line-height:1.1;text-shadow:0 1px 3px rgba(0,0,0,.6)}
+.nvh{font-size:20px;line-height:28px;font-weight:600;margin:0 0 12px}
+.nvst{position:sticky;bottom:0;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 18px;border-top:1px solid var(--line);background:var(--page)}
+@media (max-width:760px){.rmg{flex-direction:column}.rsets{grid-template-columns:1fr}}
 .rsave input{height:40px;min-width:240px;flex:0 1 320px;padding:0 12px;border:1px solid var(--ring);border-radius:8px;background:var(--inbg);color:var(--ink);font:inherit;font-size:14px}
-@media (max-width:1100px){.rmix{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:640px){.rmix{grid-template-columns:1fr}.rgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.rgrid.w{grid-template-columns:1fr}}
 /* a style's page */
 .spg{display:flex;gap:40px;align-items:flex-start;min-width:0}
@@ -1274,7 +1288,7 @@ function toggleClip(p){if(nv.reel){nv.reel=null;nv.sel=[]}const i=nv.sel.indexOf
 function vNew(){
   const fresh=Object.values(nv.clips).filter(c=>c.fresh&&!(R&&R.videos.some(v=>v.path===c.path)));
   const vids=[...fresh,...(R?R.videos:[])].filter(v=>nv.filter==='all'||v.where===nv.filter);
-  const n=nv.sel.length,places=R&&R.scan_home?['Movies','Desktop','Downloads']:[];
+  const n=nv.sel.length,places=R&&R.scan_home?['Movies','Desktop','Downloads']:[],one=rcards().length&&!nv.reel;   // recipes: clips and style on one page
   const chips=R&&R.scan_home?`<button class="pill ${nv.filter==='all'?'on':''}" onclick="nv.filter='all';render()">All recent</button>${places.map(p=>`<button class="pill ${nv.filter===p?'on':''}" onclick="nv.filter='${p}';render()">${p}</button>`).join('')}<span class="muted" style="padding-left:8px">Your newest clips</span>`
     :`<button class="pill" onclick="scanHome(true)">Show recent clips from Movies, Desktop and Downloads</button>`;
   const ups=nv.up.map(u=>`<div class="clip" id="up-${u.id}"><div class="pic upic">${u.bad?`<span>${esc(u.bad)}</span><button class="more" style="opacity:1" aria-label="Dismiss" title="Dismiss" onclick="nv.up=nv.up.filter(x=>x.id!==${u.id});render()">${CROSS}</button>`
@@ -1290,9 +1304,13 @@ function vNew(){
     ${assetSec()}
     ${brollSec()}
     ${instrSec()}
-    <div class="sec stick" style="margin-top:auto;padding:18px 24px 22px"><div class="between"><span class="sub" style="font-size:13px">${n?summary():'No clips picked yet'}</span><span class="muted">Step 1 of 2</span></div>
+    ${one?`<div class="sec stick" style="margin-top:auto;padding:18px 24px 22px"><div class="between"><span class="sub" style="font-size:13px">${n?summary():'No clips picked yet'}</span></div>
+      <div class="t1" style="font-weight:600;font-size:14px">${esc(rsum(rcur()))}</div>
+      <button class="go" id="make" ${n&&!nv.up.some(u=>!u.bad)?'':'disabled'} onclick="makeVideo()">Make my video</button>
+      <div class="muted faint" style="line-height:18px">First the cut. The style starts after you approve it.</div></div></div>`
+    :`<div class="sec stick" style="margin-top:auto;padding:18px 24px 22px"><div class="between"><span class="sub" style="font-size:13px">${n?summary():'No clips picked yet'}</span><span class="muted">Step 1 of 2</span></div>
       <button class="go" id="next" ${n&&!nv.up.some(u=>!u.bad)?'':'disabled'} onclick="rgo('style')">Next: pick a style</button>
-      <div class="muted faint" style="line-height:18px">Nothing starts until you pick a style.</div></div></div>`;
+      <div class="muted faint" style="line-height:18px">Nothing starts until you pick a style.</div></div></div>`}`;
   return `<div class="col grow" style="gap:22px;min-width:0;padding:12px 14px 0">
     <div><h1>New video</h1><p class="lede" style="margin-top:8px;font-size:16px;line-height:22px">Click the clips you want, in the order they play.</p></div>
     <div class="between" style="align-items:center;flex-wrap:wrap"><div class="row" style="gap:8px;flex-wrap:wrap">${chips}</div><label class="choose">${FOLDER}Choose files...<input type="file" id="pickm" multiple accept="video/*,.mov,.mkv,.mp4" class="hide" onchange="chooseFiles(this.files);this.value=''"></label></div>
@@ -1300,6 +1318,7 @@ function vNew(){
     ${trashRow()}<div class="grid"><div class="droptile" id="droptile" onclick="$('#pickm').click()">${UP}<div style="font-weight:500;font-size:13px;line-height:17px">Drop files here</div><div class="muted" style="font-size:12px">or anywhere on this window</div></div>${ups}${vids.map(clipCard).join('')}</div>
     ${!vids.length&&!nv.up.length&&R?`<div class="muted">No clips here yet. Choose files or drop them in.</div>`:''}
     <div class="row" style="gap:8px"><b style="font-weight:500;font-size:13px;white-space:nowrap;flex-shrink:0">${n} picked</b><span class="muted">Click a clip again to take it out. The numbers are the order they play.</span></div>
+    ${one?`<div class="col" style="gap:0;margin-top:12px;padding-bottom:24px"><h2 class="nvh">Pick a style</h2>${recipesBody()}</div>`:''}
   </div>${side}`;
 }
 const summary=()=>{const n=nv.sel.length;return `${n>1?(nv.join?`${n} clips joined`:`${n} separate videos`):'1 clip'}${total()?' · '+fmtT(total()):''} · ${aspectOf()==='9:16'?'Tall':'Wide'} ${aspectOf()}${nv.script?' · Script':''}`};
@@ -1881,7 +1900,7 @@ async function delSkill(name){
 async function skillFile(how,name){const r=await post('/skill/'+how,{name});if(!r._ok)toast(r.error||'That did not open.')}
 
 // ---- New style: Analyse a format (3 to 6 links, any creators; or pick them from a profile), or Build it yourself
-function openCreate(){ui.create=true;ui.study={};render();setTimeout(()=>{const e=$('#lb-study');if(e)e.focus()},0)}
+function openCreate(o){ui.create=true;ui.study=o&&o.recipe?{recipe:1}:{};render();setTimeout(()=>{const e=$('#lb-study');if(e)e.focus()},0)}
 function closeCreate(){ui.create=false;ui.study=null;render()}
 const linkHandle=u=>(/@([\w.-]+)/.exec(u)||[])[1]||'';
 function linkRow(u,i){
@@ -1894,6 +1913,7 @@ function createModal(){
   if(st.skills)return skillModal();
   if(st.combine)return combineModal();
   if(st.fromvid)return fromVidModal();
+  if(st.recipe)return recipeModal(st,b,rows);
   return `<div class="modalbg" onclick="if(event.target===this)closeCreate()"><div class="modal nsm" role="dialog" aria-modal="true" aria-labelledby="mtitle">
     <div class="row" style="justify-content:space-between"><b class="mt2" id="mtitle">New style</b><button class="mx2" aria-label="Close" title="Close" onclick="closeCreate()">${ic('x',18,2)}</button></div>
     <div class="nbox" ondragover="event.preventDefault();this.classList.add('over')" ondragleave="this.classList.remove('over')" ondrop="event.preventDefault();event.stopPropagation();this.classList.remove('over');addRefs(event.dataTransfer.files)"><div class="row" style="justify-content:space-between;align-items:baseline"><b>Analyse a format</b></div>
@@ -1908,6 +1928,18 @@ function createModal(){
     <button class="nbox brow" onclick="ui.study={combine:{sel:[],text:''}};render()"><div><b>Combine styles</b><p>Pick two or more of your styles and say what to take from each.</p></div>${ic('chev',18,2)}</button>
     <button class="nbox brow" onclick="ui.study={fromvid:{sel:null,name:''}};render()"><div><b>From a video</b><p>Start from the style one of your videos was edited in.</p></div>${ic('chev',18,2)}</button>
     <button class="nbox brow" onclick="openSkills()"><div><b>Use your own skill</b><p>A Claude Code skill that edits videos makes the edit.</p></div>${ic('chev',18,2)}</button></div></div>`;
+}
+// New style from a video (Pick a style): 1 to 5 links; the teardown measures each part and ends as a recipe card
+function recipeModal(st,b,rows){
+  return `<div class="modalbg" onclick="if(event.target===this)closeCreate()"><div class="modal nsm" role="dialog" aria-modal="true" aria-labelledby="mtitle">
+    <div class="row" style="justify-content:space-between"><b class="mt2" id="mtitle">New style from a video</b><button class="mx2" aria-label="Close" title="Close" onclick="closeCreate()">${ic('x',18,2)}</button></div>
+    <div class="nbox"><p>Paste 1 to 5 videos edited the way you want yours. Claude measures the cut, captions, title, layout, visuals and sound, and saves them as a style.</p>
+      ${rows.map(linkRow).join('')}
+      ${rows.length<5?`<label class="lin">${ic('plus',16,2)}<input id="lb-study" placeholder="${rows.length?'Paste another link':'Paste a video link'}" value="${esc(b.draft)}" oninput="lbInput('study',this.value)" onkeydown="lbKey(event,'study')" onpaste="lbPaste(event,'study')" autocomplete="off" spellcheck="false"></label>`:''}
+      <label class="rset"><span class="rl">Name</span><input id="rs-name" placeholder="Like my favourite reel" value="${esc(st.name||'')}" oninput="ui.study.name=this.value" autocomplete="off"></label>
+      ${st.msg?`<div class="msg bad">${CROSS}<span>${esc(st.msg)}</span></div>`:''}
+      <div class="row" style="justify-content:space-between;gap:16px;flex-wrap:wrap"><div class="t1" style="font-weight:600">${rows.length} of 5 videos</div>
+        <button class="b1" ${rows.length&&!st.busy?'':'disabled'} onclick="studyLink()">${st.busy?'Starting...':'Measure and save'}</button></div></div></div></div>`;
 }
 // Analyse a format: what the user likes (Claude looks closer at those) and their own files (videos, pictures, PDFs, notes),
 // copied to <library>/references and named in the teardown's likes.md
@@ -2012,12 +2044,14 @@ function pickToggle(u){const s=ui.study.pick.sel;s.has(u)?s.delete(u):s.add(u);r
 function pickUse(){const b=lbOf('study');for(const u of ui.study.pick.sel)if(!b.rows.includes(u))b.rows.push(u);b.rows=b.rows.filter(r=>!isProfile(r));ui.study={};if(ui.obPick){ui.create=false;ui.obPick=false}render()}
 async function studyLink(){
   const b=lbOf('study');if(b.draft.trim())lbAdd('study',b.draft);
-  const rows=b.rows.filter(r=>!isProfile(r));if(!rows.length){ui.study={msg:'Paste links to 3 to 6 videos edited the same way.'};return render()}
+  const rec=ui.study&&ui.study.recipe,name=rec?(ui.study.name||'').trim():'';
+  const rows=b.rows.filter(r=>!isProfile(r)).slice(0,rec?5:40);if(!rows.length){ui.study=rec?{...ui.study,msg:'Paste a link to a video first.'}:{msg:'Paste links to 3 to 6 videos edited the same way.'};return render()}
+  if(rec&&!name){ui.study={...ui.study,msg:'Give the style a name.'};return render()}
   if(rows.some(r=>platOf(r)==='instagram')&&rows.some(r=>platOf(r)!=='instagram')){ui.study={msg:'Use links from one app at a time.'};return render()}
   if((b.files||[]).some(f=>!f.bad&&!f.path)){ui.study={msg:'Wait for your files to finish adding.'};return render()}
-  ui.study={busy:1};render();
-  const j=await post('/job',{type:'teardown',urls:rows,take:PARTS.map(p=>p[0]),notes:b.notes||'',files:(b.files||[]).filter(f=>f.path).map(f=>f.path)});
-  if(!j._ok){ui.study={msg:j.error||'That did not start.'};return render()}
+  ui.study={...(rec?ui.study:{}),busy:1};render();
+  const j=await post('/job',{type:'teardown',urls:rows,take:PARTS.map(p=>p[0]),notes:b.notes||'',files:(b.files||[]).filter(f=>f.path).map(f=>f.path),...(rec?{recipe:name}:{})});
+  if(!j._ok){ui.study={...(rec?ui.study:{}),busy:0,msg:j.error||'That did not start.'};return render()}
   if(rv==='style'&&j.handle)nv.style='@'+j.handle;
   LB.study={rows:[],draft:'',notes:'',files:[]};ui.create=false;ui.study=null;toast(`Analysing ${rows.length} video${rows.length>1?'s':''}.`);await load();await loadLib();
 }
@@ -2028,44 +2062,71 @@ function pickCard(c,i){
   return `<button class="pc ${on?'on':''}" id="sc-${esc(c.id)}" role="radio" aria-checked="${on}" ${vhovAttrs(c)} onclick="nv.style=${J(c.id)};nv.picked=1;render()"><span class="pic" style="${bgPic(pic)}">${exVid(c,pic)}</span>
     <span class="tx"><span class="ttl"><span class="nm1">${esc(dname(c))}</span>${chip?`<span class="tagc">${chip}</span>`:''}</span><span class="t2">${esc(c.studying?'Being analysed now. The cut starts first.':origin(c))}</span>${f?`<span class="pf">${ic(f[0])}${esc(f[2])}</span>`:''}</span><span class="rd ${on?'on':''}"></span></button>`;
 }
-// Pick a style with recipes (recipes.py): a style card is the whole style; mix and match swaps one part from another card
+// Pick a style with recipes (recipes.py): a style card is the whole style. Your last 3 styles first, the rest under
+// More styles. Mix and match (closed until clicked) takes a part from another card; More control sets one setting.
 const RW=a=>a==='9:16'?'tall':'wide';
 function rcards(){return (L&&L.recipes&&L.recipes.cards)||[]}
 const rget=id=>rcards().find(c=>c.id===id);
-function rcur(){const a=aspectOf(),cs=rcards();let c=rget(nv.rc);
-  if(!c){c=cs.find(x=>x.default&&x.aspect===a)||cs.find(x=>x.aspect===a)||cs[0];nv.rc=c.id;nv.rsw={}}
+const RP=()=>L.recipes.parts;
+function rcur(){const a=aspectOf(),cs=rcards(),rec=(L.recipes.recent||[]).map(rget).filter(c=>c&&c.aspect===a);let c=rget(nv.rc);
+  if(!c){c=rec[0]||cs.find(x=>x.default&&x.aspect===a)||cs.find(x=>x.aspect===a)||cs[0];nv.rc=c.id;nv.rsw={};nv.rset={}}
   return c}
 const rsw=()=>Object.fromEntries(Object.entries(nv.rsw||{}).filter(([p,v])=>v&&v!==nv.rc));
+const rset=()=>Object.fromEntries(Object.entries(nv.rset||{}).map(([p,kv])=>[p,Object.fromEntries(Object.entries(kv).filter(([k,v])=>v!==''&&v!=null))]).filter(([p,kv])=>Object.keys(kv).length));
 function rpart(c,p){const s=rsw()[p];return s&&rget(s)?rget(s).parts[p]:c.parts[p]}
-function rcard(c){const on=c.id===nv.rc,a=aspectOf();
-  const meta=c.mine?'Your style':c.default&&c.aspect===a?`Default for ${RW(a)} clips`:c.kind||'';
-  return `<button class="rcard ${on?'on':''}" role="radio" aria-checked="${on}" onclick="nv.rc=${J(c.id)};nv.rsw={};render()"><span class="rp" style="${c.stills[0]?`background-image:url('${esc(c.stills[0])}')`:''}"></span>
-    <span class="rt"><span class="rn"><span>${esc(c.label)}</span><span class="ck">${on?WCHECK.replace('#fff','currentColor'):''}</span></span>${c.what?`<span class="rw">${esc(up1(c.what))}</span>`:''}${meta?`<span class="rm">${esc(meta)}</span>`:''}</span></button>`}
 const up1=t=>t?t[0].toUpperCase()+t.slice(1):'';
-function rmix(c){const P=L.recipes.parts,sw=rsw(),same=rcards().filter(x=>x.aspect===c.aspect&&x.id!==c.id);
-  return `<div class="rmix ${c.aspect==='16:9'?'w':''}">${P.map(({id,name})=>{const pt=rpart(c,id);
-    return `<div class="rpart ${sw[id]?'swp':''}"><span class="rp" style="${pt.still?`background-image:url('${esc(pt.still)}')`:''}"></span><div class="rx"><b>${esc(name)}</b>
-      <select aria-label="${esc(name)} from" onchange="nv.rsw[${J(id)}]=this.value;render()"><option value="">From ${esc(c.label)}</option>${same.map(x=>`<option value="${esc(x.id)}" ${sw[id]===x.id?'selected':''}>From ${esc(x.label)}</option>`).join('')}</select></div></div>`}).join('')}</div>`}
-function rsum(c){const sw=rsw(),P=L.recipes.parts;
-  const bits=Object.entries(sw).map(([p,v])=>`${(P.find(x=>x.id===p)||{}).name.toLowerCase()} from ${rget(v).label}`);
+const pickR=id=>{nv.rc=id;nv.rsw={};nv.rset={};nv.rmore=null;render()};
+function rcard(c){const on=c.id===nv.rc,a=aspectOf(),pic=c.stills[0];
+  const meta=c.mine?'Your style':(L.recipes.recent||[]).includes(c.id)?'Used lately':c.default&&c.aspect===a?`Default for ${RW(a)} clips`:c.kind||'';
+  return `<button class="rcard ${on?'on':''}" role="radio" aria-checked="${on}" onclick="pickR(${J(c.id)})"><span class="rp ${pic?'':'none'}" style="${pic?`background-image:url('${esc(pic)}')`:''}">${pic?'':'No example yet'}</span>
+    <span class="rt"><span class="rn"><span>${esc(c.label)}</span><span class="ck">${on?WCHECK.replace('#fff','currentColor'):''}</span></span><span class="rw">${esc(up1(c.what||c.kind||''))}</span>${meta?`<span class="rm">${esc(meta)}</span>`:''}</span></button>`}
+const newCard=()=>`<button class="rcard rnew" onclick="openCreate({recipe:1})"><span class="rp none">${ic('plus',22,2)}</span><span class="rt"><span class="rn"><span>New style from a video</span></span><span class="rw">Paste 1 to 5 videos. Claude measures each part and saves it as a style.</span></span></button>`;
+// More control: one part's settings, each from this style, another style, or set by hand; captions get a live still
+function rval(c,p,k){const v=((nv.rset||{})[p]||{})[k];if(v&&typeof v==='object'&&v.from)return ((rget(v.from)||{}).parts||{})[p]?.settings?.[k];return v!==undefined&&v!==''?v:(rpart(c,p).settings||{})[k]}
+function rsrc(p,k){const v=((nv.rset||{})[p]||{})[k];return v==null||v===''?'':typeof v==='object'?v.from:'hand'}
+function rsetv(p,k,v){(nv.rset=nv.rset||{});(nv.rset[p]=nv.rset[p]||{});nv.rset[p][k]=v;render()}
+function rprev(c){const g=k=>rval(c,'captions','captions.'+k),pic=rpart(c,'captions').still||c.stills[0];
+  const t='your words here',cs=g('case'),tx=cs==='upper'?t.toUpperCase():cs==='lower'?t:t;
+  return `<div class="rprev" style="${pic?`background-image:url('${esc(pic)}')`:''}"><span style="top:${+g('y_pct')||70}%;font-size:${(+g('size_pct')||4)*2.6}px;font-weight:${+g('weight')||600};color:${esc(g('color')||'#fff')};font-family:${J(g('font_match')||'system-ui').replace(/"/g,"'")},system-ui">${esc(tx.split(' ').slice(0,Math.max(1,+g('words_per_caption')||3)).join(' '))}</span></div>`}
+function rmore(c,p){const P=RP().find(x=>x.id===p),others=rcards().filter(x=>x.aspect===c.aspect&&x.id!==c.id);
+  const rows=P.settings.map(({key,label})=>{const src=rsrc(p,key),v=rval(c,p,key),has=others.filter(x=>(x.parts[p].settings||{})[key]!=null);
+    return `<div class="rset"><span class="rl">${esc(label)}</span><select aria-label="${esc(label)} from" onchange="rsetv(${J(p)},${J(key)},this.value===''?'':this.value==='hand'?String(rval(rget(nv.rc),${J(p)},${J(key)})??''):{from:this.value})"><option value="">${esc(rpart(c,p).label)}${v!=null&&src===''?`: ${esc(v)}`:''}</option>${has.map(x=>`<option value="${esc(x.id)}" ${src===x.id?'selected':''}>${esc(x.label)}: ${esc(x.parts[p].settings[key])}</option>`).join('')}<option value="hand" ${src==='hand'?'selected':''}>Set by hand</option></select>${src==='hand'?`<input value="${esc(v??'')}" aria-label="${esc(label)}" onchange="rsetv(${J(p)},${J(key)},this.value)">`:''}</div>`}).join('');
+  return `<div class="rmore"><div class="sh"><b>${esc(P.name)} settings</b><button class="ul" onclick="nv.rmore=null;render()">Done</button></div><div class="rmg"><div class="rsets">${rows}</div>${p==='captions'?rprev(c):''}</div></div>`}
+function rmix(c){const P=RP(),sw=rsw(),st=rset(),same=rcards().filter(x=>x.aspect===c.aspect&&x.id!==c.id);
+  return `<div class="rmix ${c.aspect==='16:9'?'w':''}">${P.map(({id,name})=>{const pt=rpart(c,id),n=Object.keys(st[id]||{}).length;
+    return `<div class="rpart ${sw[id]||n?'swp':''}"><span class="rp" style="${pt.still?`background-image:url('${esc(pt.still)}')`:''}"></span><div class="rx"><b>${esc(name)}</b>
+      <select aria-label="${esc(name)} from" onchange="nv.rsw[${J(id)}]=this.value;render()"><option value="">From ${esc(c.label)}</option>${same.map(x=>`<option value="${esc(x.id)}" ${sw[id]===x.id?'selected':''}>From ${esc(x.label)}</option>`).join('')}</select>
+      ${P.find(x=>x.id===id).settings.length?`<button class="ul" style="align-self:flex-start;font-size:12px" onclick="nv.rmore=${J(id)};render()">${n?`${n} set by you`:'More control'}</button>`:''}</div></div>`}).join('')}</div>${nv.rmore?rmore(c,nv.rmore):''}`}
+function rsum(c){const sw=rsw(),st=rset(),P=RP(),nm=p=>(P.find(x=>x.id===p)||{}).name.toLowerCase();
+  const bits=[...Object.entries(sw).map(([p,v])=>`${nm(p)} from ${rget(v).label}`),...Object.keys(st).filter(p=>!sw[p]).map(p=>`your own ${nm(p)}`)];
   return c.label+(bits.length?' with '+bits.join(', '):'')}
 async function rsave(){const name=(nv.rname||'').trim();if(!name)return toast('Give it a name first.');
-  const r=await fetch('/recipes/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,base:nv.rc,swaps:rsw()})});
+  const r=await fetch('/recipes/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,base:nv.rc,swaps:rsw(),settings:rset()})});
   const j=await r.json().catch(()=>({}));if(!j.ok)return toast(j.msg||'That did not save.');
-  L.recipes=j.recipes;nv.rc=j.id;nv.rsw={};nv.rname='';toast(`Saved. ${name} is in your styles now.`);render()}
+  L.recipes=j.recipes;nv.rc=j.id;nv.rsw={};nv.rset={};nv.rmore=null;nv.rname='';toast(`Saved. ${name} is in your styles now.`);render()}
+// the styles under the clips on New video (and on Pick a style): recent first, More styles, Mix and match closed
+function recipesBody(){
+  const a=aspectOf(),c=rcur(),cs=rcards(),recent=(L.recipes.recent||[]).map(rget).filter(x=>x&&x.aspect===a);
+  let top=recent.length?recent.slice(0,3):[c,...cs.filter(x=>x.aspect===a&&x.id!==c.id)].slice(0,3);
+  if(!top.includes(c))top=[c,...top].slice(0,3);
+  const rest=cs.filter(x=>!top.includes(x)),mine=rest.filter(x=>x.aspect===a),other=rest.filter(x=>x.aspect!==a);
+  const grid=(xs,w,extra)=>`<div class="rgrid ${w?'w':''}" role="radiogroup">${xs.map(rcard).join('')}${extra||''}</div>`,W=a==='16:9';
+  const sw=Object.keys(rsw()).length+Object.keys(rset()).length;
+  return `<div class="sec2"><div class="sh"><b>${recent.length?'Your styles':'Styles for '+RW(a)+' clips'}</b><span class="t2" style="font-size:13px">One pick sets the cut, captions, title, layout, visuals and sound.</span></div>${grid(top,W,nv.rall?'':newCard())}
+      ${nv.rall?`<div class="sh" style="margin-top:12px"><b>More styles</b><button class="ul" onclick="nv.rall=0;render()">Hide</button></div>${grid(mine,W,newCard())}${other.length?`<div class="sh" style="margin-top:12px"><b>For ${RW(other[0].aspect)} clips</b></div>${grid(other,!W)}`:''}`
+        :`<button class="ul" style="align-self:flex-start" onclick="nv.rall=1;render()">More styles (${rest.length})</button>`}</div>
+    <div class="sec2" style="margin-top:20px">${nv.rmix||sw?`<div class="sh"><b>Mix and match</b><span class="t2" style="font-size:13px">Keep ${esc(c.label)} and take any part from another style.</span></div>${rmix(c)}
+      ${sw?`<div class="rsave"><input id="rname" placeholder="Name this style" value="${esc(nv.rname||'')}" oninput="nv.rname=this.value" onkeydown="if(event.key==='Enter')rsave()"><button class="b2" onclick="rsave()">Save as a new style</button><button class="ul" onclick="nv.rsw={};nv.rset={};nv.rmore=null;render()">Undo the changes</button></div>`:`<button class="ul" style="align-self:flex-start" onclick="nv.rmix=0;render()">Close mix and match</button>`}`
+      :`<button class="rmixo" onclick="nv.rmix=1;render()"><b>Mix and match</b><span>Keep ${esc(c.label)} and take a part from another style</span>${ic('chev',16,2)}</button>`}</div>`;
+}
 function vRecipes(){
-  const a=aspectOf(),c=rcur(),cs=rcards(),mine=cs.filter(x=>x.aspect===a),other=cs.filter(x=>x.aspect!==a),all=nv.rall||!mine.length;
-  const grid=(xs,w)=>`<div class="rgrid ${w?'w':''}" role="radiogroup">${xs.map(rcard).join('')}</div>`;
-  const n=nv.sel.length,c0=clipOf(nv.sel[0]),sw=Object.keys(rsw()).length;
+  const a=aspectOf(),c=rcur(),n=nv.sel.length,c0=clipOf(nv.sel[0]);
   return `<div class="pgc" style="min-height:100%"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap">
-      <div class="ph"><button class="back" style="text-decoration:none" onclick="rgo('new')">${ic('back',14,2)}New video · step 2 of 2</button><h1>Pick a style</h1></div>
+      <div class="ph"><button class="back" style="text-decoration:none" onclick="rgo('new')">${ic('back',14,2)}New video</button><h1>Pick a style</h1></div>
       <div class="clipsum"><span class="th" style="background-image:url('${esc(c0.thumb||'')}')"></span><div style="min-width:0"><div class="t1" style="font-weight:600">${n>1?`${n} clips, ${nv.join?'joined':'separate'}`:esc(c0.name)}</div><div class="t2">${n} clip${n>1?'s':''}${total()?' · '+fmtT(Math.round(total())):''} · ${a==='9:16'?'Tall':'Wide'} ${a}</div></div><button class="ul" onclick="rgo('new')">Change</button></div></div>
-    <div class="sec2"><div class="sh"><b>Styles for ${RW(a)} clips</b><span class="t2" style="font-size:13px">Pick one. It sets the cut, captions, title, layout, visuals and sound.</span></div>${grid(mine.length?mine:other,(mine.length?a:other[0].aspect)==='16:9')}
-      ${other.length&&mine.length?(all?`<div class="sh" style="margin-top:12px"><b>Styles for ${RW(other[0].aspect)} clips</b></div>${grid(other,other[0].aspect==='16:9')}`:`<button class="ul" style="align-self:flex-start" onclick="nv.rall=1;render()">Show ${other.length} ${RW(other[0].aspect)} styles</button>`):''}</div>
-    <div class="sec2" style="margin-top:32px"><div class="sh"><b>Mix and match</b><span class="t2" style="font-size:13px">Keep ${esc(c.label)} and take any part from another style.</span></div>${rmix(c)}
-      ${sw?`<div class="rsave"><input id="rname" placeholder="Name this style" value="${esc(nv.rname||'')}" oninput="nv.rname=this.value" onkeydown="if(event.key==='Enter')rsave()"><button class="b2" onclick="rsave()">Save as a new style</button><button class="ul" onclick="nv.rsw={};render()">Undo the swaps</button></div>`:''}</div>
+    ${recipesBody()}
     <div class="pfoot"><div style="min-width:0"><div class="t1" style="font-weight:600">${esc(rsum(c))}</div>
-      <div class="t2" style="white-space:normal;margin-top:4px">First the cut. The style starts after you approve it.${S.new_claude?` ${n>1&&!nv.join?'Each video gets':'It gets'} its own Claude in a new Terminal window.`:''}</div>${S.listening||S.new_claude?'':`<div class="t2" style="white-space:normal;margin-top:10px">${connectHTML('Claude is not listening.')}</div>`}</div>
+      <div class="t2" style="white-space:normal;margin-top:4px">First the cut. The style starts after you approve it.</div></div>
       <div class="row" style="gap:10px;flex-shrink:0"><button class="b1" id="make" onclick="makeVideo()">Make my video</button></div></div></div>`;
 }
 function vStyle(){
@@ -2088,8 +2149,8 @@ async function makeVideo(){
   if(busyUp()){toast('Adding your files first...');const b=$('#make');if(b)b.disabled=true;await stageQ;if(b)b.disabled=false}
   const assets=nv.assets.filter(a=>a.kind==='link'||a.path).map(a=>a.kind==='link'?{url:a.url,say:a.say}:{file:a.path,name:a.name,say:a.say});
   const r=await queue({type:'video',paths:nv.sel,join:nv.join,as:nv.style,aspect:aspectOf(),script:nv.script,assets,
-    broll:nv.brollAuto?[]:nv.broll,broll_auto:nv.brollAuto&&!!(BR.libraries||[]).length,broll_clips:nv.bclips.filter(c=>c.path).map(c=>c.path),note:nv.note,...(rcards().length&&!nv.reel?{recipe:{id:rcur().id,swaps:rsw()}}:{}),...(nv.reel?{mode:'broll-reel'}:{})});
-  if(!r._ok)return;nv.rsw={};nv.sel=[];nv.script='';nv.scriptName='';nv.assets=[];nv.assetMsg='';nv.bclips=[];nv.bmsg='';nv.bpick=null;nv.note='';nv.brollAll=false;nv.brollQ='';nv.reel=null;
+    broll:nv.brollAuto?[]:nv.broll,broll_auto:nv.brollAuto&&!!(BR.libraries||[]).length,broll_clips:nv.bclips.filter(c=>c.path).map(c=>c.path),note:nv.note,...(rcards().length&&!nv.reel?{recipe:{id:rcur().id,swaps:rsw(),settings:rset()}}:{}),...(nv.reel?{mode:'broll-reel'}:{})});
+  if(!r._ok)return;nv.rsw={};nv.rset={};nv.rmore=null;nv.sel=[];nv.script='';nv.scriptName='';nv.assets=[];nv.assetMsg='';nv.bclips=[];nv.bmsg='';nv.bpick=null;nv.note='';nv.brollAll=false;nv.brollQ='';nv.reel=null;
   toEditor(r);
 }
 

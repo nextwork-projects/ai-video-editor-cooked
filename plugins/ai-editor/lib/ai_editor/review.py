@@ -340,6 +340,13 @@ def round_data(folder, video, stage, rnd, plan, prev=None):
                            "swaps": [f"{names[p].lower()} from {rec['parts'][p].get('label')}" for p in rec.get("swaps") or {}],
                            "others": [{"id": r["id"], "label": r["label"]} for r in recipes.load_all()
                                       if r["id"] != rec["id"] and r.get("aspect") in (rec.get("aspect"), None)]}
+            cc = (load(folder / "check.json") if (folder / "check.json").is_file() else {}).get("copy")
+            if cc:   # the copy check (copycheck.py): each part's match to the reference reels, with its stills
+                d["recipe"]["copy"] = {"refs": cc.get("refs") or [], "bar": cc.get("bar"), "round": cc.get("round"),
+                                       "parts": [{k: x.get(k) for k in ("part", "name", "score", "gaps", "ok")} |
+                                                 ({"draft": "/copy-still/" + Path(x["stills"]["draft"]).name,
+                                                   "ref": "/copy-still/" + Path(x["stills"]["ref"]).name} if x.get("stills") else {})
+                                                 for x in cc.get("parts") or []]}
     except Exception:
         pass
     name = f"data-{stage}{rnd}.json"
@@ -3213,6 +3220,9 @@ def make_handler(folder, token):
                     return self.file(p, mimetypes.guess_type(p.name)[0] or "video/mp4")
                 ct = {".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}.get(p.suffix, "image/jpeg")
                 return self.file(p, ct)
+            if path.startswith("/copy-still/"):   # copycheck.py's draft and reference stills, one pair a part
+                p = folder / "stills" / "copy" / Path(unquote(path)).name
+                return self.file(p, "image/jpeg") if p.suffix == ".jpg" and p.is_file() else self.send(404, {})
             if path.startswith("/frames/"):
                 p = folder / "review" / Path(unquote(path)).name
                 ct = {".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}.get(p.suffix, "image/jpeg")
@@ -4794,8 +4804,14 @@ def draft_gate(folder, video, stage, stills, a, scene=False, plan=None, items=Tr
                  f"each failure are in {q(folder / 'check')}). A check that is wrong for this video: run this command again "
                  f"with --skip-check <name> --why \"<reason>\" (the page shows it). Recheck alone: "
                  f"python3 {q(EDIT_PY.parent / 'gate.py')} run {q(folder)}" + (f" --video {q(video)}" if video else " --scene"))
-    print(doc["line"])
-    return {"line": doc["line"], "skipped": doc["skipped"]}
+    line = doc["line"]
+    try:   # the copy check (copycheck.py) reports into the same check.json; its line joins the gate's on the round
+        cc = json.loads((folder / "check.json").read_text(encoding="utf-8")).get("copy") or {}
+        line += f"; {cc['line']}" if cc.get("line") else ""
+    except (OSError, ValueError, AttributeError):
+        pass
+    print(line)
+    return {"line": line, "skipped": doc["skipped"]}
 
 
 def alive(pid):
@@ -7305,8 +7321,13 @@ def demo():
     assert load(folder / "review" / rn)["rules"] == [small["id"], 99999]
     (folder / "recipe.json").write_text(json.dumps({"id": "just-talking", "label": "Just talking", "aspect": "9:16",
                                                     "parts": {"visuals": {"label": "Fact or cap"}}, "swaps": {"visuals": "fact-or-cap"}}), encoding="utf-8")
+    (folder / "check.json").write_text(json.dumps({"copy": {"refs": ["r1"], "bar": 90, "round": 1, "parts": [
+        {"part": "captions", "name": "Captions", "score": 80, "gaps": ["caption size 4.2 vs ref 3.1, too big"], "ok": False,
+         "stills": {"draft": "stills/copy/captions-draft.jpg", "ref": "stills/copy/captions-ref.jpg"}}]}}), encoding="utf-8")
     rc = load(folder / "review" / round_data(folder, vid, "edit", 7, None))["recipe"]   # the page names the recipe it used
     assert rc["label"] == "Just talking" and rc["swaps"] == ["visuals from Fact or cap"] and isinstance(rc["others"], list), rc
+    assert rc["copy"]["parts"][0]["ref"] == "/copy-still/captions-ref.jpg" and not rc["copy"]["parts"][0]["ok"], rc["copy"]
+    (folder / "check.json").unlink()
     (folder / "recipe.json").unlink()
     used = rules_used([small["id"], 99999])   # a rule gone since drops out
     assert used == [{"id": small["id"], "rule": "Captions one size smaller", "where": "@alice", "off": False,

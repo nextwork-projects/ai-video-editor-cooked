@@ -786,6 +786,15 @@ dialog.ov::backdrop{background:rgba(12,10,9,.28)}
 .rused:hover{color:var(--strong)}
 .rlist{display:flex;flex-direction:column;gap:10px;padding:4px 0 0}
 .rrec{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0 0;font-size:12px;line-height:16px;color:var(--muted)}
+.cpk{display:flex;flex-direction:column;gap:8px;padding:12px 0 0}
+.cpk>b{font-size:13px;font-weight:600;color:var(--strong)}
+.cpr{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px}
+.cpr .pp{display:flex;gap:4px;flex-shrink:0}.cpr .pp img{width:40px;height:60px;object-fit:cover;border-radius:4px;background:var(--line)}
+.cpr .pt{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;font-size:12px;line-height:16px;color:var(--muted)}
+.cpr .pt b{font-size:13px;color:var(--strong);font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.cpr .pt b i{font-style:normal;font-weight:500}.cpr.low .pt b i{color:var(--strong)}
+.cpr button{align-self:flex-start;border:1px solid var(--line);background:none;border-radius:8px;padding:5px 10px;font:inherit;font-size:12px;color:var(--strong);cursor:pointer}
+#part{max-width:120px}
 .rrec select{height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--strong);font:inherit;font-size:12px}
 .rl{display:flex;align-items:flex-start;gap:12px;font-size:13px;line-height:18px}
 .rl>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.rl b{font-weight:500;color:var(--strong)}
@@ -994,6 +1003,7 @@ body.making #making{display:flex}
    <input type="file" id="editpic" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
    <div class="crow"><button id="clock" title="the note is saved at the playhead. i and o mark a range; click to clear it."><svg width="13" height="13" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7 4v3.2l2 1.3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span id="boxat" class="num">0:00.0</span></button>
     <span id="tools"><button id="picbtn" aria-label="attach an image" title="attach an image (or paste or drop one)"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M13 7.5l-5.3 5.3a3.2 3.2 0 01-4.5-4.5l5.6-5.6a2.1 2.1 0 013 3l-5.5 5.5a1 1 0 01-1.5-1.5L9.9 4.6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></span>
+    <select id="part" aria-label="which part the note is about" hidden><option value="">Whole video</option><option value="cut">Cut</option><option value="captions">Captions</option><option value="title">Title</option><option value="layout">Layout</option><option value="visuals">Visuals</option><option value="sound">Sound</option></select>
     <select id="scope" aria-label="which videos the note is for"></select>
     <button id="savebtn" aria-label="save note" title="save note (enter)"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 12V2M3 6l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div>
   <div class="actions"><a id="dl" href="/download" download hidden><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>Download</a><button id="send"><i></i><span></span></button><button id="approve"></button></div>
@@ -1885,9 +1895,12 @@ function rulesUsedHtml(){
 }
 // the recipe the edit used (review.py round_data -> /data recipe): one quiet line; Swap leaves a note for Claude
 function recipeHtml(){
-  const r=data().recipe;if(!r)return '';
-  return `<div class="rrec"><span>Made with the ${esc(r.label)} style${r.swaps.length?', '+esc(r.swaps.join(', ')):''}.</span>${r.others.length&&isCur()?`<select data-rswap aria-label="Swap the style"><option value="">Swap the style</option>${r.others.map(o=>`<option value="${esc(o.id)}">${esc(o.label)}</option>`).join('')}</select>`:''}</div>`;
+  const r=data().recipe;$('part').hidden=!r;if(!r)return '';
+  const cc=r.copy,rows=cc?cc.parts.filter(p=>p.score!=null):[];
+  const cp=rows.length?`<div class="cpk"><b>Match to the reference</b>${rows.map(p=>`<div class="cpr ${p.ok?'':'low'}">${p.draft?`<span class="pp"><img src="${esc(p.ref)}" alt="Reference" title="Reference"><img src="${esc(p.draft)}" alt="This draft" title="This draft"></span>`:''}<div class="pt"><b>${esc(p.name)}<i>${p.score}%</i></b>${p.gaps.length?esc(up1(p.gaps[0]))+(p.gaps.length>1?` (and ${p.gaps.length-1} more)`:''):'Matches the reference.'}${isCur()&&p.score<100?`<button data-closer="${esc(p.part)}">Closer to the reference</button>`:''}</div></div>`).join('')}</div>`:'';
+  return `<div class="rrec"><span>Made with the ${esc(r.label)} style${r.swaps.length?', '+esc(r.swaps.join(', ')):''}.</span>${r.others.length&&isCur()?`<select data-rswap aria-label="Swap the style"><option value="">Swap the style</option>${r.others.map(o=>`<option value="${esc(o.id)}">${esc(o.label)}</option>`).join('')}</select>`:''}</div>${cp}`;
 }
+const up1=t=>t?t[0].toUpperCase()+t.slice(1):'';
 $('list').addEventListener('change',async e=>{
   const s=e.target.closest('[data-rswap]');if(!s||!s.value)return;
   const r=data().recipe,o=r.others.find(x=>x.id===s.value);
@@ -1895,6 +1908,10 @@ $('list').addEventListener('change',async e=>{
   toast(`Noted. Submit feedback to Claude to remake it as ${o.label}.`);load();
 });
 $('list').addEventListener('click',async e=>{
+  const cl=e.target.closest('[data-closer]');
+  if(cl){const r=data().recipe,p=r.copy.parts.find(x=>x.part===cl.dataset.closer);   // one part, closer: the style learns it too
+    await post('/comment',{t:0,t_end:null,text:`[${p.name}] Closer to the reference.${p.gaps.length?' '+p.gaps.map(up1).join('. ')+'.':''}`,alt:null,on:{k:'part',text:p.part}});
+    toast(`Noted. Submit feedback to Claude to bring the ${p.name.toLowerCase()} closer.`);return load()}
   if(e.target.closest('[data-rused]')){rulesOpen=!rulesOpen;return renderList()}
   const b=e.target.closest('[data-roff]');if(!b)return;
   const r=(data().rules||[]).find(x=>x.id===+b.dataset.roff);if(!r)return;
@@ -3218,8 +3235,9 @@ async function save(){const text=ta.value.trim();if(ta.disabled||(!text&&!pics.l
   if(onTrial()){if(!text)return;const[t]=noteSpan();
     const r=await fetch('/trials',{method:'POST',body:JSON.stringify({action:'note',text,for:alt,t})});
     toast(r.ok?`Sent to Claude for ${alt}. Its reply shows on the Trial reels tab.`:'That did not send. Try again.');closeBox();return load(true)}
-  const[t,te]=noteSpan(),nv=(viewRound().alts||[]).length;
-  await post('/comment',{t,t_end:te,text,images:pics,alt:nv&&$('scope').value==='*'?'*':alt||null,on:noteOn});
+  const[t,te]=noteSpan(),nv=(viewRound().alts||[]).length,pt=$('part').value,pn=pt&&$('part').selectedOptions[0].textContent;
+  await post('/comment',{t,t_end:te,text:pn?`[${pn}] ${text}`:text,images:pics,alt:nv&&$('scope').value==='*'?'*':alt||null,on:pn?{k:'part',text:pt}:noteOn});
+  $('part').value='';
   closeBox();await load()}
 $('savebtn').onclick=save;
 ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();save()}if(e.key==='Escape'){ta.blur();inT=outT=null;noteOn=null;renderBar();boxTime()}});

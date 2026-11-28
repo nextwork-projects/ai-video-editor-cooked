@@ -1739,7 +1739,7 @@ def job_line(j, root):
     if j["type"] == "teardown":
         src = f"urls={a['urls']}" if a.get("urls") else f"platform={a['platform']}"
         return f"JOB teardown @{a['handle']} {src} take={','.join(a.get('take') or [])}" + \
-            (f" notes={a['notes']}" if a.get("notes") else "") + f" root={root}"
+            (f" notes={a['notes']}" if a.get("notes") else "") + (f" recipe={json.dumps(a['recipe'])}" if a.get("recipe") else "") + f" root={root}"
     if j["type"] == "skill":
         return f"JOB skill @{a['handle']} take={','.join(x for t in a.get('take') or [] for x in EDITPLAN_PARTS.get(t, (t,)))} root={root}"
     if j["type"] == "video":
@@ -2389,7 +2389,8 @@ def make_handler(token):
                 return self.job(body)
             if path == "/recipes/save":   # a mashup on Pick a style saved as a new style card (recipes.save)
                 try:
-                    r = recipes.save(read()["root"], str(body.get("name") or ""), str(body.get("base") or ""), body.get("swaps") or {})
+                    r = recipes.save(read()["root"], str(body.get("name") or ""), str(body.get("base") or ""), body.get("swaps") or {},
+                                     body.get("settings") or {})
                 except (ValueError, AttributeError) as e:
                     return self.send(400, {"ok": False, "msg": str(e)})
                 except OSError:
@@ -2765,6 +2766,11 @@ def make_handler(token):
                     f.write_text("# What the user likes about these videos\n\n" + (notes or "(nothing written)") + "\n"
                                  + ("\n## Their files\n\n" + "\n".join("- " + x for x in files) + "\n" if files else ""), encoding="utf-8")
                     args["notes"] = str(f)
+                name = re.sub(r"\s+", " ", str(b.get("recipe") or "")).strip()[:60]
+                if name:   # "New style from a video" on Pick a style: the teardown ends as a recipe (recipes.py from-teardown)
+                    if recipes.get(d["root"], recipes.slug(name)):
+                        return self.send(400, {"error": "A style with that name already exists."})
+                    args["recipe"] = name
                 if urls:
                     f = Path(d["root"]) / "creator-teardowns" / handle / "picks.txt"
                     f.parent.mkdir(parents=True, exist_ok=True)
@@ -2833,10 +2839,13 @@ def make_handler(token):
             skill, rec = None, None
             if isinstance(b.get("recipe"), dict):   # a style card on Pick a style (recipes.py), with any parts swapped in
                 try:
-                    rec = recipes.mix(d["root"], str(b["recipe"].get("id") or ""), b["recipe"].get("swaps") or {})
+                    rec = recipes.mix(d["root"], str(b["recipe"].get("id") or ""), b["recipe"].get("swaps") or {},
+                                      b["recipe"].get("settings") or {})
                 except (ValueError, AttributeError) as e:
                     return self.send(400, {"ok": False, "msg": str(e) or "Pick a style."})
                 style, skill, chain = "mine", rec.get("skill"), None
+                if rec.get("teardown"):   # a style made from reference videos: its measured style.json makes the edit
+                    style = "@" + Path(rec["teardown"]).name
             elif want.startswith("@"):
                 h = re.sub(r"[^a-z0-9._-]", "", want[1:].lower())
                 studying = any(j["type"] == "teardown" and j["args"].get("handle") == h and j["state"] in ("queued", "taken")
@@ -2879,7 +2888,7 @@ def make_handler(token):
             making = {tuple(j["args"].get("paths") or [j["args"].get("path")]): j for j in d["jobs"]
                       if j["type"] == "video" and j["state"] == "queued" and j["args"].get("as") == style
                       and j["args"].get("mode") == ("broll-reel" if reel else None)
-                      and j["args"].get("recipe_pick") == (rec and {"id": rec["base"], "swaps": rec["swaps"]})}
+                      and j["args"].get("recipe_pick") == (rec and {"id": rec["base"], "swaps": rec["swaps"], "settings": rec["set"]})}
             again = []
             for g in groups:
                 same = making.get(tuple(p["path"] for p in g))
@@ -2895,10 +2904,8 @@ def make_handler(token):
                 edit = new_edit(Path(d["root"]), SAMPLE_NAME if sample else g[0]["name"])
                 args = {"path": g[0]["path"], "paths": [p["path"] for p in g], "as": style, "aspect": "9:16" if reel else aspect,
                         "edit": str(edit), **({"skill": skill} if skill else {}), **({"chain": chain} if chain else {}),
-                        **({"recipe": str(edit / "recipe.json"), "recipe_pick": {"id": rec["base"], "swaps": rec["swaps"]}} if rec else {}),
+                        **({"recipe": str(edit / "recipe.json"), "recipe_pick": {"id": rec["base"], "swaps": rec["swaps"], "settings": rec["set"]}} if rec else {}),
                         **({"mode": "broll-reel"} if reel else {})}
-                if rec:   # what the edit used, for Claude, taste.py show --edit and the review page
-                    recipes.use(d["root"], edit, rec["base"], rec["swaps"])
                 if len(g) > 1:
                     t = edit / "takes.txt"
                     t.write_text("\n".join(p["path"] for p in g) + "\n", encoding="utf-8")
@@ -2911,6 +2918,8 @@ def make_handler(token):
                                         picks, staged()))   # B-roll ticks, Specific clips + Additional instructions
                 if not sample:   # the style the user picked, in the edit before any Claude takes it (the sample ships its own)
                     seed_style(args, d["root"])
+                if rec:   # what the edit used (Claude, taste.py show --edit, the review page); its settings over the style
+                    recipes.use(d["root"], edit, rec["base"], rec["swaps"], rec["set"])
                 if sample:   # its transcript, cut, style and visuals, so Claude skips transcribing, deciding and judging
                     for f in SAMPLE.glob("*.json"):
                         shutil.copyfile(f, edit / f.name)
@@ -3836,6 +3845,14 @@ def demo():
     tl = job_line(j, root)
     assert " as=mine " in tl and " skill=look-b " in tl and f" recipe={Path(j['args']['edit']) / 'recipe.json'} " in tl, tl
     assert recipes.of_edit(j["args"]["edit"])["parts"]["visuals"]["from"] == "rec"
+    post("/job", {"type": "video", "path": str(vid), "aspect": "9:16", "as": "mine",
+                  "recipe": {"id": "b", "settings": {"captions": {"captions.size_pct": 3.1}}}})   # More control: one setting by hand
+    j = latest(read(), "video")
+    assert json.loads((Path(j["args"]["edit"]) / "style.json").read_text(encoding="utf-8"))["captions"]["size_pct"] == 3.1
+    post("/job", {"type": "teardown", "urls": ["https://www.tiktok.com/@some.one/video/7300000000000000001"], "take": ["captions"],
+                  "recipe": "Like that reel"})   # New style from a video: the teardown ends as a recipe
+    assert ' recipe="Like that reel" ' in job_line(latest(read(), "teardown"), root), job_line(latest(read(), "teardown"), root)
+    update(lambda d: [x.update(state="done") for x in d["jobs"] if x["type"] == "teardown"])
     sv = post("/recipes/save", {"name": "B with facts", "base": "b", "swaps": {"visuals": "rec"}})
     assert sv["id"] == "b-with-facts" and sv["recipes"]["cards"][-1]["mine"], sv
     assert (root / "custom" / "recipes" / "b-with-facts" / "recipe.json").is_file()

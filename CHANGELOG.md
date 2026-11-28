@@ -2,6 +2,12 @@
 
 What changed for every user, newest first.
 
+## ai-editor 2.7.66, creator-teardown 2.7.66 (2026-11-28)
+- New video and Pick a style are one page: drop the clip at the top, pick the style under it, and Make my video stays on screen. Your last 3 styles come first; the rest are under More styles. Every style card has a still and one line about it.
+- New style from a video: paste 1 to 5 videos and Claude measures each part (caption font, size, height, weight, case, colour and words a line; cut pace; zooms; cards; music and sound effects) and saves it as a style, with the videos as its reference reels.
+- Copy check: after the stills, Claude scores each part of the draft against the reference reels (for example "caption size 4.2 vs ref 3.1, too big"), fixes the parts under the bar and checks again, up to 2 rounds, before you see the stills. The review page shows the scores with a reference still beside a draft still for each part.
+- Notes can be about one part (Cut, Captions, Title, Layout, Visuals or Sound), and each part has Closer to the reference. The fix also changes that part of the style, so the next video starts closer.
+- Mix and match opens when you click it. More control opens one part's settings (for captions: font, size, height, weight, case, colour, words per caption, animation): take each from any style or set it by hand, with a live caption preview.
 ## ai-editor 2.7.65, creator-teardown 2.7.65 (2026-11-28)
 - Claude checks every draft before it reaches you. Seven checks run on the rendered video: text and pictures inside the safe zone, nothing over your face, no black, flashing or frozen frames, one clean audio track as long as the video with no clipping, no picture shown twice, captions at your size, and your saved settings (zooms a minute, zoom kind, pause length). A draft that fails one is fixed and rendered again before you see it. Under each draft the page says "7 of 7 checks passed", or which check Claude skipped and why.
 
