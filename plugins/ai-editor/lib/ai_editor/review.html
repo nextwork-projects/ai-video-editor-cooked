@@ -689,11 +689,20 @@ body.tside #tside{display:flex}
 #apsel{width:100%;height:40px;padding:0 10px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit;font-size:14px}#apsel:focus-visible{outline:none;border-color:var(--ink)}
 #apnote{width:100%;box-sizing:border-box;min-height:76px;padding:10px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--ink);font:inherit;font-size:14px;line-height:20px;resize:vertical}#apnote:focus-visible{outline:none;border-color:var(--ink)}#apnote::placeholder{color:var(--quiet)}
 #apmenu{width:400px}
-#apmenu .aplooks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-#apmenu .aplk{display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:10px;border:1px solid var(--line);background:none;text-align:left;font-size:12px;line-height:15px;color:var(--ink2)}
-#apmenu .aplk:hover{border-color:var(--line2)}#apmenu .aplk.on{border-color:var(--acc,#6B5CF6);box-shadow:0 0 0 1px var(--acc,#6B5CF6);color:var(--strong)}
-#apmenu .aplk i{height:44px;border-radius:7px;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:0 9px;box-shadow:inset 0 0 0 1px rgba(127,127,127,.25)}
-#apmenu .aplk i u{display:block;height:5px;border-radius:3px}#apmenu .aplk i u+u{width:60%;opacity:.55}#apmenu .aplk i em{position:absolute}
+#apmenu .apdd{position:relative}
+#apmenu .apddb{width:100%;display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;border:1px solid var(--line2);background:var(--panel);text-align:left}
+#apmenu .apddb:hover{border-color:var(--ink2)}#apmenu .apddb>span{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+#apmenu .apddb small,#apmenu .apo small{color:var(--muted);font-size:12px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#apmenu .apddb b{font-size:13.5px}
+#apalist{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:2;max-height:320px;overflow:auto;padding:6px;border-radius:12px;border:1px solid var(--line2);background:var(--raise);box-shadow:var(--pop)}
+#apalist[hidden]{display:none}
+#apalist .apg{padding:8px 8px 4px;color:var(--muted);font-size:12px;font-weight:600}
+#apalist .apo{width:100%;display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:8px;text-align:left}
+#apalist .apo:hover,#apalist .apo.on{background:var(--hover)}#apalist .apo b{font-size:13px;font-weight:600;color:var(--strong)}
+#apalist .apadd{width:100%;padding:9px 10px;border-radius:8px;text-align:left;font-weight:600;color:var(--acc2,#8F83FF)}#apalist .apadd:hover{background:var(--hover)}
+#apown{display:flex;flex-direction:column;gap:8px;padding:6px 4px 4px}#apown[hidden]{display:none}
+#apown input,#apown textarea{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line2);background:var(--panel);color:var(--ink);font:inherit;resize:vertical}
+#apown button{height:32px;border-radius:8px;background:var(--ink);color:var(--onink);font-weight:600}
 #apmenu .apamt{display:flex;padding:3px;border-radius:9px;background:var(--chip)}#apmenu .apamt button{flex:1;height:28px;border-radius:7px;color:var(--muted);font-weight:500}#apmenu .apamt button.on{background:var(--raise);color:var(--strong);box-shadow:var(--sh)}
 #apmenu .apl{margin:0;font-size:13px;line-height:18px;color:var(--muted)}#apmenu .apl:empty{display:none}
 #apgo{width:100%;height:40px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--onink);font-size:14px;font-weight:600}#apgo:hover{background:var(--ink-hover)}
@@ -3221,10 +3230,8 @@ const approve=async(style,instructions,motion)=>{if(S.stage==='cut'&&!S.final||S
 // what Claude should know for the edit, then one button approves. The finished cut, the stills and the edit approve at once
 {const M=document.createElement('div');M.id='apmenu';M.hidden=true;M.setAttribute('role','dialog');M.setAttribute('aria-label','Start the edit');document.body.append(M);
   let from=null,note='';const close=()=>{M.hidden=true;from&&from.focus()};
-  const mo={look:'',amount:''};   // the animation style for the edit's motion clips (motion.py PRESETS): '' keeps the style's own
-  window.APLOOKS=[['',"Style's own",'linear-gradient(135deg,#3A3B42,#1F2024)','#F4F6FA','#8F83FF'],['default','Clean','#FFFFFF','#171614'],['board','Dark board','#0B0B0D','#F4F6FA'],
-    ['editorial','Editorial','#F2EEE6','#141414','#E5482C'],['editorial-dark','Editorial dark','#151413','#F2EEE6','#FF5A36'],['mono','Mono','#FFFFFF','#0A0A0A'],
-    ['paper','Paper','#FDF8EC','#171614'],['poster-red','Poster red','#E2321B','#111111','#F7D23B'],['poster-blue','Poster blue','#1F3FD1','#F4EFE2','#FF7A59']];   // note: the typed text, kept if the panel closes
+  const mo={pick:null,amount:''};   // the animation style for the edit (/styles anim: your own, a style, a skill, a look); null keeps the style's own
+   // note: the typed text, kept if the panel closes
   const place=()=>{const r=from.getBoundingClientRect(),w=M.offsetWidth,h=M.offsetHeight,up=r.top-h-8>8;
     M.style.left=Math.max(16,Math.min(r.right-w,innerWidth-w-16))+'px';M.style.top=(up?r.top-h-8:Math.min(r.bottom+8,innerHeight-h-16))+'px'};
   window.apPick=async b=>{if(!(S.stage==='cut'&&!S.final))return approve();if(!M.hidden)return close();from=b;
@@ -3232,16 +3239,30 @@ const approve=async(style,instructions,motion)=>{if(S.stage==='cut'&&!S.final||S
     let j={styles:[]};try{j=await (await fetch('/styles')).json()}catch(e){}
     if(M.hidden)return;const st=j.styles||[];   // no style list (no library): the instructions only
     M.innerHTML=(st.length?`<label for="apsel"><b>Style for the edit</b></label><select id="apsel">${st.map(x=>`<option value="${esc(x.id)}"${x.id===j.here?' selected':''}>${esc(x.name)}${x.id===j.here?' (this video)':''}</option>`).join('')}</select>
-      <p class="apl" id="apline"></p>`:'')+`<b>Animation style</b><div class="aplooks" id="aplooks">${APLOOKS.map(([k,n,g,i,a])=>`<button type="button" class="aplk${k===mo.look?' on':''}" data-lk="${k}"><i style="background:${g}"><u style="background:${i}"></u><u style="background:${a||i}"></u></i>${n}</button>`).join('')}</div>
+      <p class="apl" id="apline"></p>`:'')+`<b>Animation style</b><div class="apdd"><button type="button" class="apddb" id="apanim" aria-haspopup="listbox"></button><div id="apalist" role="listbox" hidden></div></div>
       <b>How much animation</b><div class="apamt" id="apamt">${[['','Style\'s own'],['0','None'],['0.5','Some'],['1','Lots']].map(([v,n])=>`<button type="button" data-am="${v}"${v===mo.amount?' class="on"':''}>${n}</button>`).join('')}</div>
       <label for="apnote"><b>Anything Claude should know for the edit?</b></label>
       <textarea id="apnote" rows="3" maxlength="4000" placeholder="Optional. Say what to add, skip or keep in mind."></textarea>
       <button type="button" id="apgo">Start the edit</button>`;
     const line=()=>{$('apline').textContent=(st.find(x=>x.id===$('apsel').value)||{}).line||''};if(st.length){line();$('apsel').onchange=line}
     const ta=$('apnote');ta.value=note;ta.oninput=()=>{note=ta.value};
-    $('aplooks').onclick=e=>{const b=e.target.closest('[data-lk]');if(!b)return;mo.look=b.dataset.lk;$('aplooks').querySelectorAll('.aplk').forEach(x=>x.classList.toggle('on',x===b))};
+    let an=j.anim||[];
+    const showPick=()=>{const p=mo.pick;$('apanim').innerHTML=`<span><b>${esc(p?p.name:"The style's own")}</b><small>${esc(p?p.about:'Whatever the style for the edit animates with')}</small></span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>`};
+    const G={own:'Yours',style:'Your styles',skill:'Skills',look:'Looks'};
+    const list=()=>{let h=`<button type="button" class="apo${mo.pick?'':' on'}" data-ai=""><b>The style's own</b><small>Whatever the style for the edit animates with</small></button>`,g='';
+      an.forEach((x,i)=>{if(x.kind!==g){g=x.kind;h+=`<div class="apg">${G[g]||g}</div>`}h+=`<button type="button" class="apo${mo.pick&&mo.pick.id===x.id?' on':''}" data-ai="${i}"><b>${esc(x.name)}</b><small>${esc(x.about||'')}</small></button>`});
+      h+=`<button type="button" class="apadd" data-addown>+ Add your own</button><div id="apown" hidden><input id="apon" maxlength="80" placeholder="Name it"><textarea id="apot" rows="3" maxlength="2000" placeholder="What it looks like, or a link to a video that animates like this"></textarea><button type="button" data-saveown>Save and use it</button></div>`;
+      $('apalist').innerHTML=h};
+    showPick();
+    $('apanim').onclick=()=>{const l=$('apalist');if(l.hidden){list();l.hidden=false}else l.hidden=true};
+    $('apalist').onclick=async e=>{const o=e.target.closest('[data-ai]');
+      if(o){mo.pick=o.dataset.ai===''?null:an[+o.dataset.ai];showPick();$('apalist').hidden=true;return}
+      if(e.target.closest('[data-addown]')){$('apown').hidden=false;$('apon').focus();return}
+      if(e.target.closest('[data-saveown]')){const name=$('apon').value.trim(),text=$('apot').value.trim();if(!name||!text)return toast('Give it a name and say what it looks like.');
+        const r=await fetch('/anim/add',{method:'POST',body:JSON.stringify({name,text})}),k=await r.json().catch(()=>({}));if(!r.ok||!k.anim)return toast(k.error||'That did not save.');
+        an=[k.anim,...an.filter(x=>x.id!==k.anim.id)];mo.pick=k.anim;showPick();$('apalist').hidden=true}};
     $('apamt').onclick=e=>{const b=e.target.closest('[data-am]');if(!b)return;mo.amount=b.dataset.am;$('apamt').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))};
-    const go=()=>{M.hidden=true;const m={...(mo.look?{look:mo.look}:{}),...(mo.amount?{amount:+mo.amount}:{})};approve(st.length?$('apsel').value:null,ta.value.trim(),Object.keys(m).length?m:null);note=''};
+    const go=()=>{M.hidden=true;const m={...(mo.pick?{pick:mo.pick}:{}),...(mo.amount?{amount:+mo.amount}:{})};approve(st.length?$('apsel').value:null,ta.value.trim(),Object.keys(m).length?m:null);note=''};
     $('apgo').onclick=go;ta.onkeydown=e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();go()}};
     place();(st.length?$('apsel'):ta).focus()};
   M.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape')close()});

@@ -3035,11 +3035,12 @@ def make_handler(folder, token):
                 return
             if path == "/":
                 return self.send(200, themed(HTML.read_bytes()), "text/html; charset=utf-8", cookie=True)
-            if path == "/styles":   # the cut's Approve menu
+            if path == "/styles":   # the cut's Approve menu: the styles, and the animation styles (anim_choices)
                 try:
-                    return self.send(200, edit_style_picks(folder))
+                    out = edit_style_picks(folder)
                 except Exception as e:   # noqa: BLE001  no library or home page: Approve without a pick
-                    return self.send(200, {"styles": [], "here": None, "error": str(e)})
+                    out = {"styles": [], "here": None, "error": str(e)}
+                return self.send(200, {**out, "anim": anim_choices(out.get("styles") or [])})
             if path == "/state":
                 d = load(rj)
                 d["theme"] = theme()
@@ -3476,6 +3477,11 @@ def make_handler(folder, token):
                 return self.edit(body)
             if path == "/edits":
                 return self.transcript_edits(body)
+            if path == "/anim/add":   # Approve the cut's "Add your own" animation style, kept in the library for every video
+                name, text = str(body.get("name") or "").strip()[:80], str(body.get("text") or "").strip()[:2000]
+                if not name or not text:
+                    return self.send(400, {"error": "An animation style needs a name and what it looks like."})
+                return self.send(200, {"anim": anim_add(name, text)})
             if path == "/story/ok":   # a beat approved (or not) on the Storyboard panel: review.json beats_ok, which Claude reads
                 try:
                     i, ok = int(body["i"]), bool(body.get("ok", True))
@@ -5150,6 +5156,67 @@ def edit_style_picks(folder):
     return {"styles": [{"id": c["id"], "name": c["name"], "line": line(c)} for c in cards], "here": here}
 
 
+ANIM_WORDS = re.compile(r"anim|motion|explainer|(?<!on)board|frames|blender|sketch|excalidraw|overlay|kinetic", re.I)   # in a skill's name
+ANIM_SKIP = re.compile(r"-(cli|audio|core|registry|studio|keyframes)$")   # tool skills, not a look
+ANIM_LOOKS = [("default", "Clean", "White cards, black ink"), ("board", "Dark board", "Near-black ground, silver-white ink"),
+              ("editorial", "Editorial", "Warm paper, black ink, red accent"), ("editorial-dark", "Editorial dark", "Dark ground, cream ink, orange accent"),
+              ("mono", "Mono", "White, black, IBM Plex Sans"), ("paper", "Paper", "Cream ground, black ink"),
+              ("poster-red", "Poster red", "Red ground, yellow accent"), ("poster-blue", "Poster blue", "Blue ground, coral accent")]
+
+
+def _anim_file():
+    import library
+    return library.path() / "anim-styles.json"
+
+
+def anim_choices(styles):
+    """Approve the cut's Animation style list: the user's own (anim-styles.json in the library, newest first), the
+    styles on the home page, the skills whose name or description is about animation (skill_choices), and the motion
+    skill's built-in looks. Each {"kind", "id", "name", "about"}."""
+    try:
+        own = load(_anim_file())
+    except (OSError, ValueError, ImportError):
+        own = []
+    out = [{"kind": "own", "id": "own:" + o["name"], "name": o["name"], "about": o["text"]} for o in reversed(own) if o.get("name")]
+    out += [{"kind": "style", "id": st["id"], "name": st["name"], "about": st.get("line") or ""} for st in styles]
+    out += anim_skills()
+    out += [{"kind": "look", "id": "look:" + k, "name": n, "about": a} for k, n, a in ANIM_LOOKS]
+    return out
+
+
+def anim_skills():
+    """Every skill the user has (skillrules.skill_dirs: the library's .claude/skills, then ~/.claude/skills) whose name says
+    it animates, as Approve the cut's Skills rows."""
+    try:
+        from ai_editor import skillrules
+    except Exception:   # noqa: BLE001
+        return []
+    out, seen = [], set()
+    for d in skillrules.skill_dirs():
+        for md in sorted(Path(d).glob("*/SKILL.md")):
+            n = md.parent.name
+            if n in seen or not ANIM_WORDS.search(n) or ANIM_SKIP.search(n):
+                continue
+            seen.add(n)
+            m = re.search(r"^description:\s*(.+)$", md.read_text(encoding="utf-8", errors="replace")[:4000], re.M)
+            about = (m.group(1).strip().strip('"\'') if m else "")
+            out.append({"kind": "skill", "id": "skill:" + n, "name": n.replace("-", " ").capitalize(),
+                        "about": "" if about in (">", ">-", "|") else about[:160]})
+    return out
+
+
+def anim_add(name, text):
+    """A user's own animation style (a name, and what it looks like or a link to a video like it), kept for every video."""
+    f = _anim_file()
+    try:
+        own = load(f)
+    except (OSError, ValueError):
+        own = []
+    own = [o for o in own if o.get("name") != name] + [{"name": name, "text": text}]
+    f.write_text(json.dumps(own, indent=1), encoding="utf-8")
+    return {"kind": "own", "id": "own:" + name, "name": name, "about": text}
+
+
 MOTION_LOOKS = ("default", "board", "paper", "editorial", "editorial-dark", "mono", "poster-red", "poster-green", "poster-blue")
 
 
@@ -5159,6 +5226,18 @@ def set_edit_motion(folder, m):
     sp = Path(folder) / "style.json"
     st = load(sp) if sp.is_file() else {}
     mo = st.get("motion") if isinstance(st.get("motion"), dict) else {}
+    pick = m.get("pick") if isinstance(m.get("pick"), dict) else None
+    kind, pid = (pick or {}).get("kind"), str((pick or {}).get("id") or "")
+    if kind == "look" and pid[5:] in MOTION_LOOKS:
+        m = {**m, "look": pid[5:]}
+    elif kind in ("own", "style", "skill"):   # said to Claude in instructions.md, which style-edit and visual-prep read
+        name, about = str(pick.get("name") or "")[:80], str(pick.get("about") or "")[:2000]
+        line = {"own": f"Animation style: {name}. {about}",
+                "style": f"Animation style: make the animations look like the {name} style's.",
+                "skill": f"Animation style: build the animations with the {pid[6:]} skill ({name})."}[kind]
+        f = Path(folder) / "instructions.md"
+        had = f.read_text(encoding="utf-8").rstrip() if f.is_file() else ""
+        f.write_text((had + "\n\n" if had else "") + line.strip() + "\n", encoding="utf-8")
     if m.get("look") in MOTION_LOOKS:
         mo["look"] = m["look"]
     try:
@@ -6434,7 +6513,9 @@ def demo_story(tmp):
     assert [[v["kind"] for v in b["visuals"]] for b in r["beats"]] == [["Title card"], ["Logo"]], r
     assert r["beats"][0]["visuals"][0]["what"] == "Hi there" and r["skill"] == "my-style" and r["ok"] == [1], r
     assert story(tmp, {})["beats"] == [], "no beats.json: the page makes one beat per line"
-    set_edit_motion(f, {"look": "board", "amount": 0.5})
+    set_edit_motion(f, {"pick": {"kind": "look", "id": "look:board"}, "amount": 0.5})
+    set_edit_motion(f, {"pick": {"kind": "own", "id": "own:Sand", "name": "Sand", "about": "Deep blue, amber, one object."}})
+    assert "Animation style: Sand. Deep blue, amber, one object." in (f / "instructions.md").read_text()
     set_edit_motion(f, {"look": "nope", "amount": 7})
     assert load(f / "style.json")["motion"] == {"look": "board", "amount": 0.5} and load(f / "style.json")["skill"] == "my-style"
 
