@@ -208,6 +208,42 @@ def kept_s(w, spans):
     return sum(max(0.0, min(w["end"], s["end"]) - max(w["start"], s["start"])) for s in spans)
 
 
+def story(folder, d):
+    """The Storyboard panel's data: beats.json's beats (start, end, the line), each with the visuals visuals.json plans
+    on it (a visual's word timed by words.json, the nth time it is said), style.json's skill and handle, and the beats
+    approved so far (review.json beats_ok). No beats.json yet (before the edit is planned): beats is empty and the page
+    makes one beat per transcript line."""
+    def j(name):
+        try:
+            return load(folder / name)
+        except (OSError, ValueError):
+            return None
+    beats, words, vis, sty = j("beats.json") or [], j("words.json") or [], j("visuals.json") or [], j("style.json") or {}
+    norm = lambda w: re.sub(r"[^a-z0-9-]", "", str(w).lower())
+    def said(word, nth):
+        k = 0
+        for w in words:
+            if norm(w.get("text", "")) == norm(word):
+                k += 1
+                if k == (nth or 1):
+                    return w.get("start")
+    KIND = {"title": "Title card", "logo": "Logo", "capture": "Web capture", "cta": "Comment prompt", "image": "Image",
+            "card": "Card", "anim": "Animation"}
+    out = [{"i": b.get("i", n), "start": b["start"], "end": b["end"], "text": b.get("text", ""), "visuals": [],
+            "motion": b.get("motion")} for n, b in enumerate(beats) if "start" in b and "end" in b]
+    for v in vis if isinstance(vis, list) else []:
+        t = 0.0 if v.get("kind") == "title" else said(v.get("word", ""), v.get("nth"))
+        if t is None or not out:
+            continue
+        kind = v.get("kind", "")
+        what = (v.get("text") or "").replace("\n", " ") if kind == "title" else v.get("brand") or v.get("logo") or (
+            ", ".join(x.get("logo", "") for x in (v.get("props") or {}).get("logos", [])) or v.get("word", ""))
+        label = {"logo_cluster": "Logo row"}.get(v.get("type"), KIND.get(kind, kind.title()))
+        b = min(out, key=lambda b: 0 if b["start"] - .2 <= t < b["end"] + .3 else abs(b["start"] - t))
+        b["visuals"].append({"kind": label, "what": what, "t": t})
+    return {"beats": out, "skill": sty.get("skill"), "handle": sty.get("handle"), "ok": d.get("beats_ok") or []}
+
+
 def cut_transcript(folder, dur):
     """The source transcript laid on the cut: every word, cut ones marked, removed pauses as chips, in lines.
     None unless decisions.json (kept source spans) and words.raw.json are there and add up to this video."""
@@ -3036,7 +3072,7 @@ def make_handler(folder, token):
                 d["export"] = export_state(folder, d) if d.get("stage") == "edit" else None   # Export, top right
                 d["session_cmd"] = resume_cmd(last_claude(folder)) or (d.get("claude") or {}).get("resume") or ""   # Start's fallback
                 d["claude_ui"] = claude_state(folder)   # the Claude control: working, waiting, open or off
-                d["page"] = live.page_version(HTML, HTML.with_name("ask.js"), shortcuts.JS, HTML.with_name("review-scene.js"))   # the tab reloads when this changes
+                d["page"] = live.page_version(HTML, HTML.with_name("ask.js"), shortcuts.JS, HTML.with_name("review-scene.js"), HTML.with_name("review-l5.js"))   # the tab reloads when this changes
                 d["cutcheck"] = (folder / "cut-check.html").exists()
                 d["scene"] = scene_mode(folder, d)   # the page edits the scene (SCENE.md)
                 d["scene_v"] = scene_vs(folder, d) if d["scene"] else None   # a change from Claude: the page fetches its version's scene
@@ -3080,6 +3116,10 @@ def make_handler(folder, token):
                 return self.send(200, d)
             if path == "/review-scene.js":   # the edit page on a scene (review-scene.js)
                 return self.send(200, HTML.with_name("review-scene.js").read_bytes(), "text/javascript; charset=utf-8")
+            if path == "/review-l5.js":   # the layout: Cut and Storyboard tools, the Script tab (review-l5.js)
+                return self.send(200, HTML.with_name("review-l5.js").read_bytes(), "text/javascript; charset=utf-8")
+            if path == "/story":   # the Storyboard panel: beats, the planned visual on each, the style, the beats approved
+                return self.send(200, story(folder, load(rj)))
             if path == "/live/plan":   # the live player's plan (live_plan), or why the page plays the MP4
                 return self.send(200, live_plan(folder, load(rj)))
             if path == "/live/live.js" or re.fullmatch(r"/live/chunks/[\w-]+\.js", path):   # the live player and its chunks
@@ -3436,6 +3476,16 @@ def make_handler(folder, token):
                 return self.edit(body)
             if path == "/edits":
                 return self.transcript_edits(body)
+            if path == "/story/ok":   # a beat approved (or not) on the Storyboard panel: review.json beats_ok, which Claude reads
+                try:
+                    i, ok = int(body["i"]), bool(body.get("ok", True))
+                except (KeyError, TypeError, ValueError):
+                    return self.send(400, {"error": "story/ok takes i and ok"})
+                def bk(d):
+                    have = set(d.get("beats_ok") or [])
+                    d["beats_ok"] = sorted(have | {i} if ok else have - {i})
+                update(rj, bk)
+                return self.send(200, {"ok": True})
             if path == "/scope":   # a saved note: all versions ("*") or one version (a name, None = main)
                 def sc(d):
                     for c in d["comments"]:
@@ -6346,6 +6396,22 @@ def demo_sessions(tmp, opened, typed):
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
 
+def demo_story(tmp):
+    """The Storyboard panel's data: each visual lands on the beat its word is said in, the nth time."""
+    f = tmp / "story"
+    f.mkdir()
+    (f / "beats.json").write_text(json.dumps([{"i": 0, "start": 0, "end": 2, "text": "use TikTok"},
+                                               {"i": 1, "start": 2.4, "end": 5, "text": "TikTok again"}]))
+    (f / "words.json").write_text(json.dumps([{"text": "TikTok,", "start": 0.5}, {"text": "tiktok", "start": 3.0}]))
+    (f / "visuals.json").write_text(json.dumps([{"kind": "title", "text": "Hi\nthere"},
+                                                 {"kind": "logo", "word": "TikTok", "nth": 2, "brand": "TikTok"}]))
+    (f / "style.json").write_text(json.dumps({"skill": "my-style", "handle": "own-x"}))
+    r = story(f, {"beats_ok": [1]})
+    assert [[v["kind"] for v in b["visuals"]] for b in r["beats"]] == [["Title card"], ["Logo"]], r
+    assert r["beats"][0]["visuals"][0]["what"] == "Hi there" and r["skill"] == "my-style" and r["ok"] == [1], r
+    assert story(tmp, {})["beats"] == [], "no beats.json: the page makes one beat per line"
+
+
 def demo():
     import contextlib
     import io
@@ -6353,6 +6419,7 @@ def demo():
     tmp = Path(tempfile.mkdtemp(prefix="review_demo_"))
     os.environ["AI_EDITOR_HOME"] = str(tmp / "home")   # start records the folder in the library index there
     os.environ.setdefault("AI_EDITOR_CLAUDE", shutil.which("true") or "true")   # a learn job never runs the real Claude Code here
+    demo_story(tmp)
     demo_timings(tmp)
     demo_learn_edits(tmp)
     demo_bake(tmp)

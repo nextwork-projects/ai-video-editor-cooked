@@ -953,7 +953,6 @@ body.making #making{display:flex}
     <div class="fsbar" id="fsbar"><div class="fsscrub" id="fsscrub"><i id="fsfill"></i><b id="fsknob"></b><span id="fshover"></span></div><div class="fsrow"><button id="fsplay" aria-label="play or pause"></button><button id="fsback" title="j">-5s</button><button id="fsfwd" title="l">+5s</button><span id="fstime" class="num"></span><span class="grow"></span><button id="fsexit" title="esc">Exit full screen</button></div></div><div class="sz"><i class="zt"></i><i class="zb"></i><i class="zl"></i><i class="zr"></i><b></b></div></div></figure>
   </div>
   <div class="rsz" id="rsztx" role="separator" aria-label="drag to resize the video and the transcript" title="drag to resize"></div>
-  <div id="tx"><div class="txhead"><b>Transcript</b><span id="txmeta"></span><button id="txfold" title="Hide transcript" aria-label="hide transcript" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button></div><div id="txlines"></div><div class="txtools" id="txtools"></div><div id="txbar" role="toolbar" aria-label="change the selected words"></div></div>
  </div>
  </div>
  <div class="transport">
@@ -982,7 +981,8 @@ body.making #making{display:flex}
 </div>
 <div class="rsz" id="rszside" role="separator" aria-orientation="vertical" aria-label="drag to resize the notes panel" title="drag to resize"></div>
 <aside>
- <div class="phead"><div class="seg" id="ptabs"><button data-tab="notes">Notes <small id="ncount"></small></button><button data-tab="rounds">Drafts</button><button data-tab="trials" hidden>Trial reels</button></div><span id="pmeta"></span></div>
+ <div class="phead"><div class="seg" id="ptabs"><button data-tab="script">Script</button><button data-tab="notes">Notes <small id="ncount"></small></button><button data-tab="rounds">Drafts</button><button data-tab="trials" hidden>Trial reels</button></div><span id="pmeta"></span></div>
+ <div id="tx"><div class="txhead"><b>Transcript</b><span id="txmeta"></span><button id="txfold" title="Hide transcript" aria-label="hide transcript" aria-expanded="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button></div><div id="txlines"></div><div class="txtools" id="txtools"></div><div id="txbar" role="toolbar" aria-label="change the selected words"></div></div>
  <div class="mhead2"><div><b>Notes</b><span id="mcount"></span></div><button id="msend"></button></div>
  <div id="list"></div>
  <div class="pfoot">
@@ -1030,7 +1030,7 @@ function media(el){const M={cur:el,alt:null,ls:[],tok:0,rv:null};
   return new Proxy(api,{get:(o,k)=>{if(k in o)return o[k];const c=k==='src'?el:M.cur,x=c[k];return typeof x==='function'?x.bind(c):x},
     set:(o,k,x)=>{(k==='src'?el:M.cur)[k]=x;return true}})}
 let editing=null;   // the note being edited in place: {id, text, images: kept names and new data urls}
-let S=null,view=null,alt='',cmp=null,mode='watch',loaded2='',inT=null,outT=null,loaded='',dragging=false,showChecked=false,tab='notes';
+let S=null,view=null,alt='',cmp=null,mode='watch',loaded2='',inT=null,outT=null,loaded='',dragging=false,showChecked=false,tab='script';
 const DATA={};   // round key -> its transcript, segments and tracks (review.py round_data)
 let speed=1;try{speed=+localStorage.getItem('review-speed')||1}catch(e){}
 const fmt=t=>{t=Math.max(0,t||0);return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')};
@@ -1353,15 +1353,16 @@ function render(){
   if(S.trials&&S.trials.v!==trOpened){trOpened=S.trials.v;if(S.trials.state==='proposed')tab='trials'}   // a new plan: open the tab on it
   const trOn=!!S.trials||S.stage==='edit';   // on the edit the tab is always there: it lists the trial reels made and makes a new one
   if(!trOn&&tab==='trials')tab='notes';
+  const tabOn=tab==='script'&&!(txSource()&&!cmp)?'notes':tab;document.body.classList.toggle('tabscript',tabOn==='script');   // Script: the transcript, while there is one
   $('ptabs').querySelector('[data-tab=trials]').hidden=!trOn;document.body.classList.toggle('trtab',tab==='trials');
-  [...$('ptabs').children].forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
+  [...$('ptabs').children].forEach(b=>b.classList.toggle('on',b.dataset.tab===tabOn));
   const nv=(vr.alts||[]).length;
   meta();
   $('oldbadge').style.display=isCur()&&!previewOn?'none':'block';$('oldbadge').textContent=previewOn?'Playing your changes':'Older draft, read only';
   // the composer: open until approve. While Claude works, a note waits for the next round
   const onTr=onTrial(),canNote=noteOk()||onTr;
   ta.disabled=!canNote;box.classList.toggle('off',!canNote);
-  ta.placeholder=onTr?`Note on ${alt} at this moment...`:previewOn?'Back to the cut to leave a note':p==='send'?(S.raw?'Note for the cut...':'Note for the next draft...'):!isCur()?'Older draft, read only':p==='approve'?(S.stills?'The preview is approved':S.stage==='cut'&&!S.final?'The cut is approved':'Approved'):view.round>1?'Feedback on '+dn(viewRound())+' at this moment...':'Type feedback for this moment...';
+  ta.placeholder=onTr?`Note on ${alt} at this moment...`:previewOn?'Back to the cut to leave a note':p==='send'?(S.raw?'Note for the cut...':'Note for the next draft...'):!isCur()?'Older draft, read only':p==='approve'?(S.stills?'The preview is approved':S.stage==='cut'&&!S.final?'The cut is approved':'Approved'):view.round>1?'Feedback on '+dn(viewRound())+' at this moment...':'Ask the agent to edit, or note this moment...';
   const sc=$('scope');sc.style.display=nv&&canNote&&!onTr?'block':'none';
   if(nv)sc.innerHTML=`<option value="">${esc(lab(alt))} only</option><option value="*">${nv===1?'Both':'All'} versions</option>`;
   renderVer();renderTx();renderBar();renderTracks();renderEdTracks();renderList();renderAdds();boxTime();hitSig='~';renderHits();if(!csel)drawPending();
@@ -3142,7 +3143,7 @@ async function saveText(){const text=tword();if(!tx||!text)return;
   if(tx===me){inT=outT=null;renderBar();setText(null)}toast(ed?'Text changed.':'Text added.');await load()}
 function renderTexts(){
   const L=$('tlayer'),fs=sz=>Math.min(L.offsetWidth,L.offsetHeight)*(sz||TEXT_SIZE)/100,t=v.currentTime,edit=!!(S&&view&&view.stage==='edit');
-  $('railmed').hidden=$('railtext').hidden=$('railcap').hidden=$('railsnd').hidden=$('railtools').hidden=!edit;if(!edit&&tool)openTool(null);
+  $('railmed').hidden=$('railtext').hidden=$('railcap').hidden=$('railsnd').hidden=$('railtools').hidden=!edit;if(!edit&&tool&&tool!=='cut'&&tool!=='story')openTool(null);   // Cut and Storyboard work on the cut too
   if(tpanel)renderTextPanel();if(tool==='captions')renderCapPanel();if(tool==='sounds')renderSndPanel();if(tool==='media')renderMedPanel();
   const one=(a,text,id,k,hit)=>`<div class="tl${hit?' hit':''}"${id?` id="${id}"`:''}${k?` data-tclick="${esc(k)}"`:''} style="${tlStyle(a,fs)}"><span class="ts-${a.style}" style="${tsCol(a)}">${esc(text)}</span></div>`;
   const editing=tx&&tx.edit&&tx.edit.fresh?tx.edit.id:null,moving=tx&&tx.edit&&!tx.edit.fresh?String(tx.edit.id):null,baked=S&&S.texts_baked||[];
@@ -3454,4 +3455,4 @@ load();setInterval(load,3000);
     if(document.body.classList.contains('vertical'))keep('--plw',Math.round(Math.max(20,Math.min(75,(e.clientX-r.left)/r.width*100)))+'cqw');
     else keep('--txsplit',Math.round(Math.max(20,Math.min(85,(e.clientY-r.top)/r.height*100)))+'%')},clear('--txsplit','--plw'));
 })();
-</script><script src="/review-scene.js"></script><script src="/ask.js"></script></body></html>
+</script><script src="/review-scene.js"></script><script src="/review-l5.js"></script><script src="/ask.js"></script></body></html>
