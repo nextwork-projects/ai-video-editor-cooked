@@ -2,8 +2,10 @@
 
 What changed for every user, newest first.
 
-## ai-editor 2.7.64, creator-teardown 2.7.64 (2026-11-28)
+## ai-editor 2.7.65, creator-teardown 2.7.65 (2026-11-28)
 - A sound's wave on the timeline scales with its volume: half volume, half height. Dragged to silence, the wave is gone. Before, it shrank on a gentle curve, so a quiet clip still looked loud, and a muted clip still showed a line.
+
+## ai-editor 2.7.64, creator-teardown 2.7.64 (2026-11-28)
 - Pick a style is one page of style cards, each with a real still from a past edit. One pick sets the cut, captions, title, layout, visuals and sound. Before, a skill tree asked four steps (format, cut, look, visuals) and showed skill names.
 - Mix and match: keep a style and take any one part (cut, captions, title, layout, visuals or sound) from another style. Save the mix under a name and it becomes a new style card in your library (`custom/recipes/`).
 - Each style is a recipe: one folder per kind of video with its parts, up to 20 rules for that kind only, and the render checks it must pass. Your skill tree's formats load as recipes.
