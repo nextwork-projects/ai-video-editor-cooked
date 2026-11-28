@@ -2,10 +2,22 @@
 
 What changed for every user, newest first.
 
-## ai-editor 2.7.64, creator-teardown 2.7.64 (2026-11-28)
+## ai-editor 2.7.66, creator-teardown 2.7.66 (2026-11-28)
 - The window title and the Making count only count videos a Claude is working on. Before, every unfinished folder in edits/ counted ("Making 38" with nothing running). Videos nobody is on now say Stopped.
 - cooked. has an app icon. Setup puts cooked. in ~/Applications on a Mac: double-click it and the editor opens in its own window, with the pan icon in the Dock (right-click it, Options, Keep in Dock). A second click brings the window back instead of opening another. Open several cooked. pages at once as tabs: New Tab (⌘T) or the + in the tab bar, New Window (⌘N), and a video's editor opens as a new tab. Drag a tab out to make it its own window; Window > Merge All Windows puts them back together. The page keeps running after you close the window, and links to other sites open in your browser. On Linux, cooked. is in the applications menu.
 - With the Claude desktop app installed, Settings has "Each video opens in": Claude app or Terminal. On Claude app, every video you add gets its own session in the Claude app instead of a Terminal window. If no Claude app session is listening, one opens with the prompt typed in; press Enter and it starts a session for each video. The default follows where you opened the editor. Without the app, nothing changes: each video opens in Terminal.
+
+## ai-editor 2.7.65, creator-teardown 2.7.65 (2026-11-28)
+- Claude checks every draft before it reaches you. Seven checks run on the rendered video: text and pictures inside the safe zone, nothing over your face, no black, flashing or frozen frames, one clean audio track as long as the video with no clipping, no picture shown twice, captions at your size, and your saved settings (zooms a minute, zoom kind, pause length). A draft that fails one is fixed and rendered again before you see it. Under each draft the page says "7 of 7 checks passed", or which check Claude skipped and why.
+
+## ai-editor 2.7.64, creator-teardown 2.7.64 (2026-11-28)
+- Pick a style is one page of style cards, each with a real still from a past edit. One pick sets the cut, captions, title, layout, visuals and sound. Before, a skill tree asked four steps (format, cut, look, visuals) and showed skill names.
+- Mix and match: keep a style and take any one part (cut, captions, title, layout, visuals or sound) from another style. Save the mix under a name and it becomes a new style card in your library (`custom/recipes/`).
+- Each style is a recipe: one folder per kind of video with its parts, up to 20 rules for that kind only, and the render checks it must pass. Your skill tree's formats load as recipes.
+- When the footage and your words make the kind of video clear (a tall talking take, say), Claude picks the style and asks nothing. Otherwise it asks once, with at most 3 styles.
+- The review page says which style the edit used. Swap the style there and Claude remakes the edit with the new one.
+- Rules can belong to one kind of video (`taste.py add --recipe reel`). An edit only gets the every-video rules and its own recipe's rules. `taste.py types` proposes a kind for each every-video rule as a sheet to review; `--apply` moves them after you check it.
+- Reference reels live in one library (`custom/references/`), each linked to the recipes it shows. At the stills, Claude puts the draft's stills over the reference's to compare.
 
 ## ai-editor 2.7.63, creator-teardown 2.7.63 (2026-11-28)
 - The Trial reels tab works on every edit. Before, it showed on edits with no trial reels plan but jumped straight back to Notes when clicked. Now it lists the trial reels you've made (Open), and + New trial reel makes one from this edit with all your edits kept. When Claude plans trial reels, the tab shows that plan as before.
