@@ -391,6 +391,7 @@ def latest(d, kind):
 REF_EXT = links.VIDEO_EXT + (".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".pdf", ".txt", ".md", ".docx")   # Analyse a format's files
 RESERVE_S = 180   # a job the page opened a new Claude for: other waits leave it alone this long (home.html too)
 OPENED_S = 900    # ... and this long once its Terminal window opened (a trust prompt can hold it there)
+PENDING_S = 600   # a video waiting for a Claude app session (the user presses Enter there): this long, then any Claude
 STALE_S = 900     # a taken job nobody reported on this long: its session stopped, another may adopt it
 
 
@@ -1715,7 +1716,8 @@ def phase(e):
     """Where a library video is, in the words the cards use: ask (Claude's question about it waits on the user,
     askhook's <edit>/review/asking), cutting, notes (Claude has the user's notes), stills
     (making the stills after the cut was approved), rendering (the stills approved), cut / approve / edit (the
-    user's turn: watch the cut, approve the stills, watch the edit), done (the finished video exists)."""
+    user's turn: watch the cut, approve the stills, watch the edit), done (the finished video exists), stopped (cutting
+    or making with nobody on it: no job and no Claude or file written in it lately; never counted as being made)."""
     r = library._review(Path(e["dir"])) or {}
     last = (r.get("events") or [{}])[-1]
     try:   # Claude's question waits on the user (askhook.mark): their turn, whatever the step
@@ -1723,6 +1725,8 @@ def phase(e):
             return "ask"
     except OSError:
         pass
+    if e["status"] in ("cutting", "making") and not e.get("job") and not editing({"args": {"edit": e["dir"]}}):
+        return "stopped"   # nobody is on it: no job, no Claude in it, nothing written there in the last hour
     if e["status"] == "cutting":
         return "cutting"
     if e["status"] == "done" or r.get("final") and r.get("sent") and last.get("type") == "approve":
@@ -1800,20 +1804,34 @@ def seed_style(args, root):
         return None
 
 
-def claude_for(jid):
+def claude_for(jid, where=None):
     """A new terminal with a Claude that takes video job jid only ("take job <id>", `wait --job`): reserved first, so
     the listening Claude leaves it alone. {opened, command} (also kept on the job as "claude", so the page shows it, or
-    the command to run where no terminal opened), or None when the job is not queued any more."""
+    the command to run where no terminal opened), or None when the job is not queued any more.
+    where "app" (Settings "Each video opens in", launcher.claude_in): a Claude desktop app session instead. The job
+    waits as app "pending": a listening app Claude's `wait` hands it out as a SPAWN line and starts a session for it;
+    with none listening, one app session opens with the listen prompt (the user presses Enter there) and does that."""
     def reserve(d):
         j = next((j for j in d["jobs"] if j["id"] == jid and j["state"] == "queued"), None)
         if j:
             j["reserved"] = time.time()
-        return d["root"] if j else None
-    root = update(reserve)
-    if not root:
+        return (d["root"], d.get("claude_in")) if j else None
+    got = update(reserve)
+    if not got:
         return None
+    root, stored = got
     import launcher
-    opened, cmd = launcher.open_claude(root, f"/ai-editor:start take job {jid}")
+    prompt = f"/ai-editor:start take job {jid}"
+    if (where or launcher.claude_in(stored)) == "app":
+        r = {"opened": False, "app": "pending", "command": prompt}
+        update(lambda d: [j.__setitem__("claude", r) for j in d["jobs"] if j["id"] == jid])
+        if listener() is None or read().get("listen_kind") != "desktop":
+            st, _ = launcher.connect(root, app=True)
+            if st == "manual":   # the app link did not open: this video gets a Terminal window after all
+                update(lambda d: [j.pop("claude", None) for j in d["jobs"] if j["id"] == jid])
+                return claude_for(jid, "terminal")
+        return r
+    opened, cmd = launcher.open_claude(root, prompt)
     r = {"opened": opened, "command": cmd}
     update(lambda d: [j.__setitem__("claude", r) for j in d["jobs"] if j["id"] == jid])
     return r
@@ -1891,6 +1909,8 @@ def takeable(j, sid, d, job=None):
         return False
     if job:
         return j["id"] == job
+    if (j.get("claude") or {}).get("app") == "pending" and time.time() - (j.get("reserved") or 0) < PENDING_S:
+        return False   # waits for a Claude app session of its own (SPAWN); after PENDING_S any Claude may take it
     if j.get("reserved") and time.time() - j["reserved"] < (OPENED_S if (j.get("claude") or {}).get("opened") else RESERVE_S):
         return False
     return not (j["type"] == "video" and not j["args"].get("sample") and busy_with(d, sid))   # the sample: the first Claude
@@ -1902,16 +1922,32 @@ def cmd_wait(poll=1.0, job=None):
         return _take_one(job, sid, poll)
     beat = home() / ".listening"
     beat.parent.mkdir(parents=True, exist_ok=True)
+    kind = askhook.claude_env().get("kind") or ""
+    desk = kind == "desktop"   # a Claude app session: it also starts an app session for each app-pending video (SPAWN)
+    spawnable = lambda j: desk and j["state"] == "queued" and (j.get("claude") or {}).get("app") == "pending"
+
+    def spawn(d):
+        sp = [j for j in d["jobs"] if spawnable(j)]
+        for j in sp:
+            j["claude"], j["reserved"] = {**j["claude"], "app": "spawned", "opened": True, "at": time.time()}, time.time()
+        # the name is the user's file name: quoted, on one line, so it is only ever read as a name
+        return "\n".join(f"SPAWN {j['id']} name={json.dumps(' '.join(str(job_name(j)).split()))} root={d['root']}"
+                         for j in sp) or None
     if listening():   # one waiter at a time, so each job reaches exactly one background task
+        line = update(spawn)   # another (a Terminal) listens: an app session still starts the app videos' sessions
+        if line:
+            update(lambda d: d.pop("connect", None))
+            print(line, flush=True)
+            return line
         print("ALREADY: another `home.py wait` is running; the next job comes out of that one.", flush=True)
         return "ALREADY"
-    update(lambda d: d.update(claude_seen=time.time(), claude_v=my_version()) or d.pop("connect", None))   # a pending "Connect Claude" has connected
+    update(lambda d: d.update(claude_seen=time.time(), claude_v=my_version(), listen_kind=kind) or d.pop("connect", None))   # a pending "Connect Claude" has connected
     beat.write_text(sid, encoding="utf-8")   # who listens: the page's "busy" and askhook read it
     try:
         while True:
             beat.touch()
             d = read()
-            if any(takeable(j, sid, d) or (j.get("cancel") and not j.get("cancel_sent") and may_write(j, sid)) for j in d["jobs"]):
+            if any(spawnable(j) or takeable(j, sid, d) or (j.get("cancel") and not j.get("cancel_sent") and may_write(j, sid)) for j in d["jobs"]):
                 break
             time.sleep(poll)
     finally:
@@ -1922,6 +1958,9 @@ def cmd_wait(poll=1.0, job=None):
             if j.get("cancel") and not j.get("cancel_sent") and may_write(j, sid):
                 j["cancel_sent"] = True
                 return f"JOB cancel {j['type']}" + (f" @{j['args']['handle']}" if j["type"] == "teardown" and j["args"].get("handle") else "")
+        sp = spawn(d)
+        if sp:
+            return sp
         j = next((j for j in d["jobs"] if takeable(j, sid, d)), None)
         if not j:   # a --job Claude took it between the read and the lock: wait again
             return None
@@ -2137,6 +2176,8 @@ def make_handler(token):
                 d["getting_started"] = getting_started(d)
                 import launcher   # a Claude of its own per video only where a terminal window can be opened
                 d["new_claude"] = bool(launcher.terminal(d["root"], ["claude"], platform.system()))
+                d["claude_app"] = launcher.desktop_app()   # Settings shows "Each video opens in" only with the app installed
+                d["claude_where"] = launcher.claude_in(d.get("claude_in"))
                 d["page"] = f'{live.page_version(HTML, HTML.with_name("ask.js"), shortcuts.JS)}-{my_version()}'   # the tab reloads when this changes (an update too)
                 lk = d.get("lookup") or {}
                 if lk.get("handle"):
@@ -2676,9 +2717,20 @@ def make_handler(token):
                 return self.send(200, {"path": str(p)})
             if path == "/sample":   # "Try it with a sample video"
                 return self.sample()
+            if path == "/claudein":   # Settings: each video's Claude opens in the Claude app or a Terminal window
+                if body.get("where") not in ("app", "terminal"):
+                    return self.send(400, {"ok": False, "msg": "Pick the Claude app or Terminal."})
+                update(lambda d: d.__setitem__("claude_in", body["where"]))
+                if body["where"] == "terminal":   # videos still waiting for an app session get a Terminal window now
+                    waiting = update(lambda d: [j.pop("claude") and j["id"] for j in d["jobs"] if j["state"] == "queued"
+                                                and (j.get("claude") or {}).get("app") == "pending"])
+                    for jid in waiting:
+                        claude_for(jid, "terminal")
+                return self.send(200, {"ok": True})
             if path == "/connect":   # "Connect Claude": a new terminal with a listening Claude, one at a time
                 import launcher
-                st, cmd = launcher.connect(read()["root"])
+                d = read()
+                st, cmd = launcher.connect(d["root"], app=launcher.claude_in(d.get("claude_in")) == "app")
                 return self.send(200, {"status": st, "command": cmd})
             if path == "/stop" and body.get("edit"):   # {edit}: Stop on a video Claude is fixing from its review page
                 e = Path(str(body["edit"])).resolve()
@@ -3231,6 +3283,8 @@ def demo():
     import shutil
     import tempfile
     tmp = Path(tempfile.mkdtemp(prefix="home_demo_"))
+    os.environ["AI_EDITOR_CLAUDE_APP"] = "0"   # Terminal windows unless a check turns the Claude app on
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)   # the checks run as a terminal Claude, wherever they are started
     import atexit
     atexit.register(lambda: [p.terminate() for p in _spawned])   # a failed check leaves no review server behind
     os.environ["AI_EDITOR_HOME"] = str(tmp / "home")
@@ -3728,6 +3782,54 @@ def demo():
     tj = post("/job", {"type": "teardown", "handle": "listen", "platform": "youtube"})["id"]
     assert out(cmd_wait, 0.01).startswith("JOB teardown") and "connect" not in read(), "the new Claude's wait ends the pending connect"
     update(lambda d: next(j for j in d["jobs"] if j["id"] == tj).__setitem__("state", "done"))
+    # Claude app (Settings "Each video opens in"): the job waits for an app session; an app session's wait hands it out
+    assert get("/state")["claude_app"] is False and get("/state")["claude_where"] == "terminal", "no app: Terminal only"
+    os.environ["AI_EDITOR_CLAUDE_APP"] = "1"
+    assert post("/claudein", {"where": "app"})["ok"] and get("/state")["claude_where"] == "app"
+    try:
+        post("/claudein", {"where": "x"})
+        raise AssertionError("/claudein took a bad choice")
+    except urllib.error.HTTPError as e:
+        assert e.code == 400, e.code
+    apps, real_app = [], launcher.open_app
+    launcher.open_app = lambda f, p, os_name=None, run=None: apps.append((str(f), p)) or True
+    update(lambda d: d.pop("connect", None))
+    opened.clear()
+    os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-D"
+    jp = post("/job", {"type": "video", "path": str(vid), "aspect": "9:16", "as": "mine"})["id"]
+    assert not opened and apps == [(str(root.resolve()), launcher.LISTEN)], (opened, apps)
+    assert next(j for j in read()["jobs"] if j["id"] == jp)["claude"]["app"] == "pending"
+    assert not takeable(next(j for j in read()["jobs"] if j["id"] == jp), "sess-D", read()), "kept for its own app session"
+    os.environ["CLAUDE_CODE_ENTRYPOINT"] = "claude-desktop"
+    line = out(cmd_wait, 0.01)
+    assert line.startswith(f'SPAWN {jp} name="') and line.endswith(f"root={root.resolve()}"), line
+    assert next(j for j in read()["jobs"] if j["id"] == jp)["claude"]["app"] == "spawned", "handed out once"
+    assert out(cmd_wait, 0.01, jp).startswith("JOB video "), "the app session it started takes it with --job"
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jp).__setitem__("state", "done"))
+    # a video nobody starts in time goes to any Claude; Settings to Terminal opens a Terminal for each waiting one
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT")
+    update(lambda d: d.pop("connect", None))
+    jq = post("/job", {"type": "video", "path": str(vid), "aspect": "9:16", "as": "mine"})["id"]
+    jqj = lambda: next(j for j in read()["jobs"] if j["id"] == jq)
+    assert jqj()["claude"]["app"] == "pending" and not takeable(jqj(), "sess-D", read())
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jq).__setitem__("reserved", time.time() - PENDING_S - 1))
+    assert takeable(jqj(), "sess-E", read()), "waited too long: any Claude takes it"
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jq).__setitem__("reserved", time.time()))
+    opened.clear()
+    assert post("/claudein", {"where": "terminal"})["ok"]
+    assert opened == [(str(root.resolve()), f"/ai-editor:start take job {jq}")] and jqj()["claude"].get("app") is None, opened
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jq).__setitem__("state", "done"))
+    # the app link does not open: that video gets a Terminal window, never a Terminal listener in the app's place
+    assert post("/claudein", {"where": "app"})["ok"]
+    launcher.open_app = lambda f, p, os_name=None, run=None: False
+    update(lambda d: d.pop("connect", None))
+    opened.clear()
+    jr = post("/job", {"type": "video", "path": str(vid), "aspect": "9:16", "as": "mine"})["id"]
+    assert opened == [(str(root.resolve()), f"/ai-editor:start take job {jr}")], opened
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jr).__setitem__("state", "done"))
+    os.environ["AI_EDITOR_CLAUDE_APP"] = "0"
+    launcher.open_app = real_app
+    update(lambda d: d.pop("claude_in", None) or d.pop("connect", None) or d.pop("listen_kind", None))
     os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-A"   # A's status goes to A's job, never C's
     vs(step="Cutting out the mistakes", done=True)
     j1, j2 = (next(j for j in read()["jobs"] if j["id"] == i) for i in (ja["id"], jb))
@@ -4756,6 +4858,8 @@ def main():
     s.add_argument("--no-open", action="store_true")
     s = sp.add_parser("wait")
     s.add_argument("--job", help="take this job only (the page opened a new Claude for it)")
+    s = sp.add_parser("claude-for", help="a video's own Claude in a new Terminal window (an app session could not start)")
+    s.add_argument("job")
     s = sp.add_parser("status")
     s.add_argument("job", choices=JOBS)
     s.add_argument("--step")
@@ -4790,6 +4894,10 @@ def main():
             print("already serving" + ("" if a.no_open else "; opened it"))
     elif a.cmd == "wait":
         cmd_wait(job=a.job)
+    elif a.cmd == "claude-for":
+        update(lambda d: [j.pop("claude", None) for j in d["jobs"] if j["id"] == a.job])
+        r = claude_for(a.job, "terminal")
+        print("opened a Terminal window" if r and r["opened"] else f"run this in a terminal: {r['command']}" if r else "GONE")
     elif a.cmd == "status":
         sys.exit(cmd_status(a))
 

@@ -1734,7 +1734,7 @@ async function loadSkills(){try{const r=await fetch('/skills');if(r.ok){const j=
 function jobText(job){
   const jr=job.result||{};
   const c=job.claude;
-  return job.state==='queued'?(c&&c.opened?`<span class="cnx">${SPIN}Claude is opening in a new Terminal window.</span>`:c&&c.command?`<span class="cnx">Run this in a new Terminal window:<span class="codebox"><span>${esc(c.command)}</span><button class="hlink" onclick="copyText(${esc(JSON.stringify(c.command))},this)">Copy</button></span></span>`:S.listening?'Claude is picking this up.':connectHTML('Waiting for Claude.')):job.state==='taken'?`Claude: ${esc((job.steps.at(-1)||{}).text||'working on it')}`
+  return job.state==='queued'?(c&&c.app==='pending'?`<span class="cnx">${SPIN}Press Enter in the Claude app. It opens a session for each video.</span>`:c&&c.opened?`<span class="cnx">${SPIN}Claude is opening ${c.app?'in the Claude app':'in a new Terminal window'}.</span>`:c&&c.command?`<span class="cnx">Run this in a new Terminal window:<span class="codebox"><span>${esc(c.command)}</span><button class="hlink" onclick="copyText(${esc(JSON.stringify(c.command))},this)">Copy</button></span></span>`:S.listening?'Claude is picking this up.':connectHTML('Waiting for Claude.')):job.state==='taken'?`Claude: ${esc((job.steps.at(-1)||{}).text||'working on it')}`
     :job.state==='done'?esc(jr.changed&&jr.changed.length?'Saved: '+jr.changed.join('; '):jr.summary||'Done.'):job.state==='failed'?esc(job.error||'That stopped.'):'';
 }
 // a chat box: what the user types goes to a Claude of its own (a new Terminal window, unless one is listening).
@@ -2054,7 +2054,7 @@ function vSteps(){
     <div class="sec2"><div class="sh"><b>${head[0]}</b><span class="t2" style="font-size:13px">${head[1]}</span></div><div class="trows">${rows}</div></div>
     <div class="pfoot"><div style="min-width:0"><div class="t1" style="font-weight:600">${esc(rec?f.label:[f.label,tname('cut',P.cut)+' cut',tname('look',P.look),tname('visuals',P.visuals)].join(' · '))}</div>
       <div class="t2 calls" style="margin:4px 0 6px">Runs <span>Cut</span> → <span>/${esc(rec?f.skill:P.look)}</span>${rec?'':` → <span>${esc(tname('visuals',P.visuals))}</span>`}</div>
-      <div class="t2" style="white-space:normal">First the cut. The style starts after you approve it.${S.new_claude?` ${n>1&&!nv.join?'Each video gets':'It gets'} its own Claude in a new Terminal window.`:''}</div>${S.listening||S.new_claude?'':`<div class="t2" style="white-space:normal;margin-top:10px">${connectHTML('Claude is not listening.')}</div>`}</div>
+      <div class="t2" style="white-space:normal">First the cut. The style starts after you approve it.${S.new_claude?` ${n>1&&!nv.join?'Each video gets':'It gets'} its own Claude ${INWIN()}.`:''}</div>${S.listening||S.new_claude?'':`<div class="t2" style="white-space:normal;margin-top:10px">${connectHTML('Claude is not listening.')}</div>`}</div>
       <div class="row" style="gap:10px;flex-shrink:0">${next}<button class="b1" id="make" onclick="makeVideo()">Make my video</button></div></div></div>`;
 }
 function vStyle(){
@@ -2070,7 +2070,7 @@ function vStyle(){
       <div class="ph"><button class="back" style="text-decoration:none" onclick="rgo('new')">${ic('back',14,2)}New video · step 2 of 2</button><h1>Pick a style</h1></div>
       <div class="clipsum"><span class="th" style="background-image:url('${esc(c0.thumb||'')}')"></span><div style="min-width:0"><div class="t1" style="font-weight:600">${n>1?`${n} clips, ${nv.join?'joined':'separate'}`:esc(c0.name)}</div><div class="t2">${n} clip${n>1?'s':''}${total()?' · '+fmtT(Math.round(total())):''} · ${aspectOf()==='9:16'?'Tall':'Wide'} ${aspectOf()}</div></div><button class="ul" onclick="rgo('new')">Change</button></div></div>
     <div class="sec2"><div class="sh"><b>Styles</b><button class="b2 s" onclick="openCreate()">${ic('plus',14,2.2)}New style</button></div>${gridRows([...cards].sort((a,b)=>(isDefault(b)-isDefault(a))||(!!b.studying-!!a.studying)||(!!b.own-!!a.own)||((b.made||0)-(a.made||0))).map(c=>pickCard(c,idx(c))),per)}</div>
-    <div class="pfoot"><div style="min-width:0"><div class="t1" style="font-weight:600">${esc(cur?cur.name:styleName(nv.style))}</div>${cur&&cur.runs?`<div class="t2 calls" style="margin:4px 0 6px">Runs ${cur.runs.map(r=>`<span>${esc(r)}</span>`).join(' → ')} · <a href="#" onclick="openStyle(${J(cur.id)});return false">Change</a></div>`:''}<div class="t2" style="white-space:normal">First the cut. Captions, zooms and sound start after you approve it.${S.new_claude?` ${n>1&&!nv.join?'Each video gets':'It gets'} its own Claude in a new Terminal window.`:''}</div>${S.listening||S.new_claude?'':`<div class="t2" style="white-space:normal;margin-top:10px">${connectHTML('Claude is not listening.')}</div>`}</div>
+    <div class="pfoot"><div style="min-width:0"><div class="t1" style="font-weight:600">${esc(cur?cur.name:styleName(nv.style))}</div>${cur&&cur.runs?`<div class="t2 calls" style="margin:4px 0 6px">Runs ${cur.runs.map(r=>`<span>${esc(r)}</span>`).join(' → ')} · <a href="#" onclick="openStyle(${J(cur.id)});return false">Change</a></div>`:''}<div class="t2" style="white-space:normal">First the cut. Captions, zooms and sound start after you approve it.${S.new_claude?` ${n>1&&!nv.join?'Each video gets':'It gets'} its own Claude ${INWIN()}.`:''}</div>${S.listening||S.new_claude?'':`<div class="t2" style="white-space:normal;margin-top:10px">${connectHTML('Claude is not listening.')}</div>`}</div>
       <button class="b1" id="make" onclick="makeVideo()">Make my video</button></div></div>`;
 }
 async function makeVideo(){
@@ -2214,9 +2214,9 @@ function planFor(j){
 function connectHTML(lead,old){
   const c=ui.connect||{},t=S.connect?Date.now()/1000-S.connect:null,l=lead?esc(lead)+' ':'',stop='event.stopPropagation();';
   if(c.command)return `<span class="cnx">${l}Run this in a new Terminal window:<span class="codebox"><span>${esc(c.command)}</span><button class="hlink" onclick="${stop}copyText(${esc(JSON.stringify(c.command))},this)">Copy</button></span></span>`;
-  if(t!=null&&t<60)return `<span class="cnx">${SPIN}Opening Claude in a new Terminal window...</span>`;
+  if(t!=null&&t<60)return `<span class="cnx">${SPIN}Opening Claude ${INWIN()}...</span>`;
   if(!S.new_claude)return `<span class="cnx">${l}${old||`Type ${CMD} in Terminal.`}</span>`;
-  if(t!=null)return `<span class="cnx">Claude didn't connect. Check the Terminal window it opened.<button class="btn sm" onclick="${stop}connectClaude()">Try again</button></span>`;
+  if(t!=null)return `<span class="cnx">Claude didn't connect. ${APP()?'Press Enter in the new Claude app session.':'Check the Terminal window it opened.'}<button class="btn sm" onclick="${stop}connectClaude()">Try again</button></span>`;
   return `<span class="cnx">${l}<button class="btn dark sm" onclick="${stop}connectClaude()">Connect Claude</button></span>`;
 }
 async function stopJob(id,edit){const r=await post('/stop',edit?{edit}:{id});if(edit&&!r.stopped){toast(r.msg||'That did not stop.');return load()}toast(r.stopped?'Stopped. Claude stops at its next step.':'Stopped.');await load()}
@@ -2228,8 +2228,8 @@ const TURN={ask:"Your turn: answer Claude's question",cut:'Your turn: watch the 
 const DOING={notes:'Fixing your notes',stills:'Making the preview',rendering:'Making the video',cutting:'Being made'};
 const vPh=v=>v.phase||(v.status==='done'?'done':v.status==='ready'?(v.stage==='cut'?'cut':'edit'):v.status==='making'?'notes':'cutting');
 // one count for Home and Your videos: done, your turn, being made
-function vSum(all){const n=k=>all.filter(v=>k(vPh(v))).length,d=n(p=>p==='done'),t=n(p=>!!TURN[p]),m=all.length-d-t;
-  return [`${all.length} video${all.length===1?'':'s'}.`,d?`${d} done.`:'',t?`${t} waiting for you.`:'',m?`${m} being made.`:''].filter(Boolean).join(' ')}
+function vSum(all){const n=k=>all.filter(v=>k(vPh(v))).length,d=n(p=>p==='done'),t=n(p=>!!TURN[p]),s=n(p=>p==='stopped'),m=all.length-d-t-s;
+  return [`${all.length} video${all.length===1?'':'s'}.`,d?`${d} done.`:'',t?`${t} waiting for you.`:'',m?`${m} being made.`:'',s?`${s} stopped.`:''].filter(Boolean).join(' ')}
 const vJob=v=>{const j=v.job&&S.jobs.find(x=>x.id===v.job);return j&&(j.state==='queued'||j.state==='taken')?j:null};
 // the editor (round 0 opens the moment Make my video is pressed), else Your videos
 function openVideo(dir){
@@ -2245,8 +2245,9 @@ function vStat(v){
   const ph=vPh(v);
   if(ph==='done')return {ok:1,txt:v.duration?`Done. ${fmtT(Math.round(v.duration))} long`:'Done',btn:open};
   if(TURN[ph])return {txt:TURN[ph],title:TURN[ph],frac:1,btn:open};
+  if(ph==='stopped')return {txt:v.review?'Stopped. Open it to carry on.':'Stopped before the cut.',frac:null,btn:v.review?open:''};
   const j=vJob(v);
-  if(j){const s=j.steps.filter(x=>!x.done).at(-1),t=s?s.t:jobStart(j),w=s?s.text:j.state==='queued'?((j.claude||{}).opened?'Claude is working on this video in its own Terminal window':S.listening?(S.busy&&S.busy.id!==j.id?'Waiting for Claude':'Starting'):'Waiting for Claude'):'Starting';
+  if(j){const s=j.steps.filter(x=>!x.done).at(-1),t=s?s.t:jobStart(j),w=s?s.text:j.state==='queued'?((j.claude||{}).opened?`Claude is working on this video ${(j.claude||{}).app?'in the Claude app':'in its own Terminal window'}`:S.listening?(S.busy&&S.busy.id!==j.id?'Waiting for Claude':'Starting'):'Waiting for Claude'):'Starting';
     return {title:w,txt:`${esc(w)} · <span data-since="${t}" data-f="t">${fmtT(Math.max(0,Math.round(Date.now()/1000-t)))}</span>`,frac:j.state==='queued'?0:jobFrac(j),btn:see}}
   return {txt:DOING[ph]||'Being made',frac:null,btn:see};
 }
@@ -2513,14 +2514,14 @@ function jobFrac0(j){
 const JOBNAME={video:'Making',teardown:'Analysing',skill:'Building a skill',setup:'Setting up',update:'Updating',modal:'Connecting Modal','modal-test':'Testing Modal','style-change':'Changing a style','skill-change':'Improving a skill','skill-new':'Making a skill'};
 // the sidebar's live card: the job being worked on, from the real job state
 function jobInfo(){
-  const act=S.jobs.filter(j=>j.state==='queued'||j.state==='taken'),j=busyJob(),mk=(L?L.videos:[]).filter(v=>v.status==='making'||v.status==='cutting');
+  const act=S.jobs.filter(j=>j.state==='queued'||j.state==='taken'),j=busyJob(),mk=(L?L.videos:[]).filter(v=>(v.status==='making'||v.status==='cutting')&&vPh(v)!=='stopped');
   const nv2=Math.max(mk.length,act.filter(x=>x.type==='video').length);
   if(!j){if(!mk.length)return null;return {edit:mk[0].status==='making'?mk[0].dir:null,label:`Making ${mk.length}`,short:'Making',n:mk.length,text:`${{notes:'Claude is fixing your notes in',stills:'Claude is making the preview for',rendering:'Claude is finishing'}[vPh(mk[0])]||'Claude is making'} ${mk[0].name}`,frac:null,since:null,go:"ui.fold.videos=null;rgo('videos')"}}
   const n=j.type==='video'?nv2:act.filter(x=>x.type===j.type).length,s=farStep(j);
   const last=Math.max(j.u||0,s?s.t||0:0,S.claude_seen||0)||jobStart(j),age=Math.max(0,Math.round(Date.now()/1000-last));
   const vn=j.type==='video'&&j.args.edit&&(((L?L.videos:[]).find(v=>v.dir===j.args.edit)||{}).name||j.args.edit.split(/[\\/]/).pop());
   const what=j.type==='video'&&j.args.edit?' in '+j.args.edit.split(/[\\/]/).pop():j.type==='teardown'&&j.args.handle?' · '+styleName('@'+j.args.handle):'';
-  const how=S.new_claude?'':` Type ${CMD} in Terminal.`,own=(j.claude||{}).opened,text=j.state==='queued'?(own?'Claude is working on this video in its own Terminal window.':S.listening?'Claude is picking this up.':'Waiting for Claude.'+how)
+  const how=S.new_claude?'':` Type ${CMD} in Terminal.`,own=(j.claude||{}).opened,text=j.state==='queued'?(own?`Claude is working on this video ${(j.claude||{}).app?'in the Claude app':'in its own Terminal window'}.`:S.listening?'Claude is picking this up.':'Waiting for Claude.'+how)
     :j.owner!=='home'&&!S.listening&&!own&&age>60?'Claude is not listening.'+how:vn?`Claude is working on ${vn}: ${s?s.text:'Starting'}`:(s?tdStep(j,s.text):'Starting')+what;
   const name=JOBNAME[j.type]||'Working',go=j.type==='video'?"ui.fold.videos=null;rgo('videos')":j.type==='teardown'||j.type==='skill'?"rgo('mystyle')":j.type==='skill-change'||j.type==='skill-new'?"rgo('skills')":j.type==='setup'?'goHome()':j.type==='update'||j.owner==='home'?"rgo('settings')":'';
   return {id:j.id,label:j.type==='video'||j.type==='teardown'?`${name} ${n}`:name,short:j.type==='video'||j.type==='teardown'?name:'Working',n:j.type==='video'||j.type==='teardown'?n:'',text,frac:j.state==='queued'?0:jobFrac(j),since:jobStart(j),go};   // the whole job's time, not the step's
@@ -2767,6 +2768,13 @@ function stFolder(){
 }
 // the theme: the same choice as the sidebar button and every review page (POST /theme, ui.json)
 function stTheme(t){applyTheme(t);themeAt=Date.now();post('/theme',{theme:t});S.theme=t;render()}
+// where each video's Claude opens (POST /claudein, state.json "claude_in"): only with the Claude desktop app installed
+const APP=()=>S.claude_where==='app',INWIN=()=>APP()?'in the Claude app':'in a new Terminal window';
+async function stClaudeIn(w){S.claude_where=w;render();await post('/claudein',{where:w});await load();render()}
+function stClaude(){
+  if(!S.claude_app)return '';
+  return `<div class="scd" style="flex-direction:row;align-items:center;justify-content:space-between;padding:16px 20px;gap:16px"><div style="min-width:0"><b style="font-size:17px;line-height:22px">Each video opens in</b><div class="t2" style="white-space:normal">Every video you add gets its own Claude session here.</div></div><div class="seg3">${[['app','Claude app'],['terminal','Terminal']].map(([k,l])=>`<button class="${S.claude_where===k?'on':''}" onclick="stClaudeIn('${k}')">${l}</button>`).join('')}</div></div>`;
+}
 function stLook(){
   const cur=document.documentElement.dataset.theme||'system';
   const sw={light:'<i style="background:#FAFAF9"></i>',dark:'<i style="background:#161413"></i>',system:'<i style="background:linear-gradient(135deg,#FAFAF9 50%,#161413 50%)"></i>'};
@@ -2779,7 +2787,7 @@ function kmOpen(){document.getElementById('kmdlg').showModal()}
 function vSettings(){
   return `<div class="pgc"><div class="ph"><h1>Settings</h1><p>Keys, updates, where your videos live, and the look.</p></div><div class="sgrid">
     <div class="scol"><div class="scd" style="gap:16px"><div class="hd"><b>Keys</b><span class="st-lock">${ic('lock',14)}Saved on this computer only</span></div>${KEYS.map(stKey).join('')}${stModal()}</div>${stPost()}</div>
-    <div class="scol">${stUpdate()}${stSupport()}${stFolder()}${stLook()}${stKeys()}${stAlerts()}
+    <div class="scol">${stUpdate()}${stSupport()}${stFolder()}${stClaude()}${stLook()}${stKeys()}${stAlerts()}
       <div class="scd"><label class="srow" style="cursor:pointer"><div><div>Recent clips</div><div class="t2">From Movies, Desktop and Downloads</div></div><input type="checkbox" class="st-check" ${R&&R.scan_home?'checked':''} onchange="scanHome(this.checked)"></label>
         ${toolsRow()}</div></div></div></div>`;
 }
