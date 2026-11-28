@@ -331,6 +331,17 @@ def round_data(folder, video, stage, rnd, plan, prev=None):
         d["rules"] = taste.applied_ids(folder)
     except Exception:
         pass
+    try:   # the recipe the edit used (<folder>/recipe.json, recipes.py): the page says it and offers a swap
+        from ai_editor import recipes
+        rec = recipes.of_edit(folder)
+        if rec:
+            names = {p: n for p, n in recipes.PART_NAMES.items()}
+            d["recipe"] = {"id": rec["id"], "label": rec.get("label") or rec["id"],
+                           "swaps": [f"{names[p].lower()} from {rec['parts'][p].get('label')}" for p in rec.get("swaps") or {}],
+                           "others": [{"id": r["id"], "label": r["label"]} for r in recipes.load_all()
+                                      if r["id"] != rec["id"] and r.get("aspect") in (rec.get("aspect"), None)]}
+    except Exception:
+        pass
     name = f"data-{stage}{rnd}.json"
     save(folder / "review" / name, d)
     return name
@@ -7246,6 +7257,11 @@ def demo():
     taste.record(folder, "plan.py", [small["id"], 99999])
     rn = round_data(folder, vid, "edit", 7, None)
     assert load(folder / "review" / rn)["rules"] == [small["id"], 99999]
+    (folder / "recipe.json").write_text(json.dumps({"id": "just-talking", "label": "Just talking", "aspect": "9:16",
+                                                    "parts": {"visuals": {"label": "Fact or cap"}}, "swaps": {"visuals": "fact-or-cap"}}), encoding="utf-8")
+    rc = load(folder / "review" / round_data(folder, vid, "edit", 7, None))["recipe"]   # the page names the recipe it used
+    assert rc["label"] == "Just talking" and rc["swaps"] == ["visuals from Fact or cap"] and isinstance(rc["others"], list), rc
+    (folder / "recipe.json").unlink()
     used = rules_used([small["id"], 99999])   # a rule gone since drops out
     assert used == [{"id": small["id"], "rule": "Captions one size smaller", "where": "@alice", "off": False,
                      "did": "caption size to 4"}], used
