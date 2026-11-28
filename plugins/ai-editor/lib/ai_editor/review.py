@@ -3051,7 +3051,7 @@ def make_handler(folder, token):
                     out = edit_style_picks(folder)
                 except Exception as e:   # noqa: BLE001  no library or home page: Approve without a pick
                     out = {"styles": [], "here": None, "error": str(e)}
-                return self.send(200, {**out, "anim": anim_choices(out.get("styles") or [])})
+                return self.send(200, {**out, "anim": anim_choices([] if out.get("recipes") else out.get("styles") or [], out.get("recipes") or [])})
             if path == "/state":
                 d = load(rj)
                 d["theme"] = theme()
@@ -4078,7 +4078,13 @@ def make_handler(folder, token):
                     d0 = load(rj)
                     if d0["stage"] != "cut" or d0.get("final"):
                         return self.send(409, {"error": "A style and instructions are picked on the cut only."})
-                    if pick and not set_edit_style(folder, pick):
+                    if pick and pick.startswith("recipe:"):   # a recipe card (recipes.py): <edit>/recipe.json, which style-edit reads
+                        try:
+                            from ai_editor import recipes
+                            recipes.use(library_root(), folder, pick[7:])
+                        except Exception as e:   # noqa: BLE001
+                            return self.send(409, {"error": str(e) or "That style could not be used. Pick another."})
+                    elif pick and not set_edit_style(folder, pick):
                         return self.send(409, {"error": "That style could not be used. Pick another, or try again once it is ready."})
                     if isinstance(body.get("motion"), dict):   # the panel's Animation style: the edit's style.json motion look and amount
                         set_edit_motion(folder, body["motion"])
@@ -5164,7 +5170,17 @@ def edit_style_picks(folder):
         had = None
     here = next((c["id"] for c in cards if had is not None and pf.picked(had, c["id"]) is None), None) or default_style(cards)
     line = lambda c: re.sub(r"^Copied by the editor\.\s*", "", c.get("line") or "")   # says nothing about the look: dropped
-    return {"styles": [{"id": c["id"], "name": c["name"], "line": line(c)} for c in cards], "here": here}
+    out = {"styles": [{"id": c["id"], "name": c["name"], "line": line(c)} for c in cards], "here": here}
+    try:   # the recipe cards (recipes.py, home's Pick a style): Approve picks one of these when there are any
+        from ai_editor import recipes
+        rc = recipes.for_page(library.path(make=False)) or {}
+        cur = recipes.of_edit(folder) or {}
+        out["recipes"] = [{"id": c["id"], "label": c["label"], "what": c["what"], "visuals": c["parts"]["visuals"]["label"]}
+                          for c in rc.get("cards") or []]
+        out["recipe_here"] = cur.get("base") or cur.get("id") or next((c["id"] for c in rc.get("cards") or [] if c.get("default")), None)
+    except Exception:   # noqa: BLE001  no recipes: the style cards as before
+        pass
+    return out
 
 
 ANIM_WORDS = re.compile(r"anim|motion|explainer|(?<!on)board|frames|blender|sketch|excalidraw|overlay|kinetic", re.I)   # in a skill's name
@@ -5180,7 +5196,7 @@ def _anim_file():
     return library.path() / "anim-styles.json"
 
 
-def anim_choices(styles):
+def anim_choices(styles, recs=()):
     """Approve the cut's Animation style list: the user's own (anim-styles.json in the library, newest first), the
     styles on the home page, the skills whose name or description is about animation (skill_choices), and the motion
     skill's built-in looks. Each {"kind", "id", "name", "about"}."""
@@ -5190,6 +5206,7 @@ def anim_choices(styles):
         own = []
     out = [{"kind": "own", "id": "own:" + o["name"], "name": o["name"], "about": o["text"]} for o in reversed(own) if o.get("name")]
     out += [{"kind": "style", "id": st["id"], "name": st["name"], "about": st.get("line") or ""} for st in styles]
+    out += [{"kind": "recipe", "id": "recipe:" + r["id"], "name": r["label"], "about": r.get("visuals") or r.get("what") or ""} for r in recs]
     out += anim_skills()
     out += [{"kind": "look", "id": "look:" + k, "name": n, "about": a} for k, n, a in ANIM_LOOKS]
     return out
@@ -5228,6 +5245,11 @@ def anim_add(name, text):
     return {"kind": "own", "id": "own:" + name, "name": name, "about": text}
 
 
+def library_root():
+    import library
+    return library.path(make=False)
+
+
 MOTION_LOOKS = ("default", "board", "paper", "editorial", "editorial-dark", "mono", "poster-red", "poster-green", "poster-blue")
 
 
@@ -5241,10 +5263,18 @@ def set_edit_motion(folder, m):
     kind, pid = (pick or {}).get("kind"), str((pick or {}).get("id") or "")
     if kind == "look" and pid[5:] in MOTION_LOOKS:
         m = {**m, "look": pid[5:]}
-    elif kind in ("own", "style", "skill"):   # said to Claude in instructions.md, which style-edit and visual-prep read
+    elif kind == "recipe":   # another recipe's visuals part swapped into this edit's recipe (recipes.mix)
+        from ai_editor import recipes
+        cur = recipes.of_edit(folder)
+        if cur:
+            recipes.use(library_root(), folder, cur.get("base") or cur["id"], {**(cur.get("swaps") or {}), "visuals": pid[7:]})
+        else:
+            kind, pick = "style", {**pick, "name": pick.get("name")}
+    if kind in ("own", "style", "skill"):   # said to Claude in instructions.md, which style-edit and visual-prep read
         name, about = str(pick.get("name") or "")[:80], str(pick.get("about") or "")[:2000]
         line = {"own": f"Animation style: {name}. {about}",
                 "style": f"Animation style: make the animations look like the {name} style's.",
+                "recipe": f"Animation style: make the animations look like the {name} style's.",
                 "skill": f"Animation style: build the animations with the {pid[6:]} skill ({name})."}[kind]
         f = Path(folder) / "instructions.md"
         had = f.read_text(encoding="utf-8").rstrip() if f.is_file() else ""
@@ -6515,18 +6545,18 @@ def demo_story(tmp):
     f = tmp / "story"
     f.mkdir()
     (f / "beats.json").write_text(json.dumps([{"i": 0, "start": 0, "end": 2, "text": "use TikTok"},
-                                               {"i": 1, "start": 2.4, "end": 5, "text": "TikTok again"}]))
-    (f / "words.json").write_text(json.dumps([{"text": "TikTok,", "start": 0.5}, {"text": "tiktok", "start": 3.0}]))
+                                               {"i": 1, "start": 2.4, "end": 5, "text": "TikTok again"}]), encoding="utf-8")
+    (f / "words.json").write_text(json.dumps([{"text": "TikTok,", "start": 0.5}, {"text": "tiktok", "start": 3.0}]), encoding="utf-8")
     (f / "visuals.json").write_text(json.dumps([{"kind": "title", "text": "Hi\nthere"},
-                                                 {"kind": "logo", "word": "TikTok", "nth": 2, "brand": "TikTok"}]))
-    (f / "style.json").write_text(json.dumps({"skill": "my-style", "handle": "own-x"}))
+                                                 {"kind": "logo", "word": "TikTok", "nth": 2, "brand": "TikTok"}]), encoding="utf-8")
+    (f / "style.json").write_text(json.dumps({"skill": "my-style", "handle": "own-x"}), encoding="utf-8")
     r = story(f, {"beats_ok": [1]})
     assert [[v["kind"] for v in b["visuals"]] for b in r["beats"]] == [["Title card"], ["Logo"]], r
     assert r["beats"][0]["visuals"][0]["what"] == "Hi there" and r["skill"] == "my-style" and r["ok"] == [1], r
     assert story(tmp, {})["beats"] == [], "no beats.json: the page makes one beat per line"
     set_edit_motion(f, {"pick": {"kind": "look", "id": "look:board"}, "amount": 0.5})
     set_edit_motion(f, {"pick": {"kind": "own", "id": "own:Sand", "name": "Sand", "about": "Deep blue, amber, one object."}})
-    assert "Animation style: Sand. Deep blue, amber, one object." in (f / "instructions.md").read_text()
+    assert "Animation style: Sand. Deep blue, amber, one object." in (f / "instructions.md").read_text(encoding="utf-8")
     set_edit_motion(f, {"look": "nope", "amount": 7})
     assert load(f / "style.json")["motion"] == {"look": "board", "amount": 0.5} and load(f / "style.json")["skill"] == "my-style"
 

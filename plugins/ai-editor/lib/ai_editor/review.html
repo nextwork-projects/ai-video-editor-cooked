@@ -3250,7 +3250,10 @@ const approve=async(style,instructions,motion)=>{if(S.stage==='cut'&&!S.final||S
   window.apPick=async b=>{if(!(S.stage==='cut'&&!S.final))return approve();if(!M.hidden)return close();from=b;
     M.innerHTML='<p class="apl">Loading your styles...</p>';M.hidden=false;place();
     let j={styles:[]};try{j=await (await fetch('/styles')).json()}catch(e){}
-    if(M.hidden)return;const st=j.styles||[];   // no style list (no library): the instructions only
+    if(M.hidden)return;
+    // one style picker: the recipe cards (home's Pick a style, recipes.py) when the library has them, else the style cards
+    const st=(j.recipes||[]).length?j.recipes.map(r=>({id:'recipe:'+r.id,name:r.label,line:r.what})):(j.styles||[]);
+    if((j.recipes||[]).length)j.here=j.recipe_here?'recipe:'+j.recipe_here:null;   // no style list (no library): the instructions only
     M.innerHTML=(st.length?`<label for="apsel"><b>Style for the edit</b></label><select id="apsel">${st.map(x=>`<option value="${esc(x.id)}"${x.id===j.here?' selected':''}>${esc(x.name)}${x.id===j.here?' (this video)':''}</option>`).join('')}</select>
       <p class="apl" id="apline"></p>`:'')+`<b>Animation style</b><div class="apdd"><button type="button" class="apddb" id="apanim" aria-haspopup="listbox"></button><div id="apalist" role="listbox" hidden></div></div>
       <b>How much animation</b><div class="apamt" id="apamt">${[['','Style\'s own'],['0','None'],['0.5','Some'],['1','Lots']].map(([v,n])=>`<button type="button" data-am="${v}"${v===mo.amount?' class="on"':''}>${n}</button>`).join('')}</div>
@@ -3261,7 +3264,7 @@ const approve=async(style,instructions,motion)=>{if(S.stage==='cut'&&!S.final||S
     const ta=$('apnote');ta.value=note;ta.oninput=()=>{note=ta.value};
     let an=j.anim||[];
     const showPick=()=>{const p=mo.pick;$('apanim').innerHTML=`<span><b>${esc(p?p.name:"The style's own")}</b><small>${esc(p?p.about:'Whatever the style for the edit animates with')}</small></span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>`};
-    const G={own:'Yours',style:'Your styles',skill:'Skills',look:'Looks'};
+    const G={own:'Yours',style:'Your styles',recipe:'Visuals from a style',skill:'Skills',look:'Looks'};
     const list=()=>{let h=`<button type="button" class="apo${mo.pick?'':' on'}" data-ai=""><b>The style's own</b><small>Whatever the style for the edit animates with</small></button>`,g='';
       an.forEach((x,i)=>{if(x.kind!==g){g=x.kind;h+=`<div class="apg">${G[g]||g}</div>`}h+=`<button type="button" class="apo${mo.pick&&mo.pick.id===x.id?' on':''}" data-ai="${i}"><b>${esc(x.name)}</b><small>${esc(x.about||'')}</small></button>`});
       h+=`<button type="button" class="apadd" data-addown>+ Add your own</button><div id="apown" hidden><input id="apon" maxlength="80" placeholder="Name it"><textarea id="apot" rows="3" maxlength="2000" placeholder="What it looks like, or a link to a video that animates like this"></textarea><button type="button" data-saveown>Save and use it</button></div>`;
