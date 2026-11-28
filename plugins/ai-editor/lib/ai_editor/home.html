@@ -2256,7 +2256,7 @@ function vStat(v){
   const ph=vPh(v);
   if(ph==='done')return {ok:1,txt:v.duration?`Done. ${fmtT(Math.round(v.duration))} long`:'Done',btn:open};
   if(TURN[ph])return {txt:TURN[ph],title:TURN[ph],frac:1,btn:open};
-  if(ph==='stopped')return {txt:v.review?'Stopped. Open it to carry on.':'Stopped before the cut.',frac:null,btn:v.review?open:''};
+  if(ph==='stopped')return {txt:v.review?'Stopped. Open it to carry on.':'Stopped before the cut.',frac:0,btn:v.review?open:''};
   const j=vJob(v);
   if(j){const s=j.steps.filter(x=>!x.done).at(-1),t=s?s.t:jobStart(j),w=s?s.text:j.state==='queued'?((j.claude||{}).opened?`Claude is working on this video ${(j.claude||{}).app?'in the Claude app':'in its own Terminal window'}`:S.listening?(S.busy&&S.busy.id!==j.id?'Waiting for Claude':'Starting'):'Waiting for Claude'):'Starting';
     return {title:w,txt:`${esc(w)} · <span data-since="${t}" data-f="t">${fmtT(Math.max(0,Math.round(Date.now()/1000-t)))}</span>`,frac:j.state==='queued'?0:jobFrac(j),btn:see}}
@@ -2455,10 +2455,11 @@ function vVideos(){
   if(fid){const f=fd('videos').folders.find(x=>x.id===fid);
     return `<div class="pgc"><div class="ph"><button class="back" onclick="ui.fold.videos=null;render()" ${dropAttrs('videos',null)}>${ic('back',14,2)}Your videos</button><h1>${esc(f.name)}</h1><p>${vids.length} video${pl(vids.length)}. Drag a video onto a folder to move it.</p></div>${editTrashRow()}
       ${vids.length?cardRows(vids):'<div class="none">Nothing in this folder yet. Drag a video onto it in the sidebar. Or open a video\'s ⋯ menu and pick Move to folder.</div><button class="b2 s" style="align-self:flex-start" onclick="ui.fold.videos=null;render()">See all your videos</button>'}</div>`}
-  const now=vids.filter(v=>vPh(v)!=='done'),done=vids.filter(v=>vPh(v)==='done'),filed=all.length-vids.length,lede=vSum(vids)+(filed?` ${filed} in folders.`:'');
+  const now=vids.filter(v=>vPh(v)!=='done'&&vPh(v)!=='stopped'),stopped=vids.filter(v=>vPh(v)==='stopped'),done=vids.filter(v=>vPh(v)==='done'),filed=all.length-vids.length,lede=vSum(vids)+(filed?` ${filed} in folders.`:'');
   const fit=perRow();
   return `<div class="pgc"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:16px"><div class="ph"><h1>Your videos</h1>${all.length?`<p>${lede}</p>`:''}</div><div class="row hact">${newFoldBtn('videos')}</div></div>${editTrashRow()}${reviewRows()}
     ${now.length?`<div class="sec2"><div class="sh"><b>Now</b></div>${cardRows(now)}</div>`:''}
+    ${stopped.length?`<div class="sec2"><div class="sh"><b>Stopped</b><span class="t2" style="font-size:13px">Nobody is working on these.</span></div>${cardRows(stopped)}</div>`:''}
     ${done.length?`<div class="sec2"><div class="sh"><b>Done</b>${seeAll('done',done.length,fit)}</div><div class="dts">${(ui.exp.done?done:done.slice(0,fit)).map(tile).join('')}</div></div>`:''}
     ${all.length?(vids.length?'':'<div class="none">Every video is in a folder. Open one in the sidebar.</div>'):`<div class="none">No videos yet. Pick a clip to make your first one.</div><button class="b1" style="align-self:flex-start" onclick="rgo('new')">New video</button>`}</div>`;
 }
@@ -2784,7 +2785,7 @@ const APP=()=>S.claude_where==='app',INWIN=()=>APP()?'in the Claude app':'in a n
 async function stClaudeIn(w){S.claude_where=w;render();await post('/claudein',{where:w});await load();render()}
 function stClaude(){
   if(!S.claude_app)return '';
-  return `<div class="scd" style="flex-direction:row;align-items:center;justify-content:space-between;padding:16px 20px;gap:16px"><div style="min-width:0"><b style="font-size:17px;line-height:22px">Each video opens in</b><div class="t2" style="white-space:normal">Every video you add gets its own Claude session here.</div></div><div class="seg3">${[['app','Claude app'],['terminal','Terminal']].map(([k,l])=>`<button class="${S.claude_where===k?'on':''}" onclick="stClaudeIn('${k}')">${l}</button>`).join('')}</div></div>`;
+  return `<div class="scd" style="flex-direction:row;align-items:center;justify-content:space-between;padding:16px 20px;gap:16px"><div style="min-width:0"><b style="font-size:17px;line-height:22px">Each video opens in</b><div class="t2" style="white-space:normal">Every video you add gets its own Claude session here.</div></div><div class="seg3" style="flex-shrink:0;white-space:nowrap">${[['app','Claude app'],['terminal','Terminal']].map(([k,l])=>`<button class="${S.claude_where===k?'on':''}" onclick="stClaudeIn('${k}')">${l}</button>`).join('')}</div></div>`;
 }
 function stLook(){
   const cur=document.documentElement.dataset.theme||'system';
