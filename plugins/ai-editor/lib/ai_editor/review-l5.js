@@ -21,11 +21,14 @@ body{background:var(--page)}
 header{border-bottom:0}
 /* the rail: Tella's app-icon tiles, a label under each */
 .ritem.rtool{gap:6px;color:var(--muted)}
-.ritem.rtool i{width:42px;height:42px;border-radius:12px;color:#fff;position:relative;overflow:hidden;background:linear-gradient(170deg,var(--c1,#9CA3AF),var(--c2,#6B7280));
+.rail .ritem:not(.rjob) i,.rnew i{width:42px;height:42px;border-radius:12px;color:#fff;position:relative;overflow:hidden;background:linear-gradient(170deg,var(--c1,#9CA3AF),var(--c2,#6B7280));
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.16),inset 0 1px 0 rgba(255,255,255,.45),inset 0 -2px 4px rgba(0,0,0,.16),0 4px 10px -2px var(--c2,#0006),0 1px 2px rgba(0,0,0,.35)}
-.ritem.rtool i::after{content:"";position:absolute;inset:0 0 50% 0;border-radius:12px 12px 40% 40%/12px 12px 10px 10px;background:linear-gradient(rgba(255,255,255,.32),rgba(255,255,255,.04));pointer-events:none}
-.ritem.rtool i svg{position:relative;z-index:1;filter:drop-shadow(0 1px 1px rgba(0,0,0,.18))}
-.ritem.rtool i svg{width:27px;height:27px}
+.rail .ritem:not(.rjob) i::after,.rnew i::after{content:"";position:absolute;inset:0 0 50% 0;border-radius:12px 12px 40% 40%/12px 12px 10px 10px;background:linear-gradient(rgba(255,255,255,.32),rgba(255,255,255,.04));pointer-events:none}
+.rail .ritem:not(.rjob) i svg,.rnew i svg{position:relative;z-index:1;filter:drop-shadow(0 1px 1px rgba(0,0,0,.18))}
+.rail .ritem:not(.rjob) i svg,.rnew i svg{width:27px;height:27px}
+.rail .ritem{gap:6px}.rail .ritem.on:not(.rtool) i{outline:2px solid var(--acc);outline-offset:2px}
+.rnew i{background:linear-gradient(170deg,#FFFFFF,#E9E7F2)!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,.5),0 4px 10px -2px rgba(0,0,0,.5)}
+[data-view=home]{--c1:#8EA5C8;--c2:#4F6B96}[data-view=videos]{--c1:#FF7AA2;--c2:#E0336B}[data-view=mystyle]{--c1:#C59BFF;--c2:#8A4DEB}[data-view=skills]{--c1:#FFD45E;--c2:#F08A1A}[data-view=settings]{--c1:#B9BCC6;--c2:#6E727E}#railupd{--c1:#5ED6EC;--c2:#1B88D2}
 .ritem.rtool:hover i{filter:brightness(1.08) saturate(1.05);transform:translateY(-1px)}.ritem.rtool i{transition:transform .15s,filter .15s}
 .ritem.rtool.on{color:var(--strong);font-weight:600}.ritem.rtool.on i{background:linear-gradient(160deg,var(--c1),var(--c2));outline:2px solid var(--acc);outline-offset:2px}
 #railcut{--c1:#FF7A6B;--c2:#E2372B}#railsb{--c1:#8EA2FF;--c2:#4A5CF0}#railtext{--c1:#FF8BD0;--c2:#D83C93}#railcap{--c1:#FFD45E;--c2:#F0901A}
@@ -38,7 +41,7 @@ main{gap:12px;padding:0 12px 12px 0}
 aside{width:var(--sidew,400px)}
 #rszside{display:none}
 body.l5empty #pside{display:none!important}body.l5empty #railinsp.on i{outline:none}body.l5empty #railinsp.on{color:var(--muted);font-weight:500}
-.ritem.rtool i,.ritem.rtool.on i,.ritem.rtool:hover i{background:linear-gradient(170deg,var(--c1,#9CA3AF),var(--c2,#6B7280))!important}
+.rail .ritem:not(.rjob) i,.rail .ritem:not(.rjob).on i,.rail .ritem:not(.rjob):hover i{background:linear-gradient(170deg,var(--c1,#9CA3AF),var(--c2,#6B7280))!important}
 .timeline{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:6px 10px 8px}
 /* the video: no transcript beside it any more, as big as it fits; the controls a small bar under it */
 #rsztx{display:none!important}
@@ -72,6 +75,8 @@ aside #txlines .flag .fb{display:inline}aside #txlines .flag .fl{display:inline-
 aside #txlines .flag .fl svg{width:11px;height:11px}aside #txlines .flag .fw{display:inline}
 aside #txlines .flag .fa{display:inline-flex;gap:2px;margin-left:6px;vertical-align:-3px}aside #txlines .flag .fa button{width:22px;height:22px;border-radius:6px}
 aside .txtools{border-top:1px solid var(--line)}
+aside #txtools [data-discard],aside #txtools [data-accall],aside #txtools [data-unack]{display:none}
+body.l5cut aside #txtools [data-undo],body.l5cut aside #txtools [data-apply],body.l5cut aside #txtools>b{display:none}
 /* the tool card's own sections: Tella's Cut and Storyboard */
 .l5b{display:flex;flex-direction:column;min-height:0;flex:1;overflow:auto}
 .l5b[hidden]{display:none}
@@ -155,6 +160,13 @@ const rc=mk('railcut','Cut',I.cut,'Cut: mistakes, silences and filler words'),rs
 $('railtext').before(rc,rs);$('railcap').lastChild.textContent='Subs';$('railsnd').lastChild.textContent='Audio';$('railsnd').after($('railmed'));
 // ---- the rail's app icons: glossy tiles with filled, two-tone drawings (Tella's icon set), one per tool
 const ART={
+ 'rnew':'<path d="M12 6v12M6 12h12" stroke="#5E4EF0" stroke-width="2.8" stroke-linecap="round"/>',
+ '[data-view=home]':'<path d="M4 11 12 4.5 20 11v8a1.5 1.5 0 0 1-1.5 1.5H15v-5.5H9v5.5H5.5A1.5 1.5 0 0 1 4 19z" fill="#fff"/><rect x="10.2" y="15" width="3.6" height="5.5" rx=".6" fill="var(--c2)"/>',
+ '[data-view=videos]':'<rect x="3.5" y="5" width="17" height="14" rx="3.2" fill="#fff"/><path d="M10.3 9.2v5.6l4.6-2.8z" fill="var(--c2)"/>',
+ '[data-view=mystyle]':'<path d="M12 4 3.5 8.5 12 13l8.5-4.5z" fill="#fff"/><path d="M3.5 12.2 12 16.7l8.5-4.5" stroke="#fff" stroke-width="2" stroke-linejoin="round" opacity=".75"/><path d="M3.5 15.7 12 20.2l8.5-4.5" stroke="#fff" stroke-width="2" stroke-linejoin="round" opacity=".5"/>',
+ '[data-view=skills]':'<path d="M13.5 3 5.5 13.5h5.5l-1 7.5 8-10.5h-5.5z" fill="#fff"/>',
+ '[data-view=settings]':'<circle cx="12" cy="12" r="7.2" fill="#fff"/><circle cx="12" cy="12" r="2.6" fill="var(--c2)"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M5.5 18.5l2.1-2.1M16.4 7.6l2.1-2.1" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>',
+ 'railupd':'<circle cx="12" cy="12" r="8" fill="#fff"/><path d="M12 16V8.5M8.8 11.5 12 8.3l3.2 3.2" stroke="var(--c2)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
  railcut:'<circle cx="7.2" cy="17" r="3.1" fill="#fff"/><circle cx="16.8" cy="17" r="3.1" fill="#fff"/><circle cx="7.2" cy="17" r="1.3" fill="var(--c2)"/><circle cx="16.8" cy="17" r="1.3" fill="var(--c2)"/><path d="M9 14.6 17.2 3.6M15 14.6 6.8 3.6" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="9.6" r="1" fill="var(--c2)"/>',
  railsb:'<rect x="3.5" y="4" width="7.5" height="7" rx="1.8" fill="#fff"/><rect x="13" y="4" width="7.5" height="7" rx="1.8" fill="#fff" opacity=".55"/><rect x="3.5" y="13" width="7.5" height="7" rx="1.8" fill="#fff" opacity=".55"/><rect x="13" y="13" width="7.5" height="7" rx="1.8" fill="#fff" opacity=".55"/><path d="M6.4 6.2v2.6l2.2-1.3z" fill="var(--c2)"/>',
  railtext:'<rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="#fff" opacity=".22"/><path d="M7 7.5h10M12 7.5v10" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/><path d="M9.5 17.5h5" stroke="#fff" stroke-width="2" stroke-linecap="round"/>',
@@ -162,7 +174,7 @@ const ART={
  railsnd:'<rect x="3.6" y="10" width="2.2" height="4" rx="1.1" fill="#fff"/><rect x="7.2" y="7" width="2.2" height="10" rx="1.1" fill="#fff"/><rect x="10.8" y="3.8" width="2.2" height="16.4" rx="1.1" fill="#fff"/><rect x="14.4" y="6" width="2.2" height="12" rx="1.1" fill="#fff"/><rect x="18" y="9" width="2.2" height="6" rx="1.1" fill="#fff"/>',
  railmed:'<rect x="3.5" y="5" width="17" height="14" rx="3" fill="#fff"/><circle cx="8.6" cy="9.4" r="1.7" fill="#FFC53D"/><path d="M5 17.6l4.6-4.8 3 3 2.8-2.9 3.6 4.7z" fill="var(--c2)"/>',
  railinsp:'<rect x="4" y="5.5" width="16" height="2.4" rx="1.2" fill="#fff" opacity=".5"/><rect x="4" y="10.8" width="16" height="2.4" rx="1.2" fill="#fff" opacity=".5"/><rect x="4" y="16.1" width="16" height="2.4" rx="1.2" fill="#fff" opacity=".5"/><circle cx="15" cy="6.7" r="2.4" fill="#fff"/><circle cx="8.5" cy="12" r="2.4" fill="#fff"/><circle cx="13" cy="17.3" r="2.4" fill="#fff"/>'};
-for(const[id,a] of Object.entries(ART)){const i=document.querySelector('#'+id+' i');if(i)i.innerHTML=`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">${a}</svg>`}
+for(const[id,a] of Object.entries(ART)){const i=document.querySelector((id[0]==='['?'.rail .ritem'+id:id==='rnew'?'.rail .rnew':'#'+id)+' i');if(i)i.innerHTML=`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">${a}</svg>`}
 rc.onclick=()=>openTool(tool==='cut'?null:'cut');rs.onclick=()=>openTool(tool==='story'?null:'story');
 
 // ---- the tool card's two new bodies, and openTool knowing them
@@ -171,9 +183,9 @@ const cb=document.createElement('div');cb.id='cutbody';cb.className='l5b';cb.hid
 const sb=document.createElement('div');sb.id='sbbody';sb.className='l5b';sb.hidden=true;
 tsd.append(cb,sb);
 const o=openTool;
-openTool=function(n){const r=o(n);cb.hidden=n!=='cut';sb.hidden=n!=='story';rc.classList.toggle('on',n==='cut');rs.classList.toggle('on',n==='story');
+openTool=function(n){const r=o(n);document.body.classList.toggle('l5cut',n==='cut');cb.hidden=n!=='cut';sb.hidden=n!=='story';rc.classList.toggle('on',n==='cut');rs.classList.toggle('on',n==='story');
   if(n==='cut'){$('tsht').textContent='Cut';cut()}if(n==='story'){$('tsht').textContent='Storyboard';story(true)}return r};
-$('tclose').addEventListener('click',()=>{cb.hidden=sb.hidden=true;rc.classList.remove('on');rs.classList.remove('on')});
+$('tclose').addEventListener('click',()=>{document.body.classList.remove('l5cut');cb.hidden=sb.hidden=true;rc.classList.remove('on');rs.classList.remove('on')});
 const r0=render;render=function(){const x=r0.apply(this,arguments);l5empty();if(tool==='cut')cut();if(tool==='story')story(false);return x};
 
 // Properties (the column beside the tool card) only while something is picked: one tool card at a time, as in Tella
@@ -209,20 +221,19 @@ function cut(){
   const said=Object.entries(kinds).map(([k,c])=>plural(c,(KIND[k]||k).toLowerCase())).join(' and ');
   const rows=ms.slice(0,5).map((m,i)=>`<div class="l5row" data-seek="${m.a}"><div><b>${esc(KIND[m.kind]||m.kind)}</b><em>${m.at!=null?fmt(m.at):''}</em><div class="w${m.cut?' x':''}">${esc(m.said)}</div></div>${ed?`<button data-mk="${i}">${m.cut?'Keep':'Cut'}</button>`:''}</div>`).join('');
   const ro=ed?'':eo?'<p>These change on the cut. Pick The cut at the top to change them.</p>':'<p>Read only on this draft.</p>';
-  let h=`<section class="l5s"><h4>${I.mist}Mistakes</h4>`+(ms.length?`<p>${ms.length} found: ${esc(said)}. ${nc===ms.length?'All are cut.':nc?nc+' cut, '+(ms.length-nc)+' kept.':'All are kept.'} Review them in the script, or cut them all at once.</p>`+
+  let h=`<section class="l5s"><h4>${I.mist}Mistakes</h4>`+(ms.length?`<p>${ms.length} found: ${esc(said)}. ${nc===ms.length?'All are cut.':nc?nc+' cut, '+(ms.length-nc)+' kept.':'All are kept.'} Review them in the script, or cut them all and review.</p>`+
       `<div class="l5two"><button class="l5btn go" data-review>Review</button><button class="l5btn" data-cutrev${ed?'':' disabled'}>Cut &amp; review</button></div>`+
-      (ed?`<div class="l5links"><button data-cutall${nc===ms.length?' disabled':''}>${nc===ms.length?'All '+ms.length+' cut':'Cut all '+ms.length}</button><button data-keepall${nc?'':' disabled'}>Keep all</button>${PEND.some(e=>isMist(e,ms))?'<button data-mreset>Reset</button>':''}</div>`:'')+
-      `<div style="margin-top:6px">${rows}${ms.length>5?`<div class="l5more">${ms.length-5} more in the script</div>`:''}</div>`+ro
+      `<div style="margin-top:10px">${rows}${ms.length>5?`<div class="l5more">${ms.length-5} more in the script</div>`:''}</div>`+ro
     :'<p>No retakes or false starts found in this take.</p>')+`</section>`;
   const lead=W.findIndex(w=>!w.nt),lb=lead>=0&&W[lead].pz!=null&&b.has(lead);
   h+=`<section class="l5s"><h4>${I.buf}Buffers</h4>`+(lb?`<p>The video starts ${W[lead].pz} s before the first word. Remove it to start on the word.</p><button class="l5btn" data-buf${ed?'':' disabled'}>Remove buffers</button>`
       :'<p>The video starts and ends on a word. No buffers left.</p>')+`</section>`;
   h+=`<section class="l5s"><h4>${I.sil}Silences</h4>`+(ps.length?`<p>${plural(ps.length-[...b].filter(k=>ps.some(p=>p.k===k)).length,'pause')} cut short, ${saved.toFixed(1)} seconds saved. Natural keeps pauses up to ${SIL.natural} s, Fast up to ${SIL.fast} s, Faster cuts them all short.</p>`+
-      `<div class="l5seg" role="group" aria-label="how short the pauses get">${Object.keys(SIL).map(k=>`<button data-sil="${k}"${pr===k?' class="on"':''}${ed?'':' disabled'}>${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>`+(ed&&pausesBack().length?'<button class="l5btn" data-sreset>Reset silences</button>':'')+(ed?'':ro)
+      `<div class="l5seg" role="group" aria-label="how short the pauses get">${Object.keys(SIL).map(k=>`<button data-sil="${k}"${pr===k?' class="on"':''}${ed?'':' disabled'}>${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>`+(ed?'':ro)
     :'<p>No long pauses in this take.</p>')+`</section>`;
   h+=`<section class="l5s"><h4>${I.fil}Filler words</h4>`+(fl.length?`<p>${plural(fl.length,'filler word')} found. Remove ${fl.length>1?'them':'it'} to save about ${fl.reduce((a,k)=>a+(W[k].e-W[k].s),0).toFixed(1)} seconds.</p><button class="l5btn" data-fill${ed||eo?'':' disabled'}>Remove ${plural(fl.length,'filler word')}</button>`
-    :'<p>No filler words left in this video.</p>')+(ed&&PEND.some(isFill)?'<button class="l5btn" data-freset style="margin-top:8px">Put filler words back</button>':'')+`</section>`;
-  if(ed&&n)h+=`<div class="l5foot"><div class="l5two"><button class="l5btn" data-undo title="Cmd+Z">Undo</button><button class="l5btn go" data-apply>Save ${plural(n,'change')}</button></div><small>The video already plays this way. Save writes it into the cut, and Claude makes the new cut from it.</small></div>`;
+    :'<p>No filler words left in this video.</p>')+`</section>`;
+  if(ed&&n)h+=`<div class="l5foot"><div class="l5two"><button class="l5btn" data-undo title="Cmd+Z">Undo</button><button class="l5btn go" data-apply>Save ${plural(n,'change')}</button></div><small>It already plays this way. Save keeps it.</small></div>`;
   else if(ed&&HIST.some(h=>h.l5))h+=`<div class="l5foot"><button class="l5btn" data-undo title="Cmd+Z">Undo</button></div>`;
   if(cutH!==h){cutH=h;cb.innerHTML=h;cb._ms=ms}else cb._ms=ms;
 }

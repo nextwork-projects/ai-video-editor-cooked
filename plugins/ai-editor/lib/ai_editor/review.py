@@ -4057,12 +4057,14 @@ def make_handler(folder, token):
                 pick = body.get("style") if body["type"] == "approve" and isinstance(body.get("style"), str) else None
                 said = body.get("instructions") if body["type"] == "approve" and isinstance(body.get("instructions"), str) else ""
                 said = said.strip()[:4000]   # broll.NOTE_MAX, as New video's "Additional instructions for Claude"
-                if pick or said:   # the cut's Approve panel: the edit is made in this style, with these instructions
+                if pick or said or isinstance(body.get("motion"), dict):   # the cut's Approve panel: the edit is made in this style, with these instructions
                     d0 = load(rj)
                     if d0["stage"] != "cut" or d0.get("final"):
                         return self.send(409, {"error": "A style and instructions are picked on the cut only."})
                     if pick and not set_edit_style(folder, pick):
                         return self.send(409, {"error": "That style could not be used. Pick another, or try again once it is ready."})
+                    if isinstance(body.get("motion"), dict):   # the panel's Animation style: the edit's style.json motion look and amount
+                        set_edit_motion(folder, body["motion"])
                     if said:   # added to New video's instructions.md, which style-edit and visual-prep read
                         f = folder / "instructions.md"
                         had = f.read_text(encoding="utf-8").rstrip() if f.is_file() else ""
@@ -4078,7 +4080,8 @@ def make_handler(folder, token):
                         return False   # Claude is applying transcript changes: Stop first
                     d["events"].append({"type": body["type"], "stage": d["stage"], "round": d["round"],
                                         "at": now(), "handled": False, **({"stills": True} if d.get("stills") else {}),
-                                        **({"style": pick} if pick else {}), **({"instructions": said} if said else {})})
+                                        **({"style": pick} if pick else {}), **({"instructions": said} if said else {}),
+                                        **({"motion": body["motion"]} if isinstance(body.get("motion"), dict) else {})})
                     d["sent"] = True
                     d.pop("stopped", None)
                     if body["type"] == "approve" and (d["stage"] == "edit" and not d.get("stills") or d.get("final")):   # the finished video
@@ -5145,6 +5148,27 @@ def edit_style_picks(folder):
     here = next((c["id"] for c in cards if had is not None and pf.picked(had, c["id"]) is None), None) or default_style(cards)
     line = lambda c: re.sub(r"^Copied by the editor\.\s*", "", c.get("line") or "")   # says nothing about the look: dropped
     return {"styles": [{"id": c["id"], "name": c["name"], "line": line(c)} for c in cards], "here": here}
+
+
+MOTION_LOOKS = ("default", "board", "paper", "editorial", "editorial-dark", "mono", "poster-red", "poster-green", "poster-blue")
+
+
+def set_edit_motion(folder, m):
+    """The cut's Approve panel's Animation style onto <edit>/style.json "motion" (look, amount), which the motion skill
+    reads (motion.py look_for, motion_cfg). Unknown looks and amounts outside 0-1 are left out."""
+    sp = Path(folder) / "style.json"
+    st = load(sp) if sp.is_file() else {}
+    mo = st.get("motion") if isinstance(st.get("motion"), dict) else {}
+    if m.get("look") in MOTION_LOOKS:
+        mo["look"] = m["look"]
+    try:
+        if m.get("amount") is not None and 0 <= float(m["amount"]) <= 1:
+            mo["amount"] = float(m["amount"])
+    except (TypeError, ValueError):
+        pass
+    if mo:
+        st["motion"] = mo
+        sp.write_text(json.dumps(st, indent=1), encoding="utf-8")
 
 
 def set_edit_style(folder, sid):
@@ -6410,6 +6434,9 @@ def demo_story(tmp):
     assert [[v["kind"] for v in b["visuals"]] for b in r["beats"]] == [["Title card"], ["Logo"]], r
     assert r["beats"][0]["visuals"][0]["what"] == "Hi there" and r["skill"] == "my-style" and r["ok"] == [1], r
     assert story(tmp, {})["beats"] == [], "no beats.json: the page makes one beat per line"
+    set_edit_motion(f, {"look": "board", "amount": 0.5})
+    set_edit_motion(f, {"look": "nope", "amount": 7})
+    assert load(f / "style.json")["motion"] == {"look": "board", "amount": 0.5} and load(f / "style.json")["skill"] == "my-style"
 
 
 def demo():
