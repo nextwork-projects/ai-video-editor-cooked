@@ -2,6 +2,9 @@
 
 What changed for every user, newest first.
 
+## ai-editor 2.7.64, creator-teardown 2.7.64 (2026-11-28)
+- A sound's wave on the timeline scales with its volume: half volume, half height. Dragged to silence, the wave is gone. Before, it shrank on a gentle curve, so a quiet clip still looked loud, and a muted clip still showed a line.
+
 ## ai-editor 2.7.63, creator-teardown 2.7.63 (2026-11-28)
 - The Trial reels tab works on every edit. Before, it showed on edits with no trial reels plan but jumped straight back to Notes when clicked. Now it lists the trial reels you've made (Open), and + New trial reel makes one from this edit with all your edits kept. When Claude plans trial reels, the tab shows that plan as before.
 
