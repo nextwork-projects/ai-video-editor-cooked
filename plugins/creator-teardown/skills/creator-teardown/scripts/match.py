@@ -2,6 +2,8 @@
 """Does a rendered edit look like the creator it copies? The same measures on both sides.
 
     python3 run.py match.py <style dir> <render.mp4> [--json] [--keep DIR]
+    python3 run.py match.py rows <style dir>   every video's measures as JSON (ai-editor references.py reads them)
+    python3 run.py match.py measure <video>    one video's measures as JSON
     python3 run.py match.py demo        self-check (synthetic rows, no video)
 
 <style dir> is a teardown folder (creator-teardowns/<handle>/: style.json and video/<id>.mp4 with the
@@ -135,6 +137,9 @@ def video_row(vdir, vid, tdir, cache=True):
         "zoom_scale": med([max(z["scale"], 1 / z["scale"]) for z in zs]) if zs else None,
         "captions": cap.get("present"),
         "words_per_line": round(cap["words_per_caption"] / max(1, cap.get("lines") or 1), 1) if cap.get("present") else None,
+        "size_pct": cap.get("size_pct") if cap.get("present") else None,
+        "face_y_pct": (look.get("face") or {}).get("y_pct"),   # where the face sits, % down
+        "card_y_pct": med([100 * (g["box"][1] + g["box"][3] / 2) for g in gs if g.get("box")], 1),   # where cards go
         "weight": weight_of(cap.get("stem_ratio")) if cap.get("present") else None,
         "case": cap.get("case") if cap.get("present") else None,
         "color": cap.get("color") if cap.get("present") else None,
@@ -162,10 +167,10 @@ def video_row(vdir, vid, tdir, cache=True):
 
 def side(rows):
     """Per-video rows -> one value a feature (median, or the majority)."""
-    num = ("shots_per_min", "longest_hold_s", "zooms_per_min", "zoom_scale", "words_per_line", "weight", "y_pct",
+    num = ("shots_per_min", "longest_hold_s", "zooms_per_min", "zoom_scale", "words_per_line", "size_pct", "face_y_pct", "card_y_pct", "weight", "y_pct",
            "card_pct", "broll_pct", "safe_pct", "wpm", "luma", "sat", "sfx_per_min", "accent_pct", "accent_keyword_pct",
            "light_pct", "stack_pct", "big_ratio")
-    out = {k: med([r[k] for r in rows], 3 if k == "sat" else 2 if k == "zoom_scale" else 1) for k in num}
+    out = {k: med([r.get(k) for r in rows], 3 if k == "sat" else 2 if k == "zoom_scale" else 1) for k in num}
     for k in ("captions", "case", "color", "box", "highlight", "card_kind", "music", "cap_side", "light_face"):
         out[k] = mode(r[k] for r in rows)
     faces = [r["light_face"] for r in rows if r["light_face"] not in (None, "none")]
@@ -204,6 +209,7 @@ def rules(c, o):
         ("zoom_scale", "zoom size (x)", num("zoom_scale", 0.1, 0.06)),   # visual.py's punch scales step 0.2 past 1.6
         ("captions", "captions burned in", lambda: c["captions"] == o["captions"]),
         ("words_per_line", "caption words a line", num("words_per_line", 0, 1)),
+        ("size_pct", "caption size (% of height)", num("size_pct", 0.2, 0.5)),
         ("font", "caption font family", lambda: (c["font"] or "").lower() == (o["font"] or "").lower()),
         ("weight", "caption weight", num("weight", 0, 100)),
         ("case", "caption case", lambda: c["case"] == o["case"]),
@@ -309,7 +315,7 @@ def measure_render(render, work):
 
 def demo():
     row = {"shots_per_min": 9.0, "longest_hold_s": 6.0, "zooms_per_min": 4.0, "zoom_scale": 1.15, "captions": True,
-           "words_per_line": 3.0, "weight": 700, "case": "lower", "color": "#FFFFFF", "box": False, "y_pct": 65.0,
+           "words_per_line": 3.0, "size_pct": 4.0, "weight": 700, "case": "lower", "color": "#FFFFFF", "box": False, "y_pct": 65.0,
            "highlight": "none", "cap_side": "below", "accent_pct": 16, "accent_keyword_pct": 80,
            "light_pct": 11, "light_face": "serif", "stack_pct": 40, "big_ratio": 1.6, "card_pct": 40, "card_kind": "real screenshot", "kinds": {"real screenshot": 30.0},
            "broll_pct": 10, "title_open": True, "safe_pct": 98, "wpm": 180, "luma": 110.0, "sat": 0.25,
@@ -334,6 +340,18 @@ def main():
     a = sys.argv[1:]
     if a == ["demo"]:
         return demo()
+    if len(a) == 2 and a[0] == "measure":   # one video measured as a one-video teardown, as JSON (a reference reel)
+        work = Path(tempfile.mkdtemp(prefix="match-"))
+        try:
+            print(json.dumps(measure_render(Path(a[1]).resolve(), work), default=str))
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return
+    if len(a) == 2 and a[0] == "rows":   # each video's measures, for a reference library
+        sdir = Path(a[1]).resolve()
+        vids = sorted(p.stem for p in (sdir / "video").glob("*.mp4"))
+        print(json.dumps([video_row(sdir / "video", v, sdir / "transcripts") for v in vids], default=str))
+        return
     if len(a) < 2 or a[0].startswith("-"):
         print(__doc__)
         sys.exit(2)

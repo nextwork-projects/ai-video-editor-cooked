@@ -82,6 +82,25 @@ Do exactly that, with `status` lines on the page: `build_timeline.py`, `render.p
 puts `spans.prev.json` and `keep.prev.json` back, unless spans.json changed since the Apply; `round`
 refuses while stopped. Send and approve are refused while Claude has the changes.
 
+## Copy check (an edit with a recipe)
+
+After `edit.py stills`, `C="${CLAUDE_PLUGIN_ROOT}/lib/ai_editor/copycheck.py"`; `python3 "$C" check edits/<name>` scores each
+part (cut, captions, title, layout, visuals, sound) against the recipe's measured reference reels and writes
+`check.json` "copy", beside gate.py's "draft" (its line joins the gate's on the round; the review page shows the scores, the gaps in words and a reference still beside a draft still for
+each part). Exit 1: a part is under the bar. Then `python3 "$C" fix edits/<name>` writes the reference's values into
+`style.json`; run plan.py and `edit.py stills` again and check again, at most 2 rounds. A `cut:` line needs the cut skill;
+a gap with no setting (title at the open, safe zone) is yours to fix in the plan. Also Read `references.py compare
+edits/<name>` sheets. Say the scores in one line when you hand over the stills.
+
+A part can show "kept your rule: <rule>": the user's own taste (a live rule or a taste.json setting for this edit) beat
+the reference, so it cost no points and `fix` left it. Only a note that says "Replace my rule: <rule>" (the user pressed
+Closer to the reference and agreed) changes it: turn that rule off (`taste.py off <id>`) or narrow it, then fix.
+
+A note that starts with `[Captions]` (or Cut, Title, Layout, Visuals, Sound) is about that part only; "Closer to the
+reference" carries the gaps. Fix it in this edit, then make the style itself better: `python3
+"${CLAUDE_PLUGIN_ROOT}/lib/ai_editor/recipes.py" tune <recipe id> <part> <style.json key>=<value> --rule "<the note in
+your words>"` (the keys are `recipes.py` SETTINGS; the rule is a taste rule scoped to the recipe).
+
 ## After send or approve: learn from the notes
 
 Review notes flow into the user's taste (memory) and, when marked for everyone, to the maintainers.

@@ -9,6 +9,12 @@
     python3 recipes.py save "<name>" <base id> [part=<id> ...] [--root DIR]
                                   a mashup: the base recipe with each named part taken from another recipe
     python3 recipes.py use <edit> <id> [part=<id> ...] [--root DIR]   write <edit>/recipe.json (what the edit used)
+    python3 recipes.py from-teardown <creator-teardowns/NAME> "<name>" [--root DIR]
+                                  a style from reference videos: the teardown's measured style.json as each part's
+                                  settings, its videos as the recipe's reference reels (references.py, measured)
+    python3 recipes.py tune <id> <part> key=value ... [--rule "<words>"] [--root DIR]
+                                  feedback on one part improves the style: the settings go into the recipe
+                                  (custom/recipes/<id>/tune.json) and, with --rule, a taste rule scoped to it
     python3 recipes.py check [--root DIR]                     every library recipe is valid, rules.md at most 20 rules
     python3 recipes.py demo                                   self-check
 
@@ -22,7 +28,10 @@ Where recipes come from (DIR is the library, library.py):
        rules.md      at most 20 rules for this type only, one "- " bullet each. taste.py show --edit hands them over.
      A mashup saved on the page is one of these.
 parts: cut, captions, title, layout, visuals, sound. Each {"from": recipe id, "label": shown name, "skill": the skill
-that makes it, "preset": a cut preset}. A part whose "from" is not the recipe's own id came from another recipe:
+that makes it, "preset": a cut preset, "settings": {style.json key: value}} (SETTINGS lists the keys each part owns;
+a tree recipe's settings come from the matching creator-teardowns/own-<look>/style.json, a reference recipe's from its
+teardown). "More control" on the page sets one setting from another recipe or by hand (mix's settings=); use() writes
+the settings that differ from the base recipe, or all of a reference recipe's, into the edit's style.json. A part whose "from" is not the recipe's own id came from another recipe:
 run that part with its own skill or preset. checks: names of render checks the edit must pass (check.json).
 refs: reference reel ids in DIR/custom/references (references.py); a reference that lists this recipe or one of
 its types links itself. stills: real stills of past edits, the only files the page serves (still_file).
@@ -42,6 +51,40 @@ MAX_RULES = 20
 BOARD = re.compile(r"board|excalidraw", re.I)
 CHECKS = {"9:16": ["captions-in-safe-zone", "face-not-covered", "no-black-frames", "loudness"],
           "16:9": ["face-not-covered", "no-black-frames", "loudness", "text-readable"]}
+
+
+SETTINGS = {   # part -> [(style.json key, label)]: what "More control" opens, what copycheck fixes
+    "cut": [("pace.max_pause_s", "Longest pause (s)"), ("pace.median_shot_s", "Shot length (s)")],
+    "captions": [("captions.font_match", "Font"), ("captions.size_pct", "Size (% of height)"),
+                 ("captions.y_pct", "Height (% down)"), ("captions.weight", "Weight"), ("captions.case", "Case"),
+                 ("captions.color", "Colour"), ("captions.words_per_caption", "Words per caption"),
+                 ("captions.animation", "Animation")],
+    "title": [("hook.title_on_screen_pct", "Title at the open (% of videos)")],
+    "layout": [("face.framing", "Framing"), ("face.y_pct", "Face height (% down)")],
+    "visuals": [("graphics.per_min", "Cards a minute"), ("graphics.hold_s", "Card time on screen (s)"),
+                ("zoom.per_min", "Zooms a minute"), ("zoom.scale", "Zoom size (x)")],
+    "sound": [("sound.sfx_per_min", "Sound effects a minute"), ("sound.music.level_db", "Music level (dB)")],
+}
+
+
+def _get(d, key):
+    for k in key.split("."):
+        d = d.get(k) if isinstance(d, dict) else None
+    return d
+
+
+def _set(d, key, v):
+    *head, last = key.split(".")
+    for k in head:
+        if not isinstance(d.get(k), dict):
+            d[k] = {}
+        d = d[k]
+    d[last] = v
+
+
+def settings_from_style(style):
+    """{part: {key: value}} from a style.json (measured or written)."""
+    return {p: {k: _get(style, k) for k, _ in ks if _get(style, k) is not None} for p, ks in SETTINGS.items()}
 
 
 def slug(s):
@@ -143,11 +186,48 @@ def load_all(root=None):
         else:
             continue
         out[f.name] = {**r, "dir": str(f)}
+    t = (root / TREE).resolve().parent   # the tree's own repo keeps its skills beside it (docs/skill-tree.json, skills/)
+    skills = next((x for x in (t / "skills", t.parent / "skills") if x.is_dir()), t / "skills")
     for r in out.values():
+        if r["source"] == "tree":
+            st = _own_style(root, r)
+            for p, v in settings_from_style(st).items() if st else ():
+                r["parts"][p].setdefault("settings", v)
+            if not r.get("what"):
+                r["what"] = _skill_line(skills, r.get("skill"))
+        tune = _read(Path(r["dir"]) / "tune.json") if r.get("dir") else None
+        for p, v in (tune or {}).items():   # feedback on a part (tune): the style itself changed
+            if p in r.get("parts", {}) and isinstance(v, dict):
+                r["parts"][p]["settings"] = {**(r["parts"][p].get("settings") or {}), **v}
         r.setdefault("checks", list(CHECKS.get(r.get("aspect"), CHECKS["9:16"])))
         r.setdefault("refs", [])
         r.setdefault("types", [])
     return list(out.values())
+
+
+def _own_style(root, r):
+    """The user's own measured style for a tree recipe: creator-teardowns/own-<look>*/style.json."""
+    d = Path(root) / "creator-teardowns"
+    sk = re.sub(r"^[a-z0-9]+-", "", str(r.get("skill") or ""))   # a skill named <owner>-<look>: the look
+    for name in dict.fromkeys((r["id"], str(r.get("skill") or ""), sk, re.sub(r"-edit$", "", sk))):
+        for f in sorted(d.glob(f"own-{name}*/style.json")) if name and d.is_dir() else []:
+            st = _read(f)
+            if isinstance(st, dict):
+                return st
+    return None
+
+
+def _skill_line(skills, name):
+    """A one-line description from a skill's SKILL.md: its first sentence after "Format recipe (...).", up to 90 chars."""
+    try:
+        t = (Path(skills) / str(name) / "SKILL.md").read_text(encoding="utf-8") if name else ""
+    except OSError:
+        return ""
+    m = re.search(r"^description:\s*[>|]?-?\s*\n?((?:.+\n?)+?)(?:^\S+:|^---)", t, re.M)
+    d = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    d = re.sub(r"^Format recipe \([^)]*\)\.\s*", "", d)
+    d = re.split(r"(?<=[a-z0-9)])\. ", d)[0].rstrip(".")
+    return d if len(d) <= 90 else d[:88].rsplit(" ", 1)[0].rstrip(",;:") + "..."
 
 
 def get(root, rid):
@@ -165,7 +245,7 @@ def rules(r):
 def still_file(root, rid, n):
     """The n-th still a recipe names, only when it is an image on disk."""
     r = get(root, rid)
-    fs = r.get("stills") or [] if r else []
+    fs = (r.get("stills") or _used(_lib(root)).get(rid) or []) if r else []
     if not 0 <= n < len(fs):
         return None
     f = Path(fs[n]).expanduser()
@@ -183,7 +263,13 @@ def for_page(root=None):
     rs = load_all(root)
     if not rs:
         return None
+    root = _lib(root)
     urls = {r["id"]: _still_urls(r) for r in rs}
+    used = _used(root)
+    for r in rs:   # a recipe with no stills of its own shows the stills of the last edit made with it
+        if not urls[r["id"]] and used.get(r["id"]):
+            r["stills"] = used[r["id"]]
+            urls[r["id"]] = _still_urls(r)
     cards = []
     for r in rs:
         parts = {}
@@ -191,16 +277,32 @@ def for_page(root=None):
             pt = (r.get("parts") or {}).get(p) or {}
             src = pt.get("from") or r["id"]
             u = urls.get(src) or urls[r["id"]]
-            parts[p] = {"from": src, "label": pt.get("label") or r["label"], "still": u[i % len(u)] if u else None}
+            parts[p] = {"from": src, "label": pt.get("label") or r["label"], "still": u[i % len(u)] if u else None,
+                        "settings": pt.get("settings") or {}}
         cards.append({"id": r["id"], "label": r["label"], "what": r.get("what") or "", "aspect": r.get("aspect"),
                       "kind": r.get("format_label") if r.get("format_label") != r["label"] else "",
                       "stills": urls[r["id"]], "parts": parts, "mine": r["source"] == "library" and "parts" in (_read(Path(r["dir"]) / "recipe.json") or {}),
                       "default": bool(r.get("default"))})
-    return {"cards": cards, "parts": [{"id": p, "name": PART_NAMES[p]} for p in PARTS]}
+    return {"cards": cards, "recent": list(used)[:3],
+            "parts": [{"id": p, "name": PART_NAMES[p], "settings": [{"key": k, "label": lb} for k, lb in SETTINGS[p]]} for p in PARTS]}
 
 
-def mix(root, base, swaps):
-    """The base recipe with each part in swaps ({part: recipe id}) taken from that recipe. ValueError on a bad pick."""
+def _used(root):
+    """{recipe id: [stills of its newest edit]}, newest edit first (edits/*/recipe.json)."""
+    out = {}
+    eds = Path(root) / "edits"
+    fs = sorted(eds.glob("*/recipe.json"), key=lambda f: f.stat().st_mtime, reverse=True) if eds.is_dir() else []
+    for f in fs:
+        r = _read(f)
+        rid = (r or {}).get("id")
+        if rid and rid not in out:
+            out[rid] = [str(x) for x in sorted((f.parent / "stills").glob("*.png"))[:3]]
+    return out
+
+
+def mix(root, base, swaps, settings=None):
+    """The base recipe with each part in swaps ({part: recipe id}) taken from that recipe, and each setting in settings
+    ({part: {key: value or {"from": recipe id}}}) set by hand or from another recipe. ValueError on a bad pick."""
     rs = {r["id"]: r for r in load_all(root)}
     if base not in rs:
         raise ValueError("Pick a style.")
@@ -214,12 +316,28 @@ def mix(root, base, swaps):
             raise ValueError("That style is gone. Pick another.")
         out["parts"][p] = dict(rs[src]["parts"][p])
         out["checks"] = list(dict.fromkeys(out["checks"] + rs[src].get("checks", [])))
+    out["set"] = {}
+    for p, kv in (settings or {}).items():
+        keys = dict(SETTINGS.get(p) or [])
+        if p not in PARTS or not isinstance(kv, dict):
+            raise ValueError(f"There is no part called {p}.")
+        for k, v in kv.items():
+            if k not in keys:
+                raise ValueError(f"{PART_NAMES[p]} has no setting {k}.")
+            if isinstance(v, dict) and "from" in v:
+                if v["from"] not in rs:
+                    raise ValueError("That style is gone. Pick another.")
+                v = ((rs[v["from"]]["parts"].get(p) or {}).get("settings") or {}).get(k)
+            if v in (None, ""):
+                continue
+            out["parts"][p].setdefault("settings", {})[k] = v
+            out["set"].setdefault(p, {})[k] = v
     out["base"] = base
     out["swaps"] = {p: s for p, s in (swaps or {}).items() if s not in (None, "", base)}
     return out
 
 
-def save(root, name, base, swaps):
+def save(root, name, base, swaps, settings=None):
     """A mashup saved as a new library recipe. Returns it. ValueError when the name is empty or taken."""
     root = _lib(root)
     rid = slug(name)
@@ -227,11 +345,12 @@ def save(root, name, base, swaps):
         raise ValueError("Give it a name.")
     if get(root, rid):
         raise ValueError("A style with that name already exists.")
-    r = mix(root, base, swaps)
+    r = mix(root, base, swaps, settings)
     d = user_dir(root) / rid
     d.mkdir(parents=True)
     keep = {k: r[k] for k in ("aspect", "types", "skill", "stills", "parts", "refs", "checks") if k in r}
-    what = ", ".join(f"{PART_NAMES[p].lower()} from {r['parts'][p]['label']}" for p in r["swaps"])
+    what = ", ".join([f"{PART_NAMES[p].lower()} from {r['parts'][p]['label']}" for p in r["swaps"]]
+                     + [f"your own {PART_NAMES[p].lower()} settings" for p in r["set"] if p not in r["swaps"]])
     rec = {"id": rid, "label": str(name).strip()[:60], "what": f"{r['label']} with {what}" if what else r.get("what", ""),
            "mashup_of": base, **keep}
     (d / "recipe.json").write_text(json.dumps(rec, indent=1), encoding="utf-8")
@@ -241,13 +360,88 @@ def save(root, name, base, swaps):
     return get(root, rid)
 
 
-def use(root, edit, rid, swaps=None):
-    """<edit>/recipe.json: the recipe the edit used (swaps applied), so taste, review and Claude read one file."""
-    r = mix(root, rid, swaps)
+def use(root, edit, rid, swaps=None, settings=None):
+    """<edit>/recipe.json: the recipe the edit used (swaps and settings applied), so taste, review and Claude read one
+    file. The settings that differ from the base (swapped parts, set by hand), or every setting of a recipe made from
+    reference videos, go into <edit>/style.json, which plan.py reads."""
+    r = mix(root, rid, swaps, settings)
     r.pop("dir", None)
     Path(edit).mkdir(parents=True, exist_ok=True)
     (Path(edit) / "recipe.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
+    apply = {}
+    for p, pt in r["parts"].items():
+        if r.get("teardown") or p in r["swaps"]:
+            apply.update(pt.get("settings") or {})
+        apply.update((r["set"].get(p) or {}))
+    if apply:
+        sp = Path(edit) / "style.json"
+        st = _read(sp) or {}
+        for k, v in apply.items():
+            _set(st, k, v)
+        sp.write_text(json.dumps(st, indent=1), encoding="utf-8")
     return r
+
+
+def from_teardown(root, tdir, name, refs=None):
+    """A recipe made from reference videos: the teardown's measured style.json is each part's settings; its videos
+    are the reference reels (references.from_teardown, measured). Returns the recipe."""
+    import references
+    root, tdir = _lib(root), Path(tdir)
+    st = _read(tdir / "style.json")
+    if not isinstance(st, dict):
+        raise ValueError(f"no style.json in {tdir}: run the teardown first")
+    rid = slug(name)
+    if not rid:
+        raise ValueError("Give it a name.")
+    if get(root, rid):
+        raise ValueError("A style with that name already exists.")
+    aspect = st.get("aspect") or "9:16"
+    sets = settings_from_style(st)
+    label = str(name).strip()[:60]
+    rec = {"id": rid, "label": label, "what": str(st.get("format") or "Measured from your reference videos")[:90],
+           "aspect": aspect, "types": _types(aspect, st.get("format") or ""), "skill": None, "teardown": str(tdir),
+           "style": str(tdir / "style.json"), "parts": {p: {"from": rid, "label": label, "settings": sets[p]} for p in PARTS},
+           "checks": list(CHECKS.get(aspect, CHECKS["9:16"]))}
+    d = user_dir(root) / rid
+    d.mkdir(parents=True)
+    (d / "recipe.json").write_text(json.dumps(rec, indent=1), encoding="utf-8")
+    (d / "rules.md").write_text(f"# {label}\n\nRules for this style only. At most {MAX_RULES}.\n\n", encoding="utf-8")
+    try:
+        ids = references.from_teardown(root, tdir, [rid], rows=refs)
+    except Exception:
+        import shutil
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+    rec["refs"] = ids
+    frames = [sorted((references.ref_dir(root) / i / "frames").glob("*.jpg")) for i in ids[:3]]
+    rec["stills"] = [str(f[len(f) // 2]) for f in frames if f]   # the middle of each reference reel
+    (d / "recipe.json").write_text(json.dumps(rec, indent=1), encoding="utf-8")
+    return get(root, rid)
+
+
+def tune(root, rid, part, values, rule=None):
+    """Feedback on one part improves the style: values ({key: value}) into custom/recipes/<id>/tune.json, and with
+    rule, a taste rule scoped to this recipe (one rule a setting). Returns the recipe."""
+    root = _lib(root)
+    r = get(root, rid)
+    if not r:
+        raise ValueError(f"no recipe {rid}")
+    keys = dict(SETTINGS.get(part) or [])
+    bad = [k for k in values if k not in keys]
+    if part not in PARTS or bad:
+        raise ValueError(f"{part} has no setting {', '.join(bad)}" if bad else f"There is no part called {part}.")
+    d = user_dir(root) / rid
+    d.mkdir(parents=True, exist_ok=True)
+    t = _read(d / "tune.json") or {}
+    t.setdefault(part, {}).update(values)
+    (d / "tune.json").write_text(json.dumps(t, indent=1), encoding="utf-8")
+    if rule:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from ai_editor import taste
+        for k, v in values.items():
+            taste.add({"cut": "Cut", "captions": "Captions", "title": "Captions", "sound": "Sound"}.get(part, "Visuals"),
+                      rule, k, v, scope=f"recipe:{rid}")
+    return get(root, rid)
 
 
 def of_edit(edit):
@@ -380,6 +574,54 @@ def demo():
         ed = r / "edits" / "a"
         use(r, ed, "just-talking", {"sound": "cards"})
         assert of_edit(ed)["parts"]["sound"]["from"] == "cards" and of_edit(ed)["id"] == "just-talking" and of_edit(r) is None
+        # settings: a tree recipe's parts carry the user's own measured style (creator-teardowns/own-<look>)
+        own = r / "creator-teardowns" / "own-just-talking"
+        own.mkdir(parents=True)
+        (own / "style.json").write_text(json.dumps({"captions": {"size_pct": 3.6, "y_pct": 73.3, "font_match": "TikTok Sans"},
+                                                    "zoom": {"per_min": 4}}), encoding="utf-8")
+        j = get(r, "just-talking")
+        assert j["parts"]["captions"]["settings"] == {"captions.size_pct": 3.6, "captions.y_pct": 73.3, "captions.font_match": "TikTok Sans"}
+        assert j["parts"]["visuals"]["settings"] == {"zoom.per_min": 4}
+        # a description line from the tree repo's skill when the tree has none
+        sk = r / "skills" / "rec-skill"
+        sk.mkdir(parents=True)
+        (sk / "SKILL.md").write_text("---\nname: rec-skill\ndescription: >\n  Format recipe (fixes cut, look and visuals in one pick).\n"
+                                     "  Edits a take into a quick verdict reel. Uses paper cards.\nlicense: MIT\n---\n", encoding="utf-8")
+        assert get(r, "rec")["what"] == "Edits a take into a quick verdict reel", get(r, "rec")["what"]
+        # More control: one setting by hand, one from another recipe; use() writes them into the edit's style.json
+        e2 = r / "edits" / "b"
+        e2.mkdir(parents=True)
+        (e2 / "style.json").write_text(json.dumps({"captions": {"size_pct": 5, "color": "#FFFFFF"}}), encoding="utf-8")
+        m = use(r, e2, "rec", {}, {"captions": {"captions.size_pct": 3.1, "captions.y_pct": {"from": "just-talking"}}})
+        st = json.loads((e2 / "style.json").read_text(encoding="utf-8"))
+        assert st["captions"] == {"size_pct": 3.1, "color": "#FFFFFF", "y_pct": 73.3} and m["set"]["captions"]["captions.y_pct"] == 73.3, st
+        for bad in ({"captions": {"hair": 1}}, {"captions": {"captions.y_pct": {"from": "gone"}}}):
+            try:
+                mix(r, "rec", {}, bad)
+                raise AssertionError(bad)
+            except ValueError:
+                pass
+        # feedback on a part tunes the recipe itself
+        assert tune(r, "just-talking", "captions", {"captions.size_pct": 3.3})["parts"]["captions"]["settings"]["captions.size_pct"] == 3.3
+        # the last used styles come first, with the stills of their newest edit
+        (ed / "stills").mkdir()
+        (ed / "stills" / "01.png").write_bytes(b"x")
+        pg = for_page(r)
+        assert pg["recent"][0] in ("just-talking", "rec") and "just-talking" in pg["recent"]
+        assert pg["parts"][1]["settings"][0] == {"key": "captions.font_match", "label": "Font"}
+        # a style from reference videos: the teardown's measured style.json, its videos as measured reference reels
+        td_ = r / "creator-teardowns" / "someone"
+        (td_ / "video").mkdir(parents=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=180x320:rate=30", "-t", "2",
+                        "-pix_fmt", "yuv420p", str(td_ / "video" / "v1.mp4")], check=True)
+        (td_ / "style.json").write_text(json.dumps({"aspect": "9:16", "format": "talking-head reels, one-word captions",
+                                                    "captions": {"size_pct": 3.1, "words_per_caption": 1}}), encoding="utf-8")
+        fr = from_teardown(r, td_, "Like someone", refs=[{"id": "v1", "size_pct": 3.1}])
+        assert fr["id"] == "like-someone" and fr["refs"] == ["someone-v1"] and fr["what"] == "talking-head reels, one-word captions"
+        assert fr["parts"]["captions"]["settings"] == {"captions.size_pct": 3.1, "captions.words_per_caption": 1} and fr["stills"]
+        e3 = r / "edits" / "c"
+        use(r, e3, "like-someone")
+        assert json.loads((e3 / "style.json").read_text(encoding="utf-8"))["captions"]["words_per_caption"] == 1
         # auto: a tall take with no request is the tall default; a long wide take asks (at most 3); the request wins
         assert auto(r, "9:16")["pick"] == "just-talking"
         assert auto(r, "16:9", 60)["pick"] == "talking-head"
@@ -390,11 +632,18 @@ def demo():
     print("recipes demo ok")
 
 
+def _val(v):
+    try:
+        return json.loads(v)
+    except ValueError:
+        return v
+
+
 def main():
     a = sys.argv[1:]
     flag = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
     root = _lib(flag("--root"))
-    pos = [x for i, x in enumerate(a) if not x.startswith("--") and (i == 0 or a[i - 1] not in ("--root", "--request"))]
+    pos = [x for i, x in enumerate(a) if not x.startswith("--") and (i == 0 or a[i - 1] not in ("--root", "--request", "--rule"))]
     swaps = dict(x.split("=", 1) for x in pos if "=" in x)
     pos = [x for x in pos if "=" not in x]
     cmd = pos[0] if pos else ""
@@ -421,6 +670,18 @@ def main():
     elif cmd == "use" and len(pos) == 3:
         r = use(root, pos[1], pos[2], swaps)
         print(f"{Path(pos[1]) / 'recipe.json'}: {r['label']}" + "".join(f", {p} from {s}" for p, s in r["swaps"].items()))
+    elif cmd == "from-teardown" and len(pos) == 3:
+        try:
+            r = from_teardown(root, pos[1], pos[2])
+        except ValueError as e:
+            sys.exit(str(e))
+        print(f"saved {r['id']} with {len(r['refs'])} reference reels -> {r['dir']}")
+    elif cmd == "tune" and len(pos) == 3 and swaps:
+        try:
+            r = tune(root, pos[1], pos[2], {k: _val(v) for k, v in swaps.items()}, flag("--rule"))
+        except ValueError as e:
+            sys.exit(str(e))
+        print(f"{r['label']}: {pos[2]} " + ", ".join(f"{k} = {v}" for k, v in swaps.items()))
     elif cmd == "check":
         bad = check(root)
         print("\n".join(bad) or "recipes ok")

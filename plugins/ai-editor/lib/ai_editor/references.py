@@ -5,6 +5,10 @@
                               [--link <url>] [--id <name>] [--root DIR]
                               a reel into DIR/custom/references/<id>/: the video, frames/ (2 a second) and
                               sheet.jpg (those frames as one contact sheet)
+    python3 references.py from-teardown <creator-teardowns/NAME> --recipe <id or type> [--recipe ...] [--root DIR]
+                              every video a teardown downloaded becomes a reference, with its measures
+                              (measured.json: creator-teardown match.py's row: captions, cut, zooms, cards, sound)
+    python3 references.py measure <id> [--root DIR]   measure one reference's video (match.py, a minute or two)
     python3 references.py list [--recipe <id>] [--root DIR]   every reference, or the ones a recipe links
     python3 references.py compare <edit> [--ref <id>] [--root DIR]
                               <edit>/stills/vs-<ref>.jpg: the draft's stills on top, the reference's stills under
@@ -12,7 +16,8 @@
                               recipe (<edit>/recipe.json). Prints each file it wrote.
     python3 references.py demo                                self-check
 
-A folder: reference.json {id, link, video, copy, recipes: [recipe ids or types], added}, the video, frames/, sheet.jpg.
+A folder: reference.json {id, link, video, copy, recipes: [recipe ids or types], added}, the video, frames/, sheet.jpg,
+and measured.json once measured (copycheck.py compares a draft's plan with it).
 A recipe's references: the ones whose "recipes" name its id, its mashup base or one of its types (reel, youtube,
 board, demo), plus the ids in its own "refs". The style edit's stills round reads the compare sheet before the user
 sees the stills (style-edit SKILL.md). Needs ffmpeg. Stdlib only.
@@ -29,6 +34,7 @@ import recipes  # noqa: E402
 
 FPS = 2
 COLS = 8
+SHEET = 48   # stills on a contact sheet at most
 H = 480   # height of each still on a compare sheet
 
 
@@ -79,9 +85,12 @@ def add(root, video, copy, recipe_ids, link="", rid=None):
         _run(["ffmpeg", "-v", "error", "-y", "-i", str(dst), "-vf", f"fps={FPS},scale=-2:{H}", "-q:v", "4",
               str(d / "frames" / "%04d.jpg")])
         n = len(list((d / "frames").glob("*.jpg")))
-        rows = max(1, -(-n // COLS))
+        step = max(1, -(-n // SHEET))   # a long video: every step-th frame, so the sheet stays one readable image
+        k = -(-n // step)
+        rows = max(1, -(-k // COLS))
         _run(["ffmpeg", "-v", "error", "-y", "-framerate", "1", "-i", str(d / "frames" / "%04d.jpg"), "-vf",
-              f"scale=-2:240,tile={COLS}x{rows}:padding=4:color=black", "-frames:v", "1", str(d / "sheet.jpg")])
+              f"select='not(mod(n\\,{step}))',scale=-2:240,tile={COLS}x{rows}:padding=4:color=black", "-frames:v", "1",
+              str(d / "sheet.jpg")])
     except Exception:
         shutil.rmtree(d, ignore_errors=True)
         raise
@@ -89,6 +98,50 @@ def add(root, video, copy, recipe_ids, link="", rid=None):
          "added": datetime.date.today().isoformat()}
     (d / "reference.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
     return r
+
+
+MATCH = Path(__file__).resolve().parents[3] / "creator-teardown" / "skills" / "creator-teardown" / "scripts"
+
+
+def _match(*args):
+    """creator-teardown's match.py with the editor's venv (numpy), as JSON."""
+    p = subprocess.run([sys.executable, str(MATCH / "run.py"), "match.py", *map(str, args)], capture_output=True, text=True,
+                       cwd=MATCH)
+    if p.returncode:
+        raise RuntimeError((p.stderr or p.stdout).strip()[-600:] or "match.py failed")
+    return json.loads(p.stdout.strip().splitlines()[-1])
+
+
+def measure(root, rid):
+    """measured.json for one reference: its video measured the way a teardown measures. Returns the row."""
+    r = next((x for x in all_refs(root) if x["id"] == rid), None)
+    if not r:
+        raise ValueError(f"no reference {rid}")
+    row = _match("measure", Path(r["dir"]) / r["video"])
+    (Path(r["dir"]) / "measured.json").write_text(json.dumps(row, indent=1), encoding="utf-8")
+    return row
+
+
+def from_teardown(root, tdir, recipe_ids, rows=None):
+    """Every video of a teardown as a reference reel with its measures. Returns the reference ids (new or kept)."""
+    tdir = Path(tdir)
+    if rows is None:
+        rows = _match("rows", tdir)
+    meta = {}
+    try:
+        meta = {v.get("id"): v for v in json.loads((tdir / "videos.json").read_text(encoding="utf-8")).get("videos") or []}
+    except (OSError, ValueError, AttributeError):
+        pass
+    out = []
+    for row in rows:
+        vid = row.get("id")
+        rid = recipes.slug(f"{tdir.name}-{vid}")
+        if not (ref_dir(root) / rid).exists():
+            add(root, tdir / "video" / f"{vid}.mp4", f"measured from {tdir.name}", recipe_ids,
+                (meta.get(vid) or {}).get("url") or "", rid)
+        (ref_dir(root) / rid / "measured.json").write_text(json.dumps(row, indent=1, default=str), encoding="utf-8")
+        out.append(rid)
+    return out
 
 
 def _draft_stills(edit, n):
@@ -163,6 +216,15 @@ def demo():
         out = compare(root, ed, all_refs(root)[0], n=4)
         w, h = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                                "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.strip().split(",")
+        # a teardown's videos come in with their measures (rows passed in: match.py needs the editor's venv)
+        td_ = root / "creator-teardowns" / "someone"
+        (td_ / "video").mkdir(parents=True)
+        shutil.copy2(v, td_ / "video" / "abc.mp4")
+        (td_ / "videos.json").write_text(json.dumps({"videos": [{"id": "abc", "url": "https://example.com/v/abc"}]}), encoding="utf-8")
+        ids = from_teardown(root, td_, ["my-style"], rows=[{"id": "abc", "size_pct": 3.1, "captions": True}])
+        m = json.loads((ref_dir(root) / "someone-abc" / "measured.json").read_text(encoding="utf-8"))
+        assert ids == ["someone-abc"] and m["size_pct"] == 3.1 and all_refs(root)[1]["link"] == "https://example.com/v/abc"
+        assert from_teardown(root, td_, ["my-style"], rows=[{"id": "abc", "size_pct": 3.2}]) == ids   # again: kept, re-measured
         assert out.name == "vs-reel.jpg" and int(h) == 2 * H and int(w) == 4 * (H * 9 // 16), (w, h)
     print("references demo ok")
 
@@ -181,6 +243,12 @@ def main():
         if cmd == "add" and len(pos) == 2:
             r = add(root, pos[1], flag("--copy") or "", many("--recipe"), flag("--link") or "", flag("--id"))
             print(f"added {r['id']} -> {ref_dir(root) / r['id']}")
+        elif cmd == "from-teardown" and len(pos) == 2:
+            for i in from_teardown(root, pos[1], many("--recipe")):
+                print(f"{i} -> {ref_dir(root) / i}")
+        elif cmd == "measure" and len(pos) == 2:
+            row = measure(root, pos[1])
+            print(json.dumps({k: v for k, v in row.items() if v is not None}))
         elif cmd == "list":
             rec = recipes.get(root, flag("--recipe")) if flag("--recipe") else None
             for r in for_recipe(root, rec) if rec else all_refs(root):

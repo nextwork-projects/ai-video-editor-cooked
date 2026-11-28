@@ -147,8 +147,7 @@ python3 "$S/edit.py" stills edits/<name>
 The first run installs the renderer (a few minutes, once; say so first). Writes one still per beat and `stills/sheet.png`
 (beat, time, card kind). Review it yourself; open a single still only to zoom in. Fix before rendering: a box on the face,
 a zoom cutting the head, the wrong part of a capture, text too small for a phone, a default AI look (`stills-critic` can
-check). With `recipe.json`: `lib/ai_editor/references.py compare edits/<name>`, Read each draft-over-reference sheet and
-fix what differs. Then step 6 and render; the user's notes come on the rendered edit. Moving cards by hand only when the user asks: `references/render.md` "The live preview".
+check). With `recipe.json`: the copy check, `references/review.md` "Copy check", before the stills reach the user. Then step 6 and render; the user's notes come on the rendered edit. Moving cards by hand only when the user asks: `references/render.md` "The live preview".
 
 ## 6. Where to render
 
