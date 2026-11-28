@@ -11,6 +11,7 @@ What changed for every user, newest first.
 - Fewer buttons: the Cut panel keeps Review, Cut & review, Keep per mistake, the pause setting, Remove filler words, and Undo and Save at the bottom. The Script no longer repeats them.
 - New Storyboard tool: one card per beat with a still from the video, the line, the visual planned on it and the style in use. Approve a beat or comment on it (a note at that beat). Claude sees the beats you approved.
 - Properties only shows while something is picked, so one tool card is open at a time.
+- Claude checks every draft before it reaches you. Seven checks run on the rendered video: text and pictures inside the safe zone, nothing over your face, no black, flashing or frozen frames, one clean audio track as long as the video with no clipping, no picture shown twice, captions at your size, and your saved settings (zooms a minute, zoom kind, pause length). A draft that fails one is fixed and rendered again before you see it. Under each draft the page says "7 of 7 checks passed", or which check Claude skipped and why.
 
 ## ai-editor 2.7.64, creator-teardown 2.7.64 (2026-11-28)
 - Pick a style is one page of style cards, each with a real still from a past edit. One pick sets the cut, captions, title, layout, visuals and sound. Before, a skill tree asked four steps (format, cut, look, visuals) and showed skill names.

@@ -1888,6 +1888,11 @@ function noteHtml(c){
   return `<div class="note${old?' old':''}${ed?' editing':''}${done?' done':''}${wont?' wont':''}" data-t="${t}" data-old="${old?1:0}"${why?` title="${esc(why)}"`:''}><div class="bub">${said?'':thumb}<div class="nb"><div class="nh">${done?`<span class="okt" aria-label="done">${TICK}</span>`:''}<span class="tchip num">${tm}</span>${said?lead:quote}</div>
     ${body}${rep}${keep}${notes.map(x=>`<span class="nmeta">${x}</span>`).join('')}${acts.length&&!ed?`<div class="acts">${acts.join('')}</div>`:''}</div></div></div>`;
 }
+// gate.py's checks on this draft (review.py draft_gate -> the round's or the version's "checks"): one quiet line, a line per skip
+function checksHtml(vr){
+  const v=alt?(vr.alts||[]).find(x=>x.name===alt):null,c=alt?v&&v.checks:vr.checks;if(!c)return '';
+  return `<p class="since checks">${[c.line.split('; skipped')[0],...(c.skipped||[]).map(x=>`Skipped ${x.name.replace('_',' ')}: ${x.why}`)].map(esc).join('<br>')}</p>`;
+}
 // the rules this draft used (review.py round_data -> /data rules): one quiet line, the list under it, each with Turn off
 let rulesOpen=false;
 function rulesUsedHtml(){
@@ -2069,6 +2074,7 @@ function renderList(){
   if(!mine.length&&!prev.length&&!(S.raw&&isCur())&&!(isCur()&&(makingEdit()||p==='approve')))h+=isCur()?'<div class="empty"><b>Your feedback</b>Pause where something is off and type what to change below. Each note is pinned to that moment. Claude sees nothing until you press Submit feedback to Claude.</div>':'<p class="empty2">No notes on this draft.</p>';
   if(!mine.length&&prev.length&&isCur()&&!p)h+=`<p class="empty2">No notes on ${dn(viewRound())} yet. Pause where something is off and leave a note.</p>`;
   if(isCur()&&S.made&&S.stage==='edit'&&!S.stills&&view.stage==='edit')h+=`<p class="since made">${esc(S.made)}</p>`;
+  h+=checksHtml(vr);
   h+=rulesUsedHtml()+recipeHtml();
   if(isCur())h+=workHtml();
   const queued=isCur()?S.comments.filter(c=>c.queued&&c.stage===S.stage&&onAlt(c)).sort((a,b)=>a.t-b.t):[];

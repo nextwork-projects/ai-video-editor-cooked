@@ -2711,7 +2711,7 @@ def log_round(d):
     rs = [r for r in d.setdefault("rounds", []) if (r["stage"], r["round"]) != (d["stage"], d["round"])]
     old = next((r for r in d["rounds"] if (r["stage"], r["round"]) == (d["stage"], d["round"])), {})
     d["rounds"] = rs + [{**{k: d.get(k) for k in ("stage", "round", "video", "note", "label", "alts", "data", "stills",
-                                                       "snap", "src", "changed", "back_to")},
+                                                       "snap", "src", "changed", "back_to", "checks")},
                          "at": old.get("at") or now()}]
 
 
@@ -4440,6 +4440,7 @@ def cmd_start(a, folder):
     raw = getattr(a, "raw", False)
     if d.get("raw") and not raw:   # the cut after the raw clip: round 1, with the notes left on the raw clip
         return cmd_round(a, folder)
+    checks = None if raw else draft_gate(folder, a.video, a.stage, getattr(a, "stills", False), a, plan=a.plan)
     d.update(folder=str(folder), stage=a.stage, round=0 if raw else d.get("round", 0) + 1 if d.get("stage") == a.stage else 1,
              video=str(Path(a.video).resolve()), note=a.note or "", sent=False, alts=[],
              transcript=str(Path(a.transcript).resolve()) if a.transcript else None,
@@ -4456,7 +4457,7 @@ def cmd_start(a, folder):
     d["video"] = d["video"] if raw else keep(folder, a.video, d["stage"], d["round"])
     d.pop("base_video", None)
     d.update(src=None if raw else str(Path(a.video).resolve()), snap=None if raw else snapshot(folder, d["stage"], d["round"]),
-             changed=list(getattr(a, "changed", None) or []), back_to=None)
+             changed=list(getattr(a, "changed", None) or []), back_to=None, checks=checks)
     d["data"] = round_data(folder, d["video"], d["stage"], d["round"], d["plan"])
     log_round(d)
     save(rj, d)
@@ -4573,6 +4574,14 @@ def cmd_round(a, folder):
                 d["scene_from"] = frm   # the next round: Claude's changes made on this one stay listed and undoable there
     elif not a.video:
         sys.exit("round takes --video <the new render>, or --scene when the notes were answered in scene.json")
+    checks = draft_gate(folder, None if getattr(a, "scene", False) else a.video, a.stage or d0["stage"],
+                        getattr(a, "stills", False), a, scene=getattr(a, "scene", False), plan=a.plan)
+    check0 = check
+
+    def check(d):
+        if check0:
+            check0(d)
+        d["checks"] = checks
     d = open_round(folder, a.video, a.stage, a.transcript, a.plan, a.note, getattr(a, "stills", False), a.name, changed, check=check,
                    alts=alts)
     still = [str(c["id"]) for c in d["comments"]
@@ -4826,6 +4835,34 @@ def timings(folder):
 EDIT_PY = Path(__file__).resolve().parents[2] / "skills" / "style-edit" / "scripts" / "edit.py"
 
 
+def draft_gate(folder, video, stage, stills, a, scene=False, plan=None, items=True):
+    """An edit draft (not the cut, not the stills) passes gate.py's seven checks (style-edit/scripts/gate.py) before the
+    page shows it: SystemExit REFUSED, nothing changed, when one fails that --skip-check NAME --why "..." did not skip.
+    Returns what the round keeps, {"line", "skipped"}; None when the gate does not apply (another stage, the stills, a
+    folder with no plan.json or scene.json: a product video)."""
+    if stage != "edit" or stills or not ((folder / "plan.json").is_file() or (folder / "scene.json").is_file()):
+        return None
+    names, whys = list(getattr(a, "skip_check", None) or []), list(getattr(a, "why", None) or [])
+    if len(names) != len(whys) or any(not w.strip() for w in whys):
+        sys.exit('REFUSED: every --skip-check NAME needs its own --why "<reason>", in the same order')
+    sys.path.insert(0, str(EDIT_PY.parent))
+    import gate
+    pf = Path(plan).name if plan and Path(plan).resolve().parent == folder.resolve() else "plan.json"
+    try:
+        doc = gate.run(folder, video, pf, dict(zip(names, whys)), scene=scene, items=items)
+    except ValueError as e:
+        sys.exit(f"REFUSED: {e}")
+    if doc["failed"]:
+        gate.print_doc(doc)
+        q = lambda x: shlex.quote(str(x))  # noqa: E731
+        sys.exit(f"REFUSED: {doc['line']}. Fix each failure above, render again and run this command again (the stills of "
+                 f"each failure are in {q(folder / 'check')}). A check that is wrong for this video: run this command again "
+                 f"with --skip-check <name> --why \"<reason>\" (the page shows it). Recheck alone: "
+                 f"python3 {q(EDIT_PY.parent / 'gate.py')} run {q(folder)}" + (f" --video {q(video)}" if video else " --scene"))
+    print(doc["line"])
+    return {"line": doc["line"], "skipped": doc["skipped"]}
+
+
 def alive(pid):
     if os.name == "nt":
         r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
@@ -4980,9 +5017,13 @@ def cmd_status(a, folder):
 
 def cmd_alt(a, folder):
     """Add (or replace) another video in this round: the other aspect, another clip."""
+    d0 = load(folder / "review.json")
+    plan = getattr(a, "plan", None)
+    checks = draft_gate(folder, a.video, d0["stage"], d0.get("stills"), a, plan=plan, items=bool(plan))
+
     def f(d):
         d["alts"] = [x for x in d.get("alts") or [] if x["name"] != a.name] + [
-            {"name": a.name, "video": keep(folder, a.video, d["stage"], d["round"], a.name),
+            {"name": a.name, "video": keep(folder, a.video, d["stage"], d["round"], a.name), "checks": checks,
              "transcript": str(Path(a.transcript).resolve()) if a.transcript else None,
              **({"trial": True} if getattr(a, "trial", False) else {})}]
         log_round(d)
@@ -6644,7 +6685,12 @@ def demo():
     pl = tmp / "plan.json"
     pl.write_text(json.dumps({"cards": [{"src": "images/a.png", "start": 3.5, "end": 5.5, "trigger_word": "later"}]}), encoding="utf-8")
     folder = tmp / "edits" / "demo"
-    ns = argparse.Namespace
+    sys.path.insert(0, str(EDIT_PY.parent))
+    import gate
+    # the generated clip is no real draft (a test pattern, no speech, cards made up): its edit rounds skip every check
+    # of gate.py, saying so; the gate itself is tested below (gb) and in gate.py demo
+    skip_all = {"skip_check": list(gate.CHECKS), "why": ["the demo's generated clip"] * len(gate.CHECKS)}
+    ns = lambda **k: argparse.Namespace(**{**skip_all, **k})  # noqa: E731
     cmd_start(ns(video=str(vid), stage="cut", transcript=str(tr), plan=None, note=None, name=None), folder)
     assert str(folder.resolve()) in load(tmp / "home" / "library.json")["edits"], "start lists the edit in the library"
     end = tmp / "end.jpg"   # the playhead on the last frame: -ss there writes nothing, so grab seeks from the end
@@ -7960,7 +8006,23 @@ def demo():
     (gb / "a.png").write_text("old", encoding="utf-8")
     shutil.copy(vid, gb / "render.mp4")
     with contextlib.redirect_stdout(io.StringIO()):
+        try:   # the gate: a draft that fails a check is refused before review.json exists
+            cmd_start(argparse.Namespace(video=str(gb / "render.mp4"), stage="edit", transcript=None, plan=str(gb / "plan.json"),
+                                         note=None, name=None), gb)
+            raise AssertionError("a draft that fails gate.py must be refused")
+        except SystemExit as e:
+            assert "REFUSED" in str(e.code) and not (gb / "review.json").exists(), e.code
+        try:
+            cmd_start(ns(video=str(gb / "render.mp4"), stage="edit", transcript=None, plan=None, note=None, name=None,
+                         skip_check=["audio"], why=[]), gb)
+            raise AssertionError("a skip with no --why must be refused")
+        except SystemExit as e:
+            assert "--why" in str(e.code), e.code
         cmd_start(ns(video=str(gb / "render.mp4"), stage="edit", transcript=None, plan=str(gb / "plan.json"), note=None, name=None), gb)
+    ck = load(gb / "review.json")["rounds"][-1]["checks"]
+    assert "failed" not in ck["line"] and "skipped" in ck["line"], ck
+    assert {x["why"] for x in ck["skipped"]} == {"the demo's generated clip"}, ck
+    with contextlib.redirect_stdout(io.StringIO()):
         (gb / "plan.json").write_text(json.dumps(B), encoding="utf-8")
         (gb / "overrides.json").write_text(json.dumps({"zooms": "none here"}), encoding="utf-8")   # a "no zoom here" fix
         cmd_round(ns(video=str(gb / "render.mp4"), stage=None, transcript=None, plan=None, note=None, name=None,
@@ -8045,6 +8107,9 @@ def main():
     s.add_argument("--note")
     s.add_argument("--raw", action="store_true", help="round 0: the raw clip, shown while the cut is made")
     s.add_argument("--stills", action="store_true", help="the stills before the render (edit.py storyboard): approve renders")
+    s.add_argument("--skip-check", action="append", metavar="NAME", help="an edit draft: post it although this check of "
+                   "gate.py fails (repeat); each needs a --why")
+    s.add_argument("--why", action="append", metavar="REASON", help="why that check is skipped (shown on the page)")
     s = sp.add_parser("serve")
     s.add_argument("--port", type=int, default=0)
     s.add_argument("--no-open", action="store_true", help="do not open the browser (tests, headless checks)")
@@ -8062,6 +8127,9 @@ def main():
     s.add_argument("--name")
     s.add_argument("--changed", action="append", metavar="TEXT",
                    help='anything changed beyond the notes, one line each: "Captions one size smaller" (repeat)')
+    s.add_argument("--skip-check", action="append", metavar="NAME", help="an edit draft: post it although this check of "
+                   "gate.py fails (repeat); each needs a --why")
+    s.add_argument("--why", action="append", metavar="REASON", help="why that check is skipped (shown on the page)")
     s = sp.add_parser("back", help="go back to an earlier round of this stage: its files and render return as a new round")
     s.add_argument("n", type=int, metavar="ROUND")
     s = sp.add_parser("status")
@@ -8074,6 +8142,10 @@ def main():
     s.add_argument("--video", required=True)
     s.add_argument("--transcript")
     s.add_argument("--trial", action="store_true", help="a trial reel: its own tab after the trial-reels divider above the timeline")
+    s.add_argument("--plan", help="the plan this version was rendered from (its cards, texts and captions are checked too)")
+    s.add_argument("--skip-check", action="append", metavar="NAME", help="an edit draft: post it although this check of "
+                   "gate.py fails (repeat); each needs a --why")
+    s.add_argument("--why", action="append", metavar="REASON", help="why that check is skipped (shown on the page)")
     s = sp.add_parser("resolve")
     s.add_argument("id", type=int)
     s.add_argument("status", choices=["fixed", "wontfix", "open"])

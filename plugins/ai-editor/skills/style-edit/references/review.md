@@ -211,6 +211,29 @@ A note resolved `fixed` turns green on the next round ("Done in round N: <reply>
 as a new note starting `fix it anyway:`. Do it. Then run `wait` in the background again. The open
 tab follows the new round by itself; `round` never opens another.
 
+## Draft checks
+
+`start`, `round` and `alt` on an edit draft (not the cut, not the stills) first run
+`skills/style-edit/scripts/gate.py` on it and refuse to post a draft that fails, with nothing changed:
+
+| check | fails when |
+|---|---|
+| `safe_zone` | a caption, title, card, CTA or inset clip passes the safe zone (9:16: x 30-1010, y 150-1640 on 1080x1920; other shapes 5% each side) |
+| `face` | a card, title, picture or inset clip covers the head (face.json); a box under the chin is fine |
+| `glitches` | a black frame, a one-frame flash, or frames that repeat while cut.mp4 moves (every frame, not one a second) |
+| `audio` | not exactly one audio stream, audio and video over a frame apart, true peak over 0 dBTP, or loudness 3 LU off taste.json `sound.lufs` (only when set) |
+| `repeated_image` | the same picture, or a near copy, shown twice |
+| `text_size` | captions off taste.json `captions.size_pct`, or any text under 2.2% of the long side |
+| `rules` | the draft ignores taste.json: `captions.*`, `zoom.per_min`, `zoom.kind`, `cut.max_pause_wide` / `cut.max_pause` |
+
+On a refusal: read each failure and its still (`edits/<name>/check/<check>-<n>.jpg`, the problem boxed in red, the head
+in yellow), fix it (plan, scene or cut), render again and run the same `round` again. Every result is in
+`edits/<name>/check.json` "draft"; `python3 gate.py run edits/<name> [--video v.mp4]` re-checks without a round.
+
+Skip a check only when it is wrong for this video, never to post faster: `--skip-check <name> --why "<reason>"` (repeat
+both for each). The page shows the line under the draft ("6 of 7 checks passed", then "Skipped audio: <reason>"). A
+version with `alt` gets the render's own checks; with `--plan <plan>` its cards, texts and captions too.
+
 ## After approve
 
 - **The cut:** the cut is approved. Go on to style-edit. On "just the cut", run `python3 "$R" edits/<name> final`
