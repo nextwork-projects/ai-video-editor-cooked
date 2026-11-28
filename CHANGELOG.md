@@ -2,7 +2,7 @@
 
 What changed for every user, newest first.
 
-## ai-editor 2.7.65, creator-teardown 2.7.65 (2026-11-28)
+## ai-editor 2.7.66, creator-teardown 2.7.66 (2026-11-28)
 - The video page takes Tella's layout. A colourful tool rail on the left (Cut, Storyboard, Text, Subs, Audio, Media, Properties) opens one tool card beside it. The video sits in the middle with its controls in a small bar under it, the timeline is a card under that, and Export is the one purple button.
 - The transcript is now the Script, the first tab of the right-hand card, with the note box under it. Every line is bright and easy to read, cut words are struck through, and the word playing has a purple underline. Notes, Drafts and Trial reels are the tabs beside it.
 - New Cut tool, like Tella's. Mistakes lists the retakes and false starts the cut found: Review jumps to them in the Script, Cut & review cuts them all and takes you there, and Keep brings one back. Silences picks Natural, Fast or Faster for how short the pauses get, Buffers trims a quiet start, and Filler words removes the ums in one click. Each change plays at once, Undo (or Cmd+Z) steps back, and Save writes it into the cut.
@@ -11,6 +11,8 @@ What changed for every user, newest first.
 - Fewer buttons: the Cut panel keeps Review, Cut & review, Keep per mistake, the pause setting, Remove filler words, and Undo and Save at the bottom. The Script no longer repeats them.
 - New Storyboard tool: one card per beat with a still from the video, the line, the visual planned on it and the style in use. Approve a beat or comment on it (a note at that beat). Claude sees the beats you approved.
 - Properties only shows while something is picked, so one tool card is open at a time.
+
+## ai-editor 2.7.65, creator-teardown 2.7.65 (2026-11-28)
 - Claude checks every draft before it reaches you. Seven checks run on the rendered video: text and pictures inside the safe zone, nothing over your face, no black, flashing or frozen frames, one clean audio track as long as the video with no clipping, no picture shown twice, captions at your size, and your saved settings (zooms a minute, zoom kind, pause length). A draft that fails one is fixed and rendered again before you see it. Under each draft the page says "7 of 7 checks passed", or which check Claude skipped and why.
 
 ## ai-editor 2.7.64, creator-teardown 2.7.64 (2026-11-28)
