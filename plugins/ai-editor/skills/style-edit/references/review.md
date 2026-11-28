@@ -92,6 +92,10 @@ each part). Exit 1: a part is under the bar. Then `python3 "$C" fix edits/<name>
 a gap with no setting (title at the open, safe zone) is yours to fix in the plan. Also Read `references.py compare
 edits/<name>` sheets. Say the scores in one line when you hand over the stills.
 
+A part can show "kept your rule: <rule>": the user's own taste (a live rule or a taste.json setting for this edit) beat
+the reference, so it cost no points and `fix` left it. Only a note that says "Replace my rule: <rule>" (the user pressed
+Closer to the reference and agreed) changes it: turn that rule off (`taste.py off <id>`) or narrow it, then fix.
+
 A note that starts with `[Captions]` (or Cut, Title, Layout, Visuals, Sound) is about that part only; "Closer to the
 reference" carries the gaps. Fix it in this edit, then make the style itself better: `python3
 "${CLAUDE_PLUGIN_ROOT}/lib/ai_editor/recipes.py" tune <recipe id> <part> <style.json key>=<value> --rule "<the note in

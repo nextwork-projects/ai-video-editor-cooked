@@ -1897,7 +1897,7 @@ function rulesUsedHtml(){
 function recipeHtml(){
   const r=data().recipe;$('part').hidden=!r;if(!r)return '';
   const cc=r.copy,rows=cc?cc.parts.filter(p=>p.score!=null):[];
-  const cp=rows.length?`<div class="cpk"><b>Match to the reference</b>${rows.map(p=>`<div class="cpr ${p.ok?'':'low'}">${p.draft?`<span class="pp"><img src="${esc(p.ref)}" alt="Reference" title="Reference"><img src="${esc(p.draft)}" alt="This draft" title="This draft"></span>`:''}<div class="pt"><b>${esc(p.name)}<i>${p.score}%</i></b>${p.gaps.length?esc(up1(p.gaps[0]))+(p.gaps.length>1?` (and ${p.gaps.length-1} more)`:''):'Matches the reference.'}${isCur()&&p.score<100?`<button data-closer="${esc(p.part)}">Closer to the reference</button>`:''}</div></div>`).join('')}</div>`:'';
+  const cp=rows.length?`<div class="cpk"><b>Match to the reference</b>${rows.map(p=>`<div class="cpr ${p.ok?'':'low'}">${p.draft?`<span class="pp"><img src="${esc(p.ref)}" alt="Reference" title="Reference"><img src="${esc(p.draft)}" alt="This draft" title="This draft"></span>`:''}<div class="pt"><b>${esc(p.name)}<i>${p.score}%</i></b>${p.gaps.length?esc(up1(p.gaps[0]))+(p.gaps.length>1?` (and ${p.gaps.length-1} more)`:''):(p.kept||[]).length?'':'Matches the reference.'}${(p.kept||[]).map(k=>`<span>${esc(up1(k))}.</span>`).join('')}${isCur()&&(p.score<100||(p.kept||[]).length)?`<button data-closer="${esc(p.part)}">Closer to the reference</button>`:''}</div></div>`).join('')}</div>`:'';
   return `<div class="rrec"><span>Made with the ${esc(r.label)} style${r.swaps.length?', '+esc(r.swaps.join(', ')):''}.</span>${r.others.length&&isCur()?`<select data-rswap aria-label="Swap the style"><option value="">Swap the style</option>${r.others.map(o=>`<option value="${esc(o.id)}">${esc(o.label)}</option>`).join('')}</select>`:''}</div>${cp}`;
 }
 const up1=t=>t?t[0].toUpperCase()+t.slice(1):'';
@@ -1910,7 +1910,10 @@ $('list').addEventListener('change',async e=>{
 $('list').addEventListener('click',async e=>{
   const cl=e.target.closest('[data-closer]');
   if(cl){const r=data().recipe,p=r.copy.parts.find(x=>x.part===cl.dataset.closer);   // one part, closer: the style learns it too
-    await post('/comment',{t:0,t_end:null,text:`[${p.name}] Closer to the reference.${p.gaps.length?' '+p.gaps.map(up1).join('. ')+'.':''}`,alt:null,on:{k:'part',text:p.part}});
+    const kept=(p.kept||[]).map(k=>k.replace(/^kept your rule: /,''));   // the user's own rule beat the reference: ask before replacing it
+    const swap=kept.length&&confirm(`Your rule says: ${kept.join('; ')}\n\nReplace it with the reference for this style?`);
+    if(!p.gaps.length&&!swap)return;
+    await post('/comment',{t:0,t_end:null,text:`[${p.name}] Closer to the reference.${p.gaps.length?' '+p.gaps.map(up1).join('. ')+'.':''}${swap?` Replace my rule: ${kept.join('; ')}.`:''}`,alt:null,on:{k:'part',text:p.part}});
     toast(`Noted. Submit feedback to Claude to bring the ${p.name.toLowerCase()} closer.`);return load()}
   if(e.target.closest('[data-rused]')){rulesOpen=!rulesOpen;return renderList()}
   const b=e.target.closest('[data-roff]');if(!b)return;

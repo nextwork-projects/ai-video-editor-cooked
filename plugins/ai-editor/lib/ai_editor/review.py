@@ -343,7 +343,7 @@ def round_data(folder, video, stage, rnd, plan, prev=None):
             cc = (load(folder / "check.json") if (folder / "check.json").is_file() else {}).get("copy")
             if cc:   # the copy check (copycheck.py): each part's match to the reference reels, with its stills
                 d["recipe"]["copy"] = {"refs": cc.get("refs") or [], "bar": cc.get("bar"), "round": cc.get("round"),
-                                       "parts": [{k: x.get(k) for k in ("part", "name", "score", "gaps", "ok")} |
+                                       "parts": [{k: x.get(k) for k in ("part", "name", "score", "gaps", "ok", "kept")} |
                                                  ({"draft": "/copy-still/" + Path(x["stills"]["draft"]).name,
                                                    "ref": "/copy-still/" + Path(x["stills"]["ref"]).name} if x.get("stills") else {})
                                                  for x in cc.get("parts") or []]}

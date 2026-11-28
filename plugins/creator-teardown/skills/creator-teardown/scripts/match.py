@@ -138,6 +138,8 @@ def video_row(vdir, vid, tdir, cache=True):
         "captions": cap.get("present"),
         "words_per_line": round(cap["words_per_caption"] / max(1, cap.get("lines") or 1), 1) if cap.get("present") else None,
         "size_pct": cap.get("size_pct") if cap.get("present") else None,
+        "face_y_pct": (look.get("face") or {}).get("y_pct"),   # where the face sits, % down
+        "card_y_pct": med([100 * (g["box"][1] + g["box"][3] / 2) for g in gs if g.get("box")], 1),   # where cards go
         "weight": weight_of(cap.get("stem_ratio")) if cap.get("present") else None,
         "case": cap.get("case") if cap.get("present") else None,
         "color": cap.get("color") if cap.get("present") else None,
@@ -165,7 +167,7 @@ def video_row(vdir, vid, tdir, cache=True):
 
 def side(rows):
     """Per-video rows -> one value a feature (median, or the majority)."""
-    num = ("shots_per_min", "longest_hold_s", "zooms_per_min", "zoom_scale", "words_per_line", "size_pct", "weight", "y_pct",
+    num = ("shots_per_min", "longest_hold_s", "zooms_per_min", "zoom_scale", "words_per_line", "size_pct", "face_y_pct", "card_y_pct", "weight", "y_pct",
            "card_pct", "broll_pct", "safe_pct", "wpm", "luma", "sat", "sfx_per_min", "accent_pct", "accent_keyword_pct",
            "light_pct", "stack_pct", "big_ratio")
     out = {k: med([r.get(k) for r in rows], 3 if k == "sat" else 2 if k == "zoom_scale" else 1) for k in num}
