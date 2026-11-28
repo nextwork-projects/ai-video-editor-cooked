@@ -597,7 +597,8 @@ def demo():
     assert window_argv("u", "Darwin", has=lambda n: False) is None and window_argv("u", "Linux") is None, "else a browser tab"
     home.running = real_running
     link = app_link(Path("/lib/My Videos"), "/ai-editor:start take job video-2")
-    assert link == "claude://code/new?folder=%2Flib%2FMy%20Videos&q=%2Fai-editor%3Astart%20take%20job%20video-2", link
+    want = "%2Flib%2FMy%20Videos" if os.sep == "/" else "%5Clib%5CMy%20Videos"   # the folder as this OS writes it
+    assert link == f"claude://code/new?folder={want}&q=%2Fai-editor%3Astart%20take%20job%20video-2", link
     took = []
     assert open_app(Path("/x"), "p", "Darwin", run=lambda a: took.append(a) or True) and took[0][0] == "open", took
     assert not open_app(Path("/x"), "p", "Linux", run=lambda a: True), "Linux has no desktop app link"
