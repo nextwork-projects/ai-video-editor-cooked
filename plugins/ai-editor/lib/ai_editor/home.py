@@ -3834,7 +3834,7 @@ def demo():
     post("/job", {"type": "video", "path": str(vid), "aspect": "9:16", "as": "@nope", "recipe": {"id": "b", "swaps": {"visuals": "rec"}}})
     j = latest(read(), "video")
     tl = job_line(j, root)
-    assert " as=mine " in tl and " skill=look-b " in tl and f" recipe={j['args']['edit']}/recipe.json " in tl, tl
+    assert " as=mine " in tl and " skill=look-b " in tl and f" recipe={Path(j['args']['edit']) / 'recipe.json'} " in tl, tl
     assert recipes.of_edit(j["args"]["edit"])["parts"]["visuals"]["from"] == "rec"
     sv = post("/recipes/save", {"name": "B with facts", "base": "b", "swaps": {"visuals": "rec"}})
     assert sv["id"] == "b-with-facts" and sv["recipes"]["cards"][-1]["mine"], sv
