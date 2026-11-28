@@ -785,6 +785,8 @@ dialog.ov::backdrop{background:rgba(12,10,9,.28)}
 .rused{align-self:flex-start;border:0;background:none;padding:8px 0 0;font:inherit;font-size:12px;line-height:16px;color:var(--muted);cursor:pointer}
 .rused:hover{color:var(--strong)}
 .rlist{display:flex;flex-direction:column;gap:10px;padding:4px 0 0}
+.rrec{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 0 0;font-size:12px;line-height:16px;color:var(--muted)}
+.rrec select{height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--strong);font:inherit;font-size:12px}
 .rl{display:flex;align-items:flex-start;gap:12px;font-size:13px;line-height:18px}
 .rl>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.rl b{font-weight:500;color:var(--strong)}
 .rl i{font-style:normal;font-size:12px;line-height:16px;color:var(--quiet)}.rl.off b{color:var(--muted)}
@@ -1881,6 +1883,17 @@ function rulesUsedHtml(){
   const li=rs.map(r=>`<div class="rl${r.off?' off':''}"><div><b>${esc(r.rule)}.</b><i>${esc([r.where,r.did?'Set '+r.did:'',r.off?'Turned off':''].filter(Boolean).join(' · '))}</i></div><button data-roff="${r.id}">${r.off?'Turn on':'Turn off'}</button></div>`).join('');
   return `<button class="rused" data-rused aria-expanded="${rulesOpen}">This draft used ${rs.length} of your rules</button>${rulesOpen?`<div class="rlist">${li}</div>`:''}`;
 }
+// the recipe the edit used (review.py round_data -> /data recipe): one quiet line; Swap leaves a note for Claude
+function recipeHtml(){
+  const r=data().recipe;if(!r)return '';
+  return `<div class="rrec"><span>Made with the ${esc(r.label)} style${r.swaps.length?', '+esc(r.swaps.join(', ')):''}.</span>${r.others.length&&isCur()?`<select data-rswap aria-label="Swap the style"><option value="">Swap the style</option>${r.others.map(o=>`<option value="${esc(o.id)}">${esc(o.label)}</option>`).join('')}</select>`:''}</div>`;
+}
+$('list').addEventListener('change',async e=>{
+  const s=e.target.closest('[data-rswap]');if(!s||!s.value)return;
+  const r=data().recipe,o=r.others.find(x=>x.id===s.value);
+  await post('/comment',{t:0,t_end:null,text:`Use the ${o.label} style instead of ${r.label}. Remake this edit with it.`,alt:null});
+  toast(`Noted. Submit feedback to Claude to remake it as ${o.label}.`);load();
+});
 $('list').addEventListener('click',async e=>{
   if(e.target.closest('[data-rused]')){rulesOpen=!rulesOpen;return renderList()}
   const b=e.target.closest('[data-roff]');if(!b)return;
@@ -2045,7 +2058,7 @@ function renderList(){
   if(!mine.length&&prev.length&&isCur()&&!p)h+=`<p class="empty2">No notes on ${dn(viewRound())} yet. Pause where something is off and leave a note.</p>`;
   if(isCur()&&S.made&&S.stage==='edit'&&!S.stills&&view.stage==='edit')h+=`<p class="since made">${esc(S.made)}</p>`;
   h+=checksHtml(vr);
-  h+=rulesUsedHtml();
+  h+=rulesUsedHtml()+recipeHtml();
   if(isCur())h+=workHtml();
   const queued=isCur()?S.comments.filter(c=>c.queued&&c.stage===S.stage&&onAlt(c)).sort((a,b)=>a.t-b.t):[];
   if(queued.length)h+=`<p class="sub">${S.raw?'For the cut':'For the next draft'}</p>`+queued.map(noteHtml).join('');
