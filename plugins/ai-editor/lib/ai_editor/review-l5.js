@@ -21,12 +21,15 @@ body{background:var(--page)}
 header{border-bottom:0}
 /* the rail: Tella's app-icon tiles, a label under each */
 .ritem.rtool{gap:6px;color:var(--muted)}
-.ritem.rtool i{width:40px;height:40px;border-radius:11px;color:#fff;background:linear-gradient(160deg,var(--c1,#9CA3AF),var(--c2,#6B7280));box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 2px 6px rgba(0,0,0,.35)}
-.ritem.rtool i svg{width:21px;height:21px;stroke-width:2.1}
-.ritem.rtool:hover i{background:linear-gradient(160deg,var(--c1),var(--c2));filter:brightness(1.08)}
+.ritem.rtool i{width:42px;height:42px;border-radius:12px;color:#fff;position:relative;overflow:hidden;background:linear-gradient(170deg,var(--c1,#9CA3AF),var(--c2,#6B7280));
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.16),inset 0 1px 0 rgba(255,255,255,.45),inset 0 -2px 4px rgba(0,0,0,.16),0 4px 10px -2px var(--c2,#0006),0 1px 2px rgba(0,0,0,.35)}
+.ritem.rtool i::after{content:"";position:absolute;inset:0 0 50% 0;border-radius:12px 12px 40% 40%/12px 12px 10px 10px;background:linear-gradient(rgba(255,255,255,.32),rgba(255,255,255,.04));pointer-events:none}
+.ritem.rtool i svg{position:relative;z-index:1;filter:drop-shadow(0 1px 1px rgba(0,0,0,.18))}
+.ritem.rtool i svg{width:27px;height:27px}
+.ritem.rtool:hover i{filter:brightness(1.08) saturate(1.05);transform:translateY(-1px)}.ritem.rtool i{transition:transform .15s,filter .15s}
 .ritem.rtool.on{color:var(--strong);font-weight:600}.ritem.rtool.on i{background:linear-gradient(160deg,var(--c1),var(--c2));outline:2px solid var(--acc);outline-offset:2px}
 #railcut{--c1:#FF7A6B;--c2:#E2372B}#railsb{--c1:#8EA2FF;--c2:#4A5CF0}#railtext{--c1:#FF8BD0;--c2:#D83C93}#railcap{--c1:#FFD45E;--c2:#F0901A}
-#railsnd{--c1:#62E592;--c2:#16A452}#railmed{--c1:#5ED6EC;--c2:#1B88D2}#railinsp{--c1:#B8A8FF;--c2:#7A50EE}
+#railsnd{--c1:#5BE38C;--c2:#0E9F4D}#railmed{--c1:#5ED6EC;--c2:#1B88D2}#railinsp{--c1:#B8A8FF;--c2:#7A50EE}
 #railtx{display:none!important}
 /* the cards: each panel a rounded card on the page, with a gap around */
 main{gap:12px;padding:0 12px 12px 0}
@@ -34,8 +37,8 @@ main{gap:12px;padding:0 12px 12px 0}
 #tside{width:350px}
 aside{width:var(--sidew,400px)}
 #rszside{display:none}
-body.l5empty #pside{display:none!important}body.l5empty #railinsp.on i{outline:none}
-.ritem.rtool i,.ritem.rtool.on i,.ritem.rtool:hover i{background:linear-gradient(160deg,var(--c1,#9CA3AF),var(--c2,#6B7280))!important}
+body.l5empty #pside{display:none!important}body.l5empty #railinsp.on i{outline:none}body.l5empty #railinsp.on{color:var(--muted);font-weight:500}
+.ritem.rtool i,.ritem.rtool.on i,.ritem.rtool:hover i{background:linear-gradient(170deg,var(--c1,#9CA3AF),var(--c2,#6B7280))!important}
 .timeline{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:6px 10px 8px}
 /* the video: no transcript beside it any more, as big as it fits; the controls a small bar under it */
 #rsztx{display:none!important}
@@ -90,6 +93,7 @@ aside .txtools{border-top:1px solid var(--line)}
 .l5row .w.x{text-decoration:line-through;text-decoration-color:rgba(229,83,75,.75)}
 .l5row button{height:26px;padding:0 10px;border-radius:7px;border:1px solid var(--line);font-size:12px;color:var(--ink2);flex-shrink:0}
 .l5row button:hover{border-color:var(--line2);color:var(--strong)}
+.l5links{display:flex;gap:14px;margin-top:10px}.l5links button{color:var(--acc2);font-size:12.5px;font-weight:600}.l5links button:disabled{color:var(--quiet);cursor:default}
 .l5more{color:var(--muted);font-size:12px;padding-top:8px;border-top:1px solid var(--line)}
 .l5foot{padding:12px 16px 14px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;flex-shrink:0;margin-top:auto}
 .l5foot small{color:var(--muted);font-size:12px;line-height:16px}
@@ -114,6 +118,25 @@ aside .txtools{border-top:1px solid var(--line)}
 .l5c .ba svg{width:13px;height:13px}
 .l5c .ba .ok.y{background:rgba(61,214,140,.14);border-color:transparent;color:var(--ok)}
 .l5c .ba .cm.y{background:var(--acc);border-color:transparent;color:var(--onacc)}
+
+/* the premium finish: cards with a soft top light and depth, one refined purple, quieter chrome */
+#tside,#pside,aside,.timeline{background:linear-gradient(180deg,color-mix(in srgb,var(--panel) 100%,#fff 2.5%),var(--panel) 120px)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 1px 2px rgba(0,0,0,.25),0 12px 32px -16px rgba(0,0,0,.45)}
+:root[data-theme=light] #tside,:root[data-theme=light] #pside,:root[data-theme=light] aside,:root[data-theme=light] .timeline{box-shadow:0 1px 2px rgba(16,24,40,.06),0 8px 24px -12px rgba(16,24,40,.12)}
+#tside .tsh{padding:16px 18px 12px}#tside .tsh b,#tsht{font-size:15px;letter-spacing:-.01em}
+.l5s h4{letter-spacing:-.005em}
+.l5btn{border-radius:10px;transition:background .15s,border-color .15s,box-shadow .15s}
+.l5btn.go,#mexport{background:linear-gradient(180deg,#7B6CFF,#5E4EF0)!important;border-color:transparent!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 1px 2px rgba(0,0,0,.3),0 6px 16px -6px rgba(107,92,246,.7)}
+.l5btn.go:hover:not(:disabled),#mexport:hover{filter:brightness(1.07)}
+.l5seg{border-radius:10px;padding:3px;box-shadow:inset 0 1px 2px rgba(0,0,0,.25)}
+.l5seg button.on{box-shadow:0 1px 2px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.08)}
+#ptabs{border-radius:10px;box-shadow:inset 0 1px 2px rgba(0,0,0,.2)}
+#ptabs>button.on{box-shadow:0 1px 2px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.08)}
+.l5c{transition:border-color .15s,background .15s}.l5c:hover{background:var(--raise)}
+.l5c .im{box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.l5sty{background:linear-gradient(135deg,rgba(107,92,246,.16),rgba(107,92,246,.04));border:1px solid rgba(107,92,246,.22)}
+.transport{backdrop-filter:blur(12px);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 10px 28px -10px rgba(0,0,0,.6)}
+#statusbox{background:transparent}
+.player{box-shadow:0 0 0 1px rgba(255,255,255,.06),0 20px 50px -20px rgba(0,0,0,.7)}
 `;
 const st=document.createElement('style');st.textContent=css;document.head.appendChild(st);
 const $=id=>document.getElementById(id);
@@ -130,6 +153,16 @@ const I={cut:SVG('<circle cx="6.5" cy="17" r="2.6"/><circle cx="17.5" cy="17" r=
 const mk=(id,label,icon,title)=>{const b=document.createElement('button');b.className='ritem rtool';b.id=id;b.type='button';b.title=title;b.innerHTML=`<i>${icon}</i>${label}`;return b};
 const rc=mk('railcut','Cut',I.cut,'Cut: mistakes, silences and filler words'),rs=mk('railsb','Storyboard',I.sb,'Storyboard: every beat of the edit');
 $('railtext').before(rc,rs);$('railcap').lastChild.textContent='Subs';$('railsnd').lastChild.textContent='Audio';$('railsnd').after($('railmed'));
+// ---- the rail's app icons: glossy tiles with filled, two-tone drawings (Tella's icon set), one per tool
+const ART={
+ railcut:'<circle cx="7.2" cy="17" r="3.1" fill="#fff"/><circle cx="16.8" cy="17" r="3.1" fill="#fff"/><circle cx="7.2" cy="17" r="1.3" fill="var(--c2)"/><circle cx="16.8" cy="17" r="1.3" fill="var(--c2)"/><path d="M9 14.6 17.2 3.6M15 14.6 6.8 3.6" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="9.6" r="1" fill="var(--c2)"/>',
+ railsb:'<rect x="3.5" y="4" width="7.5" height="7" rx="1.8" fill="#fff"/><rect x="13" y="4" width="7.5" height="7" rx="1.8" fill="#fff" opacity=".55"/><rect x="3.5" y="13" width="7.5" height="7" rx="1.8" fill="#fff" opacity=".55"/><rect x="13" y="13" width="7.5" height="7" rx="1.8" fill="#fff" opacity=".55"/><path d="M6.4 6.2v2.6l2.2-1.3z" fill="var(--c2)"/>',
+ railtext:'<rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="#fff" opacity=".22"/><path d="M7 7.5h10M12 7.5v10" stroke="#fff" stroke-width="2.8" stroke-linecap="round"/><path d="M9.5 17.5h5" stroke="#fff" stroke-width="2" stroke-linecap="round"/>',
+ railcap:'<path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.2 3.6V16H6.5A2.5 2.5 0 0 1 4 13.5z" fill="#fff"/><text x="12" y="13.4" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" font-size="7.4" font-weight="900" fill="var(--c2)">Hi!</text>',
+ railsnd:'<rect x="3.6" y="10" width="2.2" height="4" rx="1.1" fill="#fff"/><rect x="7.2" y="7" width="2.2" height="10" rx="1.1" fill="#fff"/><rect x="10.8" y="3.8" width="2.2" height="16.4" rx="1.1" fill="#fff"/><rect x="14.4" y="6" width="2.2" height="12" rx="1.1" fill="#fff"/><rect x="18" y="9" width="2.2" height="6" rx="1.1" fill="#fff"/>',
+ railmed:'<rect x="3.5" y="5" width="17" height="14" rx="3" fill="#fff"/><circle cx="8.6" cy="9.4" r="1.7" fill="#FFC53D"/><path d="M5 17.6l4.6-4.8 3 3 2.8-2.9 3.6 4.7z" fill="var(--c2)"/>',
+ railinsp:'<rect x="4" y="5.5" width="16" height="2.4" rx="1.2" fill="#fff" opacity=".5"/><rect x="4" y="10.8" width="16" height="2.4" rx="1.2" fill="#fff" opacity=".5"/><rect x="4" y="16.1" width="16" height="2.4" rx="1.2" fill="#fff" opacity=".5"/><circle cx="15" cy="6.7" r="2.4" fill="#fff"/><circle cx="8.5" cy="12" r="2.4" fill="#fff"/><circle cx="13" cy="17.3" r="2.4" fill="#fff"/>'};
+for(const[id,a] of Object.entries(ART)){const i=document.querySelector('#'+id+' i');if(i)i.innerHTML=`<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">${a}</svg>`}
 rc.onclick=()=>openTool(tool==='cut'?null:'cut');rs.onclick=()=>openTool(tool==='story'?null:'story');
 
 // ---- the tool card's two new bodies, and openTool knowing them
@@ -161,7 +194,12 @@ const back=()=>new Set(pausesBack());
 let silPick=null;   // the preset last clicked: Fast and Faster can match the same pauses
 function preset(){const b=back(),ps=pauses(),lead=W.findIndex(w=>!w.nt),fits=n=>ps.every(p=>p.k===lead||b.has(p.k)===(p.s<=SIL[n]));
   if(silPick&&fits(silPick))return silPick;for(const n of ['faster','fast','natural'])if(fits(n))return n;return null}
-const push=e=>{PEND.push(e);HIST.push({pend:e})};
+const push=e=>PEND.push(e);
+// one panel action = one undo step: HIST gets what PEND was, so Cmd+Z (txUndo) and the panel's Undo put it all back
+function act(fn){const was=PEND.slice();fn();if(JSON.stringify(was)===JSON.stringify(PEND))return;HIST.push({l5:was});txChanged();
+  if(canPreview()&&!previewOn&&nChanges())togglePreview()}   // the cut plays the change at once, over the raw take
+const u0=txUndo;txUndo=function(){const h=HIST[HIST.length-1];if(h&&h.l5){HIST.pop();PEND=h.l5;return txChanged()}return u0()};
+const isMist=(e,ms)=>e.op!=='pause'&&ms.some(m=>m.a===e.a&&m.b===e.b),isFill=e=>e.op==='cut'&&e.a===e.b&&FILL.test(W[e.a].w);
 function cut(){
   if(!S||!view)return;txWords();const ed=txEditable(),eo=edTxOk(),src=txSource();
   if(!src||!W.length){const h='<div class="l5s"><p>The cut shows here once the take has a transcript.</p></div>';if(cutH!==h){cutH=h;cb.innerHTML=h}return}
@@ -172,30 +210,38 @@ function cut(){
   const rows=ms.slice(0,5).map((m,i)=>`<div class="l5row" data-seek="${m.a}"><div><b>${esc(KIND[m.kind]||m.kind)}</b><em>${m.at!=null?fmt(m.at):''}</em><div class="w${m.cut?' x':''}">${esc(m.said)}</div></div>${ed?`<button data-mk="${i}">${m.cut?'Keep':'Cut'}</button>`:''}</div>`).join('');
   const ro=ed?'':eo?'<p>These change on the cut. Pick The cut at the top to change them.</p>':'<p>Read only on this draft.</p>';
   let h=`<section class="l5s"><h4>${I.mist}Mistakes</h4>`+(ms.length?`<p>${ms.length} found: ${esc(said)}. ${nc===ms.length?'All are cut.':nc?nc+' cut, '+(ms.length-nc)+' kept.':'All are kept.'} Review them in the script, or cut them all at once.</p>`+
-      `<div class="l5two"><button class="l5btn go" data-review>Review</button><button class="l5btn" data-cutall${!ed||nc===ms.length?' disabled':''}>${nc===ms.length?'All '+ms.length+' cut':'Cut all '+ms.length}</button></div>`+
-      `<div style="margin-top:12px">${rows}${ms.length>5?`<div class="l5more">${ms.length-5} more in the script</div>`:''}</div>`+ro
+      `<div class="l5two"><button class="l5btn go" data-review>Review</button><button class="l5btn" data-cutrev${ed?'':' disabled'}>Cut &amp; review</button></div>`+
+      (ed?`<div class="l5links"><button data-cutall${nc===ms.length?' disabled':''}>${nc===ms.length?'All '+ms.length+' cut':'Cut all '+ms.length}</button><button data-keepall${nc?'':' disabled'}>Keep all</button>${PEND.some(e=>isMist(e,ms))?'<button data-mreset>Reset</button>':''}</div>`:'')+
+      `<div style="margin-top:6px">${rows}${ms.length>5?`<div class="l5more">${ms.length-5} more in the script</div>`:''}</div>`+ro
     :'<p>No retakes or false starts found in this take.</p>')+`</section>`;
   const lead=W.findIndex(w=>!w.nt),lb=lead>=0&&W[lead].pz!=null&&b.has(lead);
   h+=`<section class="l5s"><h4>${I.buf}Buffers</h4>`+(lb?`<p>The video starts ${W[lead].pz} s before the first word. Remove it to start on the word.</p><button class="l5btn" data-buf${ed?'':' disabled'}>Remove buffers</button>`
       :'<p>The video starts and ends on a word. No buffers left.</p>')+`</section>`;
   h+=`<section class="l5s"><h4>${I.sil}Silences</h4>`+(ps.length?`<p>${plural(ps.length-[...b].filter(k=>ps.some(p=>p.k===k)).length,'pause')} cut short, ${saved.toFixed(1)} seconds saved. Natural keeps pauses up to ${SIL.natural} s, Fast up to ${SIL.fast} s, Faster cuts them all short.</p>`+
-      `<div class="l5seg" role="group" aria-label="how short the pauses get">${Object.keys(SIL).map(k=>`<button data-sil="${k}"${pr===k?' class="on"':''}${ed?'':' disabled'}>${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>`+(ed?'':ro)
+      `<div class="l5seg" role="group" aria-label="how short the pauses get">${Object.keys(SIL).map(k=>`<button data-sil="${k}"${pr===k?' class="on"':''}${ed?'':' disabled'}>${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</div>`+(ed&&pausesBack().length?'<button class="l5btn" data-sreset>Reset silences</button>':'')+(ed?'':ro)
     :'<p>No long pauses in this take.</p>')+`</section>`;
   h+=`<section class="l5s"><h4>${I.fil}Filler words</h4>`+(fl.length?`<p>${plural(fl.length,'filler word')} found. Remove ${fl.length>1?'them':'it'} to save about ${fl.reduce((a,k)=>a+(W[k].e-W[k].s),0).toFixed(1)} seconds.</p><button class="l5btn" data-fill${ed||eo?'':' disabled'}>Remove ${plural(fl.length,'filler word')}</button>`
-    :'<p>No filler words left in this video.</p>')+`</section>`;
-  if(ed&&n)h+=`<div class="l5foot"><button class="l5btn go" data-apply>Apply ${plural(n,'change')}</button><small>It already plays this way. Apply saves it into the cut.</small></div>`;
+    :'<p>No filler words left in this video.</p>')+(ed&&PEND.some(isFill)?'<button class="l5btn" data-freset style="margin-top:8px">Put filler words back</button>':'')+`</section>`;
+  if(ed&&n)h+=`<div class="l5foot"><div class="l5two"><button class="l5btn" data-undo title="Cmd+Z">Undo</button><button class="l5btn go" data-apply>Save ${plural(n,'change')}</button></div><small>The video already plays this way. Save writes it into the cut, and Claude makes the new cut from it.</small></div>`;
+  else if(ed&&HIST.some(h=>h.l5))h+=`<div class="l5foot"><button class="l5btn" data-undo title="Cmd+Z">Undo</button></div>`;
   if(cutH!==h){cutH=h;cb.innerHTML=h;cb._ms=ms}else cb._ms=ms;
 }
 cb.addEventListener('click',e=>{const t=e.target.closest('button,[data-seek]');if(!t)return;const ms=cb._ms||[];
-  if(t.dataset.mk!=null){e.stopPropagation();const m=ms[+t.dataset.mk];if(!m)return;push({op:m.cut?'restore':'cut',a:m.a,b:m.b});return txChanged()}
+  if(t.dataset.mk!=null){e.stopPropagation();const m=ms[+t.dataset.mk];if(!m)return;return act(()=>push({op:m.cut?'restore':'cut',a:m.a,b:m.b}))}
   if(t.dataset.seek!=null){const k=+t.dataset.seek;seekWord(k);scriptTo(k);return}
   if(t.dataset.review!=null){const m=ms[0];if(m)scriptTo(m.a);return}
-  if(t.dataset.cutall!=null){ms.filter(m=>!m.cut).forEach(m=>push({op:'cut',a:m.a,b:m.b}));return txChanged()}
-  if(t.dataset.buf!=null){const lead=W.findIndex(w=>!w.nt);PEND=PEND.filter(x=>!(x.op==='pause'&&x.k===lead));return txChanged()}
-  if(t.dataset.sil!=null){silPick=t.dataset.sil;const thr=SIL[t.dataset.sil],ps=pauses(),lead=W.findIndex(w=>!w.nt),keepLead=back().has(lead);
-    PEND=PEND.filter(x=>x.op!=='pause'||x.k===lead);ps.forEach(p=>{if(p.k!==lead&&p.s<=thr)push({op:'pause',k:p.k})});if(keepLead&&!PEND.some(x=>x.op==='pause'&&x.k===lead))push({op:'pause',k:lead});return txChanged()}
+  if(t.dataset.cutall!=null)return act(()=>ms.filter(m=>!m.cut).forEach(m=>push({op:'cut',a:m.a,b:m.b})));
+  if(t.dataset.cutrev!=null){act(()=>ms.filter(m=>!m.cut).forEach(m=>push({op:'cut',a:m.a,b:m.b})));const m=ms[0];if(m)scriptTo(m.a);return}
+  if(t.dataset.keepall!=null)return act(()=>ms.filter(m=>m.cut).forEach(m=>push({op:'restore',a:m.a,b:m.b})));
+  if(t.dataset.mreset!=null)return act(()=>{PEND=PEND.filter(e=>!isMist(e,ms))});
+  if(t.dataset.sreset!=null){silPick=null;return act(()=>{PEND=PEND.filter(e=>e.op!=='pause')})}
+  if(t.dataset.freset!=null)return act(()=>{PEND=PEND.filter(e=>!isFill(e))});
+  if(t.dataset.undo!=null)return txUndo();
+  if(t.dataset.buf!=null){const lead=W.findIndex(w=>!w.nt);return act(()=>{PEND=PEND.filter(x=>!(x.op==='pause'&&x.k===lead))})}
+  if(t.dataset.sil!=null){silPick=t.dataset.sil;const thr=SIL[t.dataset.sil],ps=pauses(),lead=W.findIndex(w=>!w.nt);
+    return act(()=>{PEND=PEND.filter(x=>x.op!=='pause'||x.k===lead);ps.forEach(p=>{if(p.k!==lead&&p.s<=thr)push({op:'pause',k:p.k})})})}
   if(t.dataset.fill!=null){const fl=fillers();if(!fl.length)return;
-    if(txEditable()){fl.forEach(k=>push({op:'cut',a:k,b:k}));return txChanged()}
+    if(txEditable())return act(()=>fl.forEach(k=>push({op:'cut',a:k,b:k})));
     if(edTxOk()){const r2=x=>Math.round(x*100)/100,c=cuts(),T=D(),add=fl.map(k=>[r2(W[k].t),r2(wEnd(k))]);   // the edit: one save for all of them
       const ts=add.flat().filter(t=>t>.05&&t<T-.05&&!c.splits.some(x=>Math.abs(x-t)<.01));
       setCuts({...c,splits:[...new Set([...c.splits,...ts])].sort((a,b)=>a-b),gone:[...c.gone,...add]},'cut filler words');toast('Filler words cut. It plays without them now.')}
