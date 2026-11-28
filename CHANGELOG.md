@@ -2,6 +2,9 @@
 
 What changed for every user, newest first.
 
+## ai-editor 2.7.65, creator-teardown 2.7.65 (2026-11-28)
+- Claude checks every draft before it reaches you. Seven checks run on the rendered video: text and pictures inside the safe zone, nothing over your face, no black, flashing or frozen frames, one clean audio track as long as the video with no clipping, no picture shown twice, captions at your size, and your saved settings (zooms a minute, zoom kind, pause length). A draft that fails one is fixed and rendered again before you see it. Under each draft the page says "7 of 7 checks passed", or which check Claude skipped and why.
+
 ## ai-editor 2.7.64, creator-teardown 2.7.64 (2026-11-28)
 - Pick a style is one page of style cards, each with a real still from a past edit. One pick sets the cut, captions, title, layout, visuals and sound. Before, a skill tree asked four steps (format, cut, look, visuals) and showed skill names.
 - Mix and match: keep a style and take any one part (cut, captions, title, layout, visuals or sound) from another style. Save the mix under a name and it becomes a new style card in your library (`custom/recipes/`).
