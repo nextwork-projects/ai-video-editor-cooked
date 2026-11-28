@@ -208,6 +208,42 @@ def kept_s(w, spans):
     return sum(max(0.0, min(w["end"], s["end"]) - max(w["start"], s["start"])) for s in spans)
 
 
+def story(folder, d):
+    """The Storyboard panel's data: beats.json's beats (start, end, the line), each with the visuals visuals.json plans
+    on it (a visual's word timed by words.json, the nth time it is said), style.json's skill and handle, and the beats
+    approved so far (review.json beats_ok). No beats.json yet (before the edit is planned): beats is empty and the page
+    makes one beat per transcript line."""
+    def j(name):
+        try:
+            return load(folder / name)
+        except (OSError, ValueError):
+            return None
+    beats, words, vis, sty = j("beats.json") or [], j("words.json") or [], j("visuals.json") or [], j("style.json") or {}
+    norm = lambda w: re.sub(r"[^a-z0-9-]", "", str(w).lower())
+    def said(word, nth):
+        k = 0
+        for w in words:
+            if norm(w.get("text", "")) == norm(word):
+                k += 1
+                if k == (nth or 1):
+                    return w.get("start")
+    KIND = {"title": "Title card", "logo": "Logo", "capture": "Web capture", "cta": "Comment prompt", "image": "Image",
+            "card": "Card", "anim": "Animation"}
+    out = [{"i": b.get("i", n), "start": b["start"], "end": b["end"], "text": b.get("text", ""), "visuals": [],
+            "motion": b.get("motion")} for n, b in enumerate(beats) if "start" in b and "end" in b]
+    for v in vis if isinstance(vis, list) else []:
+        t = 0.0 if v.get("kind") == "title" else said(v.get("word", ""), v.get("nth"))
+        if t is None or not out:
+            continue
+        kind = v.get("kind", "")
+        what = (v.get("text") or "").replace("\n", " ") if kind == "title" else v.get("brand") or v.get("logo") or (
+            ", ".join(x.get("logo", "") for x in (v.get("props") or {}).get("logos", [])) or v.get("word", ""))
+        label = {"logo_cluster": "Logo row"}.get(v.get("type"), KIND.get(kind, kind.title()))
+        b = min(out, key=lambda b: 0 if b["start"] - .2 <= t < b["end"] + .3 else abs(b["start"] - t))
+        b["visuals"].append({"kind": label, "what": what, "t": t})
+    return {"beats": out, "skill": sty.get("skill"), "handle": sty.get("handle"), "ok": d.get("beats_ok") or []}
+
+
 def cut_transcript(folder, dur):
     """The source transcript laid on the cut: every word, cut ones marked, removed pauses as chips, in lines.
     None unless decisions.json (kept source spans) and words.raw.json are there and add up to this video."""
@@ -3010,11 +3046,12 @@ def make_handler(folder, token):
                 return
             if path == "/":
                 return self.send(200, themed(HTML.read_bytes()), "text/html; charset=utf-8", cookie=True)
-            if path == "/styles":   # the cut's Approve menu
+            if path == "/styles":   # the cut's Approve menu: the styles, and the animation styles (anim_choices)
                 try:
-                    return self.send(200, edit_style_picks(folder))
+                    out = edit_style_picks(folder)
                 except Exception as e:   # noqa: BLE001  no library or home page: Approve without a pick
-                    return self.send(200, {"styles": [], "here": None, "error": str(e)})
+                    out = {"styles": [], "here": None, "error": str(e)}
+                return self.send(200, {**out, "anim": anim_choices([] if out.get("recipes") else out.get("styles") or [], out.get("recipes") or [])})
             if path == "/state":
                 d = load(rj)
                 d["theme"] = theme()
@@ -3047,7 +3084,7 @@ def make_handler(folder, token):
                 d["export"] = export_state(folder, d) if d.get("stage") == "edit" else None   # Export, top right
                 d["session_cmd"] = resume_cmd(last_claude(folder)) or (d.get("claude") or {}).get("resume") or ""   # Start's fallback
                 d["claude_ui"] = claude_state(folder)   # the Claude control: working, waiting, open or off
-                d["page"] = live.page_version(HTML, HTML.with_name("ask.js"), shortcuts.JS, HTML.with_name("review-scene.js"))   # the tab reloads when this changes
+                d["page"] = live.page_version(HTML, HTML.with_name("ask.js"), shortcuts.JS, HTML.with_name("review-scene.js"), HTML.with_name("review-l5.js"))   # the tab reloads when this changes
                 d["cutcheck"] = (folder / "cut-check.html").exists()
                 d["scene"] = scene_mode(folder, d)   # the page edits the scene (SCENE.md)
                 d["scene_v"] = scene_vs(folder, d) if d["scene"] else None   # a change from Claude: the page fetches its version's scene
@@ -3091,6 +3128,10 @@ def make_handler(folder, token):
                 return self.send(200, d)
             if path == "/review-scene.js":   # the edit page on a scene (review-scene.js)
                 return self.send(200, HTML.with_name("review-scene.js").read_bytes(), "text/javascript; charset=utf-8")
+            if path == "/review-l5.js":   # the layout: Cut and Storyboard tools, the Script tab (review-l5.js)
+                return self.send(200, HTML.with_name("review-l5.js").read_bytes(), "text/javascript; charset=utf-8")
+            if path == "/story":   # the Storyboard panel: beats, the planned visual on each, the style, the beats approved
+                return self.send(200, story(folder, load(rj)))
             if path == "/live/plan":   # the live player's plan (live_plan), or why the page plays the MP4
                 return self.send(200, live_plan(folder, load(rj)))
             if path == "/live/live.js" or re.fullmatch(r"/live/chunks/[\w-]+\.js", path):   # the live player and its chunks
@@ -3447,6 +3488,21 @@ def make_handler(folder, token):
                 return self.edit(body)
             if path == "/edits":
                 return self.transcript_edits(body)
+            if path == "/anim/add":   # Approve the cut's "Add your own" animation style, kept in the library for every video
+                name, text = str(body.get("name") or "").strip()[:80], str(body.get("text") or "").strip()[:2000]
+                if not name or not text:
+                    return self.send(400, {"error": "An animation style needs a name and what it looks like."})
+                return self.send(200, {"anim": anim_add(name, text)})
+            if path == "/story/ok":   # a beat approved (or not) on the Storyboard panel: review.json beats_ok, which Claude reads
+                try:
+                    i, ok = int(body["i"]), bool(body.get("ok", True))
+                except (KeyError, TypeError, ValueError):
+                    return self.send(400, {"error": "story/ok takes i and ok"})
+                def bk(d):
+                    have = set(d.get("beats_ok") or [])
+                    d["beats_ok"] = sorted(have | {i} if ok else have - {i})
+                update(rj, bk)
+                return self.send(200, {"ok": True})
             if path == "/scope":   # a saved note: all versions ("*") or one version (a name, None = main)
                 def sc(d):
                     for c in d["comments"]:
@@ -4018,12 +4074,20 @@ def make_handler(folder, token):
                 pick = body.get("style") if body["type"] == "approve" and isinstance(body.get("style"), str) else None
                 said = body.get("instructions") if body["type"] == "approve" and isinstance(body.get("instructions"), str) else ""
                 said = said.strip()[:4000]   # broll.NOTE_MAX, as New video's "Additional instructions for Claude"
-                if pick or said:   # the cut's Approve panel: the edit is made in this style, with these instructions
+                if pick or said or isinstance(body.get("motion"), dict):   # the cut's Approve panel: the edit is made in this style, with these instructions
                     d0 = load(rj)
                     if d0["stage"] != "cut" or d0.get("final"):
                         return self.send(409, {"error": "A style and instructions are picked on the cut only."})
-                    if pick and not set_edit_style(folder, pick):
+                    if pick and pick.startswith("recipe:"):   # a recipe card (recipes.py): <edit>/recipe.json, which style-edit reads
+                        try:
+                            from ai_editor import recipes
+                            recipes.use(library_root(), folder, pick[7:])
+                        except Exception as e:   # noqa: BLE001
+                            return self.send(409, {"error": str(e) or "That style could not be used. Pick another."})
+                    elif pick and not set_edit_style(folder, pick):
                         return self.send(409, {"error": "That style could not be used. Pick another, or try again once it is ready."})
+                    if isinstance(body.get("motion"), dict):   # the panel's Animation style: the edit's style.json motion look and amount
+                        set_edit_motion(folder, body["motion"])
                     if said:   # added to New video's instructions.md, which style-edit and visual-prep read
                         f = folder / "instructions.md"
                         had = f.read_text(encoding="utf-8").rstrip() if f.is_file() else ""
@@ -4039,7 +4103,8 @@ def make_handler(folder, token):
                         return False   # Claude is applying transcript changes: Stop first
                     d["events"].append({"type": body["type"], "stage": d["stage"], "round": d["round"],
                                         "at": now(), "handled": False, **({"stills": True} if d.get("stills") else {}),
-                                        **({"style": pick} if pick else {}), **({"instructions": said} if said else {})})
+                                        **({"style": pick} if pick else {}), **({"instructions": said} if said else {}),
+                                        **({"motion": body["motion"]} if isinstance(body.get("motion"), dict) else {})})
                     d["sent"] = True
                     d.pop("stopped", None)
                     if body["type"] == "approve" and (d["stage"] == "edit" and not d.get("stills") or d.get("final")):   # the finished video
@@ -5146,7 +5211,125 @@ def edit_style_picks(folder):
         had = None
     here = next((c["id"] for c in cards if had is not None and pf.picked(had, c["id"]) is None), None) or default_style(cards)
     line = lambda c: re.sub(r"^Copied by the editor\.\s*", "", c.get("line") or "")   # says nothing about the look: dropped
-    return {"styles": [{"id": c["id"], "name": c["name"], "line": line(c)} for c in cards], "here": here}
+    out = {"styles": [{"id": c["id"], "name": c["name"], "line": line(c)} for c in cards], "here": here}
+    try:   # the recipe cards (recipes.py, home's Pick a style): Approve picks one of these when there are any
+        from ai_editor import recipes
+        rc = recipes.for_page(library.path(make=False)) or {}
+        cur = recipes.of_edit(folder) or {}
+        out["recipes"] = [{"id": c["id"], "label": c["label"], "what": c["what"], "visuals": c["parts"]["visuals"]["label"]}
+                          for c in rc.get("cards") or []]
+        out["recipe_here"] = cur.get("base") or cur.get("id") or next((c["id"] for c in rc.get("cards") or [] if c.get("default")), None)
+    except Exception:   # noqa: BLE001  no recipes: the style cards as before
+        pass
+    return out
+
+
+ANIM_WORDS = re.compile(r"anim|motion|explainer|(?<!on)board|frames|blender|sketch|excalidraw|overlay|kinetic", re.I)   # in a skill's name
+ANIM_SKIP = re.compile(r"-(cli|audio|core|registry|studio|keyframes)$")   # tool skills, not a look
+ANIM_LOOKS = [("default", "Clean", "White cards, black ink"), ("board", "Dark board", "Near-black ground, silver-white ink"),
+              ("editorial", "Editorial", "Warm paper, black ink, red accent"), ("editorial-dark", "Editorial dark", "Dark ground, cream ink, orange accent"),
+              ("mono", "Mono", "White, black, IBM Plex Sans"), ("paper", "Paper", "Cream ground, black ink"),
+              ("poster-red", "Poster red", "Red ground, yellow accent"), ("poster-blue", "Poster blue", "Blue ground, coral accent")]
+
+
+def _anim_file():
+    import library
+    return library.path() / "anim-styles.json"
+
+
+def anim_choices(styles, recs=()):
+    """Approve the cut's Animation style list: the user's own (anim-styles.json in the library, newest first), the
+    styles on the home page, the skills whose name or description is about animation (skill_choices), and the motion
+    skill's built-in looks. Each {"kind", "id", "name", "about"}."""
+    try:
+        own = load(_anim_file())
+    except (OSError, ValueError, ImportError):
+        own = []
+    out = [{"kind": "own", "id": "own:" + o["name"], "name": o["name"], "about": o["text"]} for o in reversed(own) if o.get("name")]
+    out += [{"kind": "style", "id": st["id"], "name": st["name"], "about": st.get("line") or ""} for st in styles]
+    out += [{"kind": "recipe", "id": "recipe:" + r["id"], "name": r["label"], "about": r.get("visuals") or r.get("what") or ""} for r in recs]
+    out += anim_skills()
+    out += [{"kind": "look", "id": "look:" + k, "name": n, "about": a} for k, n, a in ANIM_LOOKS]
+    return out
+
+
+def anim_skills():
+    """Every skill the user has (skillrules.skill_dirs: the library's .claude/skills, then ~/.claude/skills) whose name says
+    it animates, as Approve the cut's Skills rows."""
+    try:
+        from ai_editor import skillrules
+    except Exception:   # noqa: BLE001
+        return []
+    out, seen = [], set()
+    for d in skillrules.skill_dirs():
+        for md in sorted(Path(d).glob("*/SKILL.md")):
+            n = md.parent.name
+            if n in seen or not ANIM_WORDS.search(n) or ANIM_SKIP.search(n):
+                continue
+            seen.add(n)
+            m = re.search(r"^description:\s*(.+)$", md.read_text(encoding="utf-8", errors="replace")[:4000], re.M)
+            about = (m.group(1).strip().strip('"\'') if m else "")
+            out.append({"kind": "skill", "id": "skill:" + n, "name": n.replace("-", " ").capitalize(),
+                        "about": "" if about in (">", ">-", "|") else about[:160]})
+    return out
+
+
+def anim_add(name, text):
+    """A user's own animation style (a name, and what it looks like or a link to a video like it), kept for every video."""
+    f = _anim_file()
+    try:
+        own = load(f)
+    except (OSError, ValueError):
+        own = []
+    own = [o for o in own if o.get("name") != name] + [{"name": name, "text": text}]
+    f.write_text(json.dumps(own, indent=1), encoding="utf-8")
+    return {"kind": "own", "id": "own:" + name, "name": name, "about": text}
+
+
+def library_root():
+    import library
+    return library.path(make=False)
+
+
+MOTION_LOOKS = ("default", "board", "paper", "editorial", "editorial-dark", "mono", "poster-red", "poster-green", "poster-blue")
+
+
+def set_edit_motion(folder, m):
+    """The cut's Approve panel's Animation style onto <edit>/style.json "motion" (look, amount), which the motion skill
+    reads (motion.py look_for, motion_cfg). Unknown looks and amounts outside 0-1 are left out."""
+    sp = Path(folder) / "style.json"
+    st = load(sp) if sp.is_file() else {}
+    mo = st.get("motion") if isinstance(st.get("motion"), dict) else {}
+    pick = m.get("pick") if isinstance(m.get("pick"), dict) else None
+    kind, pid = (pick or {}).get("kind"), str((pick or {}).get("id") or "")
+    if kind == "look" and pid[5:] in MOTION_LOOKS:
+        m = {**m, "look": pid[5:]}
+    elif kind == "recipe":   # another recipe's visuals part swapped into this edit's recipe (recipes.mix)
+        from ai_editor import recipes
+        cur = recipes.of_edit(folder)
+        if cur:
+            recipes.use(library_root(), folder, cur.get("base") or cur["id"], {**(cur.get("swaps") or {}), "visuals": pid[7:]})
+        else:
+            kind, pick = "style", {**pick, "name": pick.get("name")}
+    if kind in ("own", "style", "skill"):   # said to Claude in instructions.md, which style-edit and visual-prep read
+        name, about = str(pick.get("name") or "")[:80], str(pick.get("about") or "")[:2000]
+        line = {"own": f"Animation style: {name}. {about}",
+                "style": f"Animation style: make the animations look like the {name} style's.",
+                "recipe": f"Animation style: make the animations look like the {name} style's.",
+                "skill": f"Animation style: build the animations with the {pid[6:]} skill ({name})."}[kind]
+        f = Path(folder) / "instructions.md"
+        had = f.read_text(encoding="utf-8").rstrip() if f.is_file() else ""
+        f.write_text((had + "\n\n" if had else "") + line.strip() + "\n", encoding="utf-8")
+    if m.get("look") in MOTION_LOOKS:
+        mo["look"] = m["look"]
+    try:
+        if m.get("amount") is not None and 0 <= float(m["amount"]) <= 1:
+            mo["amount"] = float(m["amount"])
+    except (TypeError, ValueError):
+        pass
+    if mo:
+        st["motion"] = mo
+        sp.write_text(json.dumps(st, indent=1), encoding="utf-8")
 
 
 def set_edit_style(folder, sid):
@@ -6398,6 +6581,27 @@ def demo_sessions(tmp, opened, typed):
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
 
+def demo_story(tmp):
+    """The Storyboard panel's data: each visual lands on the beat its word is said in, the nth time."""
+    f = tmp / "story"
+    f.mkdir()
+    (f / "beats.json").write_text(json.dumps([{"i": 0, "start": 0, "end": 2, "text": "use TikTok"},
+                                               {"i": 1, "start": 2.4, "end": 5, "text": "TikTok again"}]), encoding="utf-8")
+    (f / "words.json").write_text(json.dumps([{"text": "TikTok,", "start": 0.5}, {"text": "tiktok", "start": 3.0}]), encoding="utf-8")
+    (f / "visuals.json").write_text(json.dumps([{"kind": "title", "text": "Hi\nthere"},
+                                                 {"kind": "logo", "word": "TikTok", "nth": 2, "brand": "TikTok"}]), encoding="utf-8")
+    (f / "style.json").write_text(json.dumps({"skill": "my-style", "handle": "own-x"}), encoding="utf-8")
+    r = story(f, {"beats_ok": [1]})
+    assert [[v["kind"] for v in b["visuals"]] for b in r["beats"]] == [["Title card"], ["Logo"]], r
+    assert r["beats"][0]["visuals"][0]["what"] == "Hi there" and r["skill"] == "my-style" and r["ok"] == [1], r
+    assert story(tmp, {})["beats"] == [], "no beats.json: the page makes one beat per line"
+    set_edit_motion(f, {"pick": {"kind": "look", "id": "look:board"}, "amount": 0.5})
+    set_edit_motion(f, {"pick": {"kind": "own", "id": "own:Sand", "name": "Sand", "about": "Deep blue, amber, one object."}})
+    assert "Animation style: Sand. Deep blue, amber, one object." in (f / "instructions.md").read_text(encoding="utf-8")
+    set_edit_motion(f, {"look": "nope", "amount": 7})
+    assert load(f / "style.json")["motion"] == {"look": "board", "amount": 0.5} and load(f / "style.json")["skill"] == "my-style"
+
+
 def demo():
     import contextlib
     import io
@@ -6405,6 +6609,7 @@ def demo():
     tmp = Path(tempfile.mkdtemp(prefix="review_demo_"))
     os.environ["AI_EDITOR_HOME"] = str(tmp / "home")   # start records the folder in the library index there
     os.environ.setdefault("AI_EDITOR_CLAUDE", shutil.which("true") or "true")   # a learn job never runs the real Claude Code here
+    demo_story(tmp)
     demo_timings(tmp)
     demo_learn_edits(tmp)
     demo_bake(tmp)
