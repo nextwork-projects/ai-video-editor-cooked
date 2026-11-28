@@ -16,7 +16,7 @@ for s in "$T/fetch.py demo" "$T/editplan.py demo" "$T/visual.py demo" "$T/graphi
   "$A/style-edit/scripts/plan.py demo" "$A/style-edit/scripts/edit.py demo" "$A/style-edit/scripts/export_nle.py demo" "$A/style-edit/scripts/chapters.py demo" "$A/style-edit/scripts/source.py demo" \
   "$A/style-edit/scripts/matte.py demo" "$A/clips/scripts/clips.py demo" "$A/broll-reel/scripts/reel.py demo" "$A/setup/scripts/setup.py demo" \
   "$A/taste/scripts/taste.py demo" "$A/taste/scripts/learn.py demo" "$A/style-edit/scripts/face.py demo" "$A/style-edit/scripts/check.py demo" \
-  "$A/style-edit/scripts/quality.py demo" "$A/style-edit/scripts/sfx.py demo" "$A/style-edit/scripts/sheet.py demo" "$A/style-edit/scripts/ai_tells.py demo" \
+  "$A/style-edit/scripts/quality.py demo" "$A/style-edit/scripts/gate.py demo" "$A/style-edit/scripts/sfx.py demo" "$A/style-edit/scripts/sheet.py demo" "$A/style-edit/scripts/ai_tells.py demo" \
   "$A/style-edit/scripts/route.py demo" "$A/motion/scripts/motion.py demo" "$A/motion/scripts/check_clip.py demo" \
   "$A/motion/scripts/check_motion.py demo" "$A/motion/scripts/check_composition.py demo" "$A/motion/scripts/measure_ink.py demo" \
   "$A/motion/scripts/clip_motion.py demo" "$A/style-edit/scripts/style_check.py demo" "$A/product-video/scripts/gates.py demo" "$A/product-video/scripts/product.py demo" \

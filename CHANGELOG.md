@@ -2,6 +2,9 @@
 
 What changed for every user, newest first.
 
+## ai-editor 2.7.65, creator-teardown 2.7.65 (2026-11-28)
+- Claude checks every draft before it reaches you. Seven checks run on the rendered video: text and pictures inside the safe zone, nothing over your face, no black, flashing or frozen frames, one clean audio track as long as the video with no clipping, no picture shown twice, captions at your size, and your saved settings (zooms a minute, zoom kind, pause length). A draft that fails one is fixed and rendered again before you see it. Under each draft the page says "7 of 7 checks passed", or which check Claude skipped and why.
+
 ## ai-editor 2.7.63, creator-teardown 2.7.63 (2026-11-28)
 - The Trial reels tab works on every edit. Before, it showed on edits with no trial reels plan but jumped straight back to Notes when clicked. Now it lists the trial reels you've made (Open), and + New trial reel makes one from this edit with all your edits kept. When Claude plans trial reels, the tab shows that plan as before.
 
