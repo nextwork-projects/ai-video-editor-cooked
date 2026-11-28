@@ -11,6 +11,13 @@ What changed for every user, newest first.
 - Fewer buttons: the Cut panel keeps Review, Cut & review, Keep per mistake, the pause setting, Remove filler words, and Undo and Save at the bottom. The Script no longer repeats them.
 - New Storyboard tool: one card per beat with a still from the video, the line, the visual planned on it and the style in use. Approve a beat or comment on it (a note at that beat). Claude sees the beats you approved.
 - Properties only shows while something is picked, so one tool card is open at a time.
+- Pick a style is one page of style cards, each with a real still from a past edit. One pick sets the cut, captions, title, layout, visuals and sound. Before, a skill tree asked four steps (format, cut, look, visuals) and showed skill names.
+- Mix and match: keep a style and take any one part (cut, captions, title, layout, visuals or sound) from another style. Save the mix under a name and it becomes a new style card in your library (`custom/recipes/`).
+- Each style is a recipe: one folder per kind of video with its parts, up to 20 rules for that kind only, and the render checks it must pass. Your skill tree's formats load as recipes.
+- When the footage and your words make the kind of video clear (a tall talking take, say), Claude picks the style and asks nothing. Otherwise it asks once, with at most 3 styles.
+- The review page says which style the edit used. Swap the style there and Claude remakes the edit with the new one.
+- Rules can belong to one kind of video (`taste.py add --recipe reel`). An edit only gets the every-video rules and its own recipe's rules. `taste.py types` proposes a kind for each every-video rule as a sheet to review; `--apply` moves them after you check it.
+- Reference reels live in one library (`custom/references/`), each linked to the recipes it shows. At the stills, Claude puts the draft's stills over the reference's to compare.
 
 ## ai-editor 2.7.63, creator-teardown 2.7.63 (2026-11-28)
 - The Trial reels tab works on every edit. Before, it showed on edits with no trial reels plan but jumped straight back to Notes when clicked. Now it lists the trial reels you've made (Open), and + New trial reel makes one from this edit with all your edits kept. When Claude plans trial reels, the tab shows that plan as before.

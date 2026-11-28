@@ -2,16 +2,23 @@
 """The user's own taste: every correction they give, kept so they never give it twice.
 
     python3 taste.py add <section> "<rule>" [--set key.path=value] [--video edits/NAME] [--style <style.json|edits/NAME>]
-                                  [--edit edits/NAME]
+                                  [--recipe <recipe id or type>] [--edit edits/NAME]
                                   a correction as a rule. Same rule again = the old one is edited, never a
                                   second copy. --set: the setting the scripts read. --video: only this video
                                   (default: every video). --style: only that creator's style (the one the edit
                                   used): style.overrides.json and its edit-like-<slug> skill (styleskill.py).
-                                  --edit: the edit it was said on (for the report).
+                                  --recipe: only edits made with that recipe (recipes.py), or every recipe of
+                                  that type (reel, youtube, board, demo). --edit: the edit it was said on.
     python3 taste.py report       every rule: times applied, times corrected, the last edit where the user
                                   had to correct it again after it was applied (a regression)
     python3 taste.py show [--edit edits/NAME]   taste.md + taste.json; with --edit, also that video's own
-                                  rules, and the word rules count as applied to it
+                                  rules and its recipe's rules (<edit>/recipe.json: rules scoped to the recipe
+                                  or its types, and the recipe's rules.md), and the word rules count as applied to it.
+                                  Rules scoped to another recipe are never handed over.
+    python3 taste.py types [--out FILE]   proposes a recipe type for every live every-video rule (reel, youtube,
+                                  board, demo, or keep for every video) as a review sheet (Markdown table).
+                                  Reads rules.json, changes nothing.
+    python3 taste.py types --apply FILE   moves each rule to the scope in the sheet's "Scope" column (after review)
     python3 taste.py forget <id>  remove a rule (and its setting and its taste.md line)
     python3 taste.py off <id> | on <id>   turn a rule off (kept, stops applying: its setting and taste.md line
                                   come out) or back on
@@ -33,15 +40,15 @@ Files in ~/.ai-video-editor/ (AI_EDITOR_HOME overrides; outside the plugin, so u
               {"cut": {"max_pause": 0.2}, "captions": {"size_pct": 7}, "zoom": {"per_min": 4},
                "sfx": false, "layout": {"mode": "split"}}
   rules.json  the same rules with their history: [{"id", "section", "rule", "setting", "value", "scope"
-              ("all" | "video:<name>" | "style:<slug>", with "style": its style.json), "corrections": [{"edit", "at", "rule", "value"}], "applied",
+              ("all" | "video:<name>" | "style:<slug>", with "style": its style.json | "recipe:<id or type>"), "corrections": [{"edit", "at", "rule", "value"}], "applied",
               "applied_in": [edit names], "since_fix", "regressions": [{"edit", "at"}], "off": true when turned off}]
   <edit>/rules-applied.json  which rules the edit's last runs handed over, per caller: {"plan.py": [ids], "show": [ids]}
               (review.py puts them on the round: "This draft used N of your rules")
   suggestions.jsonl  corrections the user said would help everyone: {"at", "what", "rule", "owner", "example"}
 
 How a rule is applied: plan.py, build_timeline.py and retakes.py call load_json() (their only hook). It returns
-taste.json, then the style.overrides.json of the creator style the edit used, then the "this video only"
-settings of the edit being worked on (each wins over the one before), and counts every setting
+taste.json, then the style.overrides.json of the creator style the edit used, then the settings of the edit's
+recipe rules, then the "this video only" settings of the edit being worked on (each wins over the one before), and counts every setting
 rule it hands over as applied to that edit. Word rules are counted by `show --edit`.
 Stdlib only. Exit codes: 0 ok, 1 error, 2 usage
 """
@@ -376,6 +383,16 @@ def style_scope(edit=None, style=None):
     return styleskill.scope(src[0]), styleskill.load_overrides(src[0])
 
 
+def recipe_scopes(edit):
+    """The scopes of the recipe an edit used (<edit>/recipe.json): "recipe:<id>", its mashup base and its types."""
+    from ai_editor import recipes
+    r = recipes.of_edit(edit)
+    if not r:
+        return []
+    ids = [r["id"], r.get("mashup_of"), *(r.get("types") or [])]
+    return [f"recipe:{x}" for x in dict.fromkeys(i for i in ids if i)]
+
+
 def load_json(edit_dir=None, count=True, style=None):
     """THE HOOK. What plan.py and build_timeline.py read: taste.json, then the overrides of the creator style
     the edit used (style_scope), then the "this video only" settings of the edit being worked on (found
@@ -390,9 +407,10 @@ def load_json(edit_dir=None, count=True, style=None):
         return data
     name = edit.resolve().name if edit else None
     rules = load_rules()
-    mine = [r for r in rules if r.get("setting") and not r.get("off") and r["scope"] in ("all", f"video:{name}", sc)]
-    for r in mine:
-        if r["scope"].startswith("video:"):
+    rsc = recipe_scopes(edit)
+    mine = [r for r in rules if r.get("setting") and not r.get("off") and r["scope"] in ("all", f"video:{name}", sc, *rsc)]
+    for r in sorted(mine, key=lambda r: r["scope"].startswith("video:")):   # the recipe's, then this video's
+        if r["scope"].startswith(("video:", "recipe:")):
             data = set_key(data, r["setting"], r["value"])
     if count and "--dry-run" not in sys.argv[1:]:
         # ponytail: caller found by script name; give load_json a key filter if a third caller appears
@@ -421,7 +439,17 @@ def show(edit=None):
         st = [r for r in rules if sc and r["scope"] == sc and not r.get("off")]
         if st:
             out.append(f"## This style (@{sc[6:]})\n" + "\n".join(f"- {r['rule']}" for r in st) + "\n" + json.dumps(over))
-        word = lambda r: not r.get("setting") and not r.get("off") and r["scope"] in ("all", f"video:{name}", sc)
+        rsc = recipe_scopes(edit)
+        if rsc:
+            from ai_editor import recipes
+            rec = recipes.of_edit(edit)
+            lib = recipes.get(None, rec["id"]) if rec.get("id") else None
+            own_md = recipes.rules(lib) if lib else []
+            rr = [r for r in rules if r["scope"] in rsc and not r.get("off")]
+            out.append(f"## This recipe ({rec.get('label') or rec['id']})\n" + "\n".join(
+                [f"- {r['rule']}" for r in rr] + [f"- {x}" for x in own_md]) if rr or own_md else
+                f"## This recipe ({rec.get('label') or rec['id']})\n(no rules for this recipe yet)")
+        word = lambda r: not r.get("setting") and not r.get("off") and r["scope"] in ("all", f"video:{name}", sc, *rsc)
         mark_applied(rules, word, name)
         save_rules(rules)
         record(Path(edit), "show", [r["id"] for r in rules if word(r)])
@@ -437,7 +465,7 @@ def report():
     for r in sorted(rules, key=order):
         setting = f"  [{r['setting']} = {json.dumps(r['value'])}]" if r.get("setting") else ""
         scope = ("every video" if r["scope"] == "all" else f"this style (@{r['scope'][6:]})" if r["scope"].startswith("style:")
-                 else r["scope"].replace("video:", "only ")) + (
+                 else f"recipe {r['scope'][7:]}" if r["scope"].startswith("recipe:") else r["scope"].replace("video:", "only ")) + (
             ", from a review note" if r.get("from") == "review" else "")
         reg = r["regressions"][-1] if r["regressions"] else None
         lines.append(f"#{r['id']} {r['section']}: {r['rule']}{setting}")
@@ -452,6 +480,80 @@ def report():
     if rev:
         lines.append(f"{len(rev)} came from review-page notes: " + ", ".join(f"#{r['id']}" for r in rev))
     return "\n".join(lines)
+
+
+# ---------- rule types (taste.py types): which kind of video an every-video rule is really about ----------
+
+TYPE_WORDS = {   # ponytail: word lists, so every proposal is a guess for review; the sheet shows the words that matched
+    "reel": ("reel", "hook", "9:16", "tall", "neckline", "under the chin", "fahhh", "skit", "comment ", "one-word caption",
+             "riser", "trial", "above my head", "above his head", "intern", "first second", "loop"),
+    "youtube": ("long-form", "long form", "youtube", "chapter", "16:9", "wide", "intro photo", "b-roll", "archive",
+                "camera box", "section", "title card", "topic"),
+    "board": ("board", "diagram", "excalidraw", "tile", "concept", "drawing", "drawn", "canvas", "arrow", "node", "globe"),
+    "demo": ("demo", "screen recording", "screen share", "inset", "cursor", "scroll recording", "the whole screen",
+             "api key", "terminal", "code"),
+}
+
+
+def propose_type(rule):
+    """(scope, words that matched) for one rule: "recipe:<type>" for the type with the most hits, "all" for none."""
+    t = " " + rule.lower() + " "
+    hits = {k: [w for w in ws if w in t] for k, ws in TYPE_WORDS.items()}
+    best = max(hits, key=lambda k: len(hits[k]))
+    if not hits[best]:
+        return "all", []
+    if best == "youtube" and hits["board"]:   # the camera box and sections live on the board explainers
+        best = "board"
+    return f"recipe:{best}", hits[best]
+
+
+def types_sheet():
+    """The review sheet: every live every-video rule with its proposed scope."""
+    live = [r for r in load_rules() if r["scope"] == "all" and not r.get("off")]
+    rows, n = [], {}
+    for r in live:
+        sc, why = propose_type(r["rule"])
+        n[sc] = n.get(sc, 0) + 1
+        cell = lambda x: str(x).replace("|", "/").replace("\n", " ")
+        rows.append(f"| {r['id']} | {cell(r['section'])} | {cell(r['rule'])} | {sc} | {cell(', '.join(why))} |")
+    head = [f"# Rule types: {len(live)} rules for every video", "",
+            "Each rule that is really about one kind of video gets that kind as its scope, so a reel never gets a",
+            "YouTube rule. Change the Scope column where the guess is wrong: `all` (every video), `recipe:reel`,",
+            "`recipe:youtube`, `recipe:board`, `recipe:demo`, or one recipe (`recipe:just-talking`, see",
+            "`recipes.py list`). Then run `taste.py types --apply <this file>`. Nothing changes before that.", "",
+            "Proposed: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items(), key=lambda x: -x[1])), "",
+            "| Id | Section | Rule | Scope | Why |", "|---|---|---|---|---|"]
+    return "\n".join(head + rows) + "\n"
+
+
+def apply_types(sheet):
+    """Move each rule to the scope in the sheet. An every-video rule leaves taste.md and taste.json when it gets a
+    recipe scope (and comes back when set to all). Returns the number moved."""
+    want = {}
+    for line in Path(sheet).read_text(encoding="utf-8").splitlines():
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(c) >= 4 and c[0].isdigit() and (c[3] == "all" or re.fullmatch(r"recipe:[a-z0-9-]+", c[3])):
+            want[int(c[0])] = c[3]
+    rules, moved = load_rules(), 0
+    for r in rules:
+        to = want.get(r["id"])
+        if not to or to == r["scope"] or not (r["scope"] == "all" or r["scope"].startswith("recipe:")) or r.get("off"):
+            continue
+        if r["scope"] == "all":
+            drop_rule(r["section"], r["rule"])
+            if r.get("setting"):
+                save_json(unset_key(read_json(), r["setting"]))
+        elif to == "all":
+            add_rule(r["section"], r["rule"])
+            if r.get("setting"):
+                save_json(set_key(read_json(), r["setting"], r["value"]))
+        r["scope"] = to
+        moved += 1
+    save_rules(rules)
+    if moved:
+        from ai_editor import styleskill
+        styleskill.write()
+    return moved
 
 
 REPO = "nextwork-projects/ai-video-editor-cooked"
@@ -643,6 +745,38 @@ def demo():
         assert "this style (@alice)" in report() and "Captions smaller" in show(eb)
         assert "Said 1x" in (Path(d) / "skills" / "edit-like-alice" / "SKILL.md").read_text(encoding="utf-8")
         assert "Captions bigger again" in (Path(d) / "skills" / "my-style" / "SKILL.md").read_text(encoding="utf-8")
+        # a recipe scope: only edits made with that recipe (or a recipe of that type) get it, never taste.md
+        from ai_editor import recipes
+        rd = Path(d) / "lib" / "custom" / "recipes" / "just-talking"
+        rd.mkdir(parents=True)
+        (rd / "recipe.json").write_text(json.dumps({"label": "Just talking", "aspect": "9:16", "types": ["reel"],
+                                                    "parts": {p: {"from": "just-talking"} for p in recipes.PARTS}}), encoding="utf-8")
+        (rd / "rules.md").write_text("# Just talking\n\n- Title box under the chin\n", encoding="utf-8")
+        ec = Path(d) / "edits" / "vid-c"
+        ec.mkdir()
+        (ec / "cut.mp4").write_bytes(b"")
+        recipes.use(None, ec, "just-talking")
+        st, reel = add("captions", "Captions at the neckline on reels", "captions.y_pct", 71, scope="recipe:reel", edit=ec)
+        add("layout", "Board full frame on YouTube", scope="recipe:youtube", edit=ed)
+        assert "neckline" not in md_path().read_text(encoding="utf-8") and "y_pct" not in read_json().get("captions", {})
+        sys.argv = ["plan.py", "s.json", str(ec / "words.json")]
+        assert load_json()["captions"]["y_pct"] == 71 and "y_pct" not in load_json(ed, count=False)["captions"]
+        sh = show(ec)
+        assert "## This recipe (Just talking)" in sh and "neckline on reels" in sh and "Title box under the chin" in sh, sh
+        assert "Board full frame" not in sh and "Board full frame" not in show(ed) and "recipe reel" in report()
+        assert "Board full frame" not in show()   # no edit: only the every-video rules
+        # the rule-type sheet proposes, changes nothing; --apply moves what the sheet says
+        add("captions", "On reels the hook title sits under the chin")
+        before = rules_path().read_text(encoding="utf-8")
+        sheet = types_sheet()
+        assert rules_path().read_text(encoding="utf-8") == before
+        hook = next(x for x in load_rules() if x["rule"].startswith("On reels the hook"))
+        assert f"| {hook['id']} | Captions | On reels the hook title sits under the chin | recipe:reel |" in sheet, sheet
+        assert propose_type("Captions bigger again") == ("all", []) and propose_type("Diagrams are big")[0] == "recipe:board"
+        f = Path(d) / "sheet.md"
+        f.write_text(sheet, encoding="utf-8")
+        assert apply_types(f) >= 1 and next(x for x in load_rules() if x["id"] == hook["id"])["scope"] == "recipe:reel"
+        assert "under the chin" not in md_path().read_text(encoding="utf-8") and "under the chin" in show(ec)
     sys.argv = old_argv
     for k, v in (("AI_EDITOR_SKILLS", old_skills), ("AI_EDITOR_LIBRARY", old_lib)):
         if v is None:
@@ -672,8 +806,8 @@ def main():
         if flag("--set"):
             setting, _, raw = flag("--set").partition("=")
             value = parse(raw)
-        video, style = flag("--video"), flag("--style")
-        scope = f"video:{edit_name(video)}" if video else "all"
+        video, style, rec = flag("--video"), flag("--style"), flag("--recipe")
+        scope = f"video:{edit_name(video)}" if video else f"recipe:{rec}" if rec else "all"
         if style:
             from ai_editor import styleskill
             src = styleskill.sources(style)
@@ -682,12 +816,20 @@ def main():
                          "give one creator-teardowns/<handle>/style.json")
             style, scope = src[0], styleskill.scope(src[0])
         status, r = add(a[1], a[2], setting, value, scope, flag("--edit") or video, style=style)
-        where = "this video only" if video else f"this style, skill {styleskill.name(style)}" if style else "every video, skill my-style"
+        where = "this video only" if video else f"recipe {rec}" if rec else f"this style, skill {styleskill.name(style)}" if style else "every video, skill my-style"
         print(f"{status}: #{r['id']} {r['section']}: {r['rule']}" + (f" [{setting} = {json.dumps(value)}]" if setting else "")
               + f" ({where}) -> {rules_path()}")
         if status == "regression":
             print(f"note: already applied {r['applied']}x, and it had to be said again. Check why it did not "
                   "hold: a setting no script reads, or a word rule too vague to follow.")
+    elif cmd == "types":
+        if flag("--apply"):
+            print(f"moved {apply_types(flag('--apply'))} rules -> {rules_path()}")
+        elif flag("--out"):
+            Path(flag("--out")).write_text(types_sheet(), encoding="utf-8")
+            print(f"sheet -> {flag('--out')}")
+        else:
+            print(types_sheet())
     elif cmd == "suggest" and len(a) >= 3 and flag("--owner"):
         r = suggest(a[1], a[2], flag("--owner"), flag("--example") or "")
         print(f"suggested: {r['rule']} ({r['owner']}) -> {suggestions_path()}")
