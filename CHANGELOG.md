@@ -2,6 +2,11 @@
 
 What changed for every user, newest first.
 
+## ai-editor 2.7.67, creator-teardown 2.7.67 (2026-11-28)
+- The window title and the Making count only count videos a Claude is working on. Before, every unfinished folder in edits/ counted ("Making 38" with nothing running). Videos nobody is on now say Stopped.
+- cooked. has an app icon. Setup puts cooked. in ~/Applications on a Mac: double-click it and the editor opens in its own window, with the pan icon in the Dock (right-click it, Options, Keep in Dock). A second click brings the window back instead of opening another. Open several cooked. pages at once as tabs: New Tab (⌘T) or the + in the tab bar, New Window (⌘N), and a video's editor opens as a new tab. Drag a tab out to make it its own window; Window > Merge All Windows puts them back together. The page keeps running after you close the window, and links to other sites open in your browser. On Linux, cooked. is in the applications menu.
+- With the Claude desktop app installed, Settings has "Each video opens in": Claude app or Terminal. On Claude app, every video you add gets its own session in the Claude app instead of a Terminal window. If no Claude app session is listening, one opens with the prompt typed in; press Enter and it starts a session for each video. The default follows where you opened the editor. Without the app, nothing changes: each video opens in Terminal.
+
 ## ai-editor 2.7.66, creator-teardown 2.7.66 (2026-11-28)
 - A sound's wave on the timeline scales with its volume: half volume, half height. Dragged to silence, the wave is gone. Before, it shrank on a gentle curve, so a quiet clip still looked loud, and a muted clip still showed a line.
 
