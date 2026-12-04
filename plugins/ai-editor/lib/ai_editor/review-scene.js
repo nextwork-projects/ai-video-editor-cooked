@@ -603,10 +603,12 @@ SC.add=function(what,item,kind,asset,pref){const t=item.start??scNow(),it={id:sc
   return SC.change('add '+what,s=>{if(asset)(s.assets=s.assets||{})[it.asset]=asset;const tr=scPlace(s,it.type,it.start,it.end,pref);tr.items.push(it);tr.items.sort((a,b)=>a.start-b.start)}).then(()=>{SC.sel=new Set([it.id]);SC.zone='v';SC.show();return it.id})};
 // a text in a look (SCLOOK) at t: the look's words, size and place, at (px, py) % of the frame when dropped on the video,
 // on the track it was dropped on when free. One undo. edit: the caret goes in it, ready to type
+// the Text panel's Font: the font new texts get, and picked texts change to (one undo). Kept per browser
+try{SC.font=localStorage.getItem('review-scfont')||''}catch(e){SC.font=''}
 SC.addLook=function(k,t,o={}){const L=SCLOOK[k]||SCLOOK.box,W=SC.s.width,H=SC.s.height,ex=L[2]&&L[2].add,add=typeof ex==='function'?ex(W,H):ex||{};
   const it={type:'text',name:'Text',text:'Your text',font:'TikTok Sans',weight:700,size:72,color:'#FFFFFF',align:'center',line_height:1.15,box:null,outline:null,shadow:null,
     x:Math.round(W/2),y:Math.round(H*.4),w:Math.round(W*.8),rotation:0,opacity:1,...add,start:t};
-  Object.assign(it,L[1](it));if(o.px!=null){it.x=Math.round(o.px/100*W);it.y=Math.round(o.py/100*H)}
+  Object.assign(it,L[1](it));if(SC.font)it.font=SC.font;if(o.px!=null){it.x=Math.round(o.px/100*W);it.y=Math.round(o.py/100*H)}
   return SC.add('text',it,'visual',null,o.track).then(id=>{if(o.edit!==false&&id)setTimeout(()=>SC.editText(id,true),60);return id})};
 SC.addText=t=>SC.addLook('box',t);
 SC.addShape=t=>SC.add('shape',{type:'shape',name:'Shape',fill:'#FFFFFF',stroke:null,x:SC.s.width/2,y:SC.s.height/2,w:400,h:400,rotation:0,opacity:1,radius:24,start:t});
@@ -714,6 +716,10 @@ $('railinsp').onclick=()=>{if(scPcol())return scProps(SC.noprops);if(SC.noside||
 .sctl{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .sctlk{display:grid;grid-template-rows:1fr auto;place-items:center;gap:4px;height:100px;padding:10px 6px 7px;border:0;border-radius:10px;background:#2C2C2E;cursor:grab;outline:1.5px solid transparent;outline-offset:-1.5px;min-width:0}
 .sctlk:hover{outline-color:var(--line2)}.sctlk.on{outline-color:#FFFFFF}.sctlk:active{cursor:grabbing}.sctlk em{font-style:normal;font-size:12px;line-height:16px;color:rgba(255,255,255,.75)}
+.scfont{position:relative;display:flex;align-items:center;gap:10px;margin:2px 0 10px}.scfont>span{font-size:13px;color:var(--muted);flex-shrink:0}
+#scfontb{flex:1;display:flex;align-items:center;justify-content:space-between;gap:8px;height:36px;padding:0 10px 0 12px;border-radius:9px;border:1px solid var(--line2);background:none;color:var(--strong);font-size:14px;cursor:pointer}#scfontb:hover{border-color:var(--ink2)}
+#scfontl{position:absolute;left:44px;right:0;top:42px;z-index:5;max-height:320px;overflow:auto;padding:4px;border-radius:10px;background:var(--raise,var(--panel));border:1px solid var(--line2);box-shadow:var(--pop,0 8px 24px rgba(0,0,0,.4))}#scfontl[hidden]{display:none}
+#scfontl button{display:block;width:100%;height:36px;padding:0 10px;border:0;border-radius:7px;background:none;color:var(--ink);font-size:15px;text-align:left;cursor:pointer}#scfontl button:hover,#scfontl button.on{background:var(--chip)}
 .sctlw{max-width:100%;overflow:hidden;text-align:center;line-height:1.25}.sctlw span{white-space:pre}
 .sced .scedtip{position:absolute;left:50%;top:100%;margin-top:calc(10px / var(--k));transform:translateX(-50%);padding:calc(4px / var(--k)) calc(8px / var(--k));border-radius:calc(6px / var(--k));background:rgba(0,0,0,.8);color:#FFFFFF;
   font:500 calc(12px / var(--k)) system-ui,sans-serif;white-space:nowrap;pointer-events:none;-webkit-text-stroke:0!important;text-shadow:none!important;-webkit-user-select:none;user-select:none}
@@ -723,11 +729,23 @@ $('railinsp').onclick=()=>{if(scPcol())return scProps(SC.noprops);if(SC.noside||
 {const x=document.createElement('div');x.id='xbody';x.hidden=true;$('tside').appendChild(x)}
 SC.textPanel=function(){const B=$('xbody');if(B._done)return;B._done=1;const W=SC.s?SC.s.width:1080,H=SC.s?SC.s.height:1920;
   const tile=k=>{const[n,f,o]=SCLOOK[k],ex=o&&o.add,add=typeof ex==='function'?ex(W,H):ex||{},it={size:72,weight:700,...add},st=f(it),z=it.size,L=Math.max(...String(add.text||'Your text').split('\n').map(l=>l.length)),px=Math.max(11,Math.min(30,z*.25,150/L));
-    return `<button class="sctlk" draggable="true" data-addlook="${k}" title="Add ${esc((o&&o.name||n).toLowerCase())}" aria-label="Add ${esc((o&&o.name||n).toLowerCase())}"><span class="sctlw"><span style="font-family:'TikTok Sans',system-ui,sans-serif;font-weight:${it.weight};font-size:${px.toFixed(1)}px;line-height:${it.line_height||1.2};${scLookCss(st,px,z)}">${esc(add.text||'Your text')}</span></span><em>${esc(o&&o.name||n)}</em></button>`};
+    return `<button class="sctlk" draggable="true" data-addlook="${k}" title="Add ${esc((o&&o.name||n).toLowerCase())}" aria-label="Add ${esc((o&&o.name||n).toLowerCase())}"><span class="sctlw"><span class="sctlf" style="font-family:'${esc(SC.font||'TikTok Sans')}',system-ui,sans-serif;font-weight:${it.weight};font-size:${px.toFixed(1)}px;line-height:${it.line_height||1.2};${scLookCss(st,px,z)}">${esc(add.text||'Your text')}</span></span><em>${esc(o&&o.name||n)}</em></button>`};
   B.innerHTML=`<button class="scaddt" id="scaddt" title="Add a text at the playhead and type"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>Add text</button>
+    <div class="scfont"><span>Font</span><button type="button" id="scfontb" aria-haspopup="listbox"></button><div id="scfontl" role="listbox" hidden>${TFONTS.map(f=>`<button type="button" role="option" data-font="${esc(f)}" style="font-family:'${esc(f)}',system-ui,sans-serif">${esc(f)}</button>`).join('')}</div></div>
     <p class="tsub" id="sctsub">Click a look to add it at the playhead. Drag one onto the video or the timeline to put it there.</p>
-    <div class="sctl" role="group" aria-label="Text looks">${Object.keys(SCLOOK).map(tile).join('')}</div>`;scMarkLooks()};
-$('xbody').addEventListener('click',e=>{if(!SC.on)return;if(e.target.closest('#scaddt'))return SC.addText(scNow());const b=e.target.closest('[data-addlook]');if(!b)return;
+    <div class="sctl" role="group" aria-label="Text looks">${Object.keys(SCLOOK).map(tile).join('')}</div>`;scMarkLooks();scFontShow()};
+function scFontShow(){const B=$('xbody');if(!B||!B._done)return;const its=SC.on?scRestylable().map(id=>scGet(id).it).filter(i=>i.type==='text'):[],
+    f=its.length&&its.every(i=>i.font===its[0].font)?its[0].font:its.length?'Mixed':SC.font||'TikTok Sans',b=$('scfontb');
+  b.innerHTML=`<span style="font-family:'${esc(f)}',system-ui,sans-serif">${esc(f)}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>`;
+  B.querySelectorAll('[data-font]').forEach(x=>x.classList.toggle('on',x.dataset.font===f));B.querySelectorAll('.sctlf').forEach(x=>x.style.fontFamily=`'${SC.font||'TikTok Sans'}',system-ui,sans-serif`)}
+$('xbody').addEventListener('click',e=>{if(!SC.on)return;
+  if(e.target.closest('#scfontb')){const l=$('scfontl');l.hidden=!l.hidden;if(!l.hidden)l.querySelector('.on')?.scrollIntoView({block:'nearest'});return}
+  const fb=e.target.closest('[data-font]');if(fb){const f=fb.dataset.font;$('scfontl').hidden=true;SC.font=f;try{localStorage.setItem('review-scfont',f)}catch(x){}
+    const ids=scRestylable().filter(id=>scGet(id).it.type==='text');
+    if(ids.length)SC.change(ids.length>1?'fonts':'font',s=>ids.forEach(id=>{const o=scAll(s).find(o=>o.it.id===id);if(o)o.it.font=f})).then(ok=>{if(ok){SC.show();$('ibody')._h=null;SC.insp();toast(`${f}. Undo (⌘Z) puts the old font back.`)}});
+    else toast(`New text uses ${f}.`);
+    return scFontShow()}
+  if(e.target.closest('#scaddt'))return SC.addText(scNow());const b=e.target.closest('[data-addlook]');if(!b)return;
   const ids=scRestylable();if(ids.length)return SC.restyle(ids,b.dataset.addlook);SC.addLook(b.dataset.addlook,scNow())});
 // a look clicked while a text is picked restyles it (and every other picked text): its words, size and place stay, one undo.
 // A picked picture of words (a title or caption baked to a PNG, named with its words) becomes a real text in that look, in
@@ -753,7 +771,8 @@ function scMarkLooks(){const B=$('xbody');if(!B||!B._done)return;const ids=SC.on
     :its.every(i=>i.type==='text')?`Click a look to restyle ${one?'"'+String(one.text).replace(/\s+/g,' ').slice(0,60)+'"':'the '+its.length+' picked texts'}. Add text adds a new one.`
     :`Click a look to turn ${one?'"'+String(one.name).slice(0,60)+'"':'the picked pictures of words'} into text you can retype and restyle.`;
   B.querySelectorAll('[data-addlook]').forEach(b=>{const on=!!its.length&&its.every(i=>{const st=i.type==='text'&&SCLOOK[b.dataset.addlook][1](i);return st&&Object.keys(st).every(p=>JSON.stringify(st[p]??null)===JSON.stringify(i[p]??null))});b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)})}
-{const f=SC.insp;SC.insp=function(){const r=f.apply(this,arguments);scMarkLooks();return r}}
+{const f=SC.insp;SC.insp=function(){const r=f.apply(this,arguments);scMarkLooks();scFontShow();return r}}
+document.addEventListener('pointerdown',e=>{const l=$('scfontl');if(l&&!l.hidden&&!e.target.closest('.scfont'))l.hidden=true},true);
 $('xbody').addEventListener('dragstart',e=>{const b=e.target.closest('[data-addlook]');if(!b)return;e.dataTransfer.setData('application/x-cooked-look',b.dataset.addlook);e.dataTransfer.effectAllowed='copy'});
 // a look dropped on the video lands where it was let go; on the timeline at that time, on that row when it is free (else a free
 // text track, else a new one); on "Drop here for a new track" on a new one. A Media drop on a row goes there too (SC.dropPref)

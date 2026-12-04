@@ -1749,6 +1749,52 @@ def scene_duplicate(folder, alt=None, trial=False):
     return name
 
 
+def scene_version_delete(folder, alt):
+    """Delete a copy of a timeline (a version made with + Duplicate or + Trial reel: it has copy_of). Its entry leaves
+    the round's versions and its scene file moves to review/deleted/, so scene_version_restore can put both back."""
+    d = load(folder / "review.json")
+    a = next((x for x in d.get("alts") or [] if x["name"] == alt), None)
+    if not a:
+        raise ValueError(f"no version {alt}")
+    if "copy_of" not in a:
+        raise ValueError("Only the copies you made can be deleted.")
+    src, bin_ = folder / scene.name_of(alt), folder / "review" / "deleted"
+    bin_.mkdir(parents=True, exist_ok=True)
+    if src.exists():
+        os.replace(src, bin_ / src.name)
+
+    def f(d):
+        d["alts"] = [x for x in d.get("alts") or [] if x["name"] != alt]
+        d["deleted_alts"] = [x for x in d.get("deleted_alts") or [] if x["name"] != alt] + [a]
+        log_round(d)
+        return d
+    with SCENE_LOCK:
+        update(folder / "review.json", f)
+    return alt
+
+
+def scene_version_restore(folder, alt):
+    """Put a deleted copy back: its entry and its scene file."""
+    d = load(folder / "review.json")
+    a = next((x for x in d.get("deleted_alts") or [] if x["name"] == alt), None)
+    if not a:
+        raise ValueError("That copy is gone.")
+    if any(x["name"] == alt for x in d.get("alts") or []):
+        raise ValueError(f"There is already a version called {alt}.")
+    kept = folder / "review" / "deleted" / scene.name_of(alt)
+    if kept.exists():
+        os.replace(kept, folder / scene.name_of(alt))
+
+    def f(d):
+        d["deleted_alts"] = [x for x in d.get("deleted_alts") or [] if x["name"] != alt]
+        d["alts"] = list(d.get("alts") or []) + [a]
+        log_round(d)
+        return d
+    with SCENE_LOCK:
+        update(folder / "review.json", f)
+    return alt
+
+
 def claude_changes(folder, d):
     """Claude's changes to the scene on this draft (scene.py ops, review/claude.json, a version's review/claude.<alt>.json):
     the ones made on it, and on the round a `round --scene` came from. What the page lists and undoes: n, why, t, undone,
@@ -3830,6 +3876,16 @@ def make_handler(folder, token):
                     return self.send(200, {"ok": True, "name": scene_duplicate(folder, body.get("alt") or None, bool(body.get("trial")))})
                 except (scene.SceneError, ValueError, OSError) as e:
                     return self.send(400, {"error": str(e)})
+            if path == "/scene/version":   # a copied version's tab: delete it ({op: "delete", alt}) or put it back ("restore")
+                op, alt = body.get("op"), str(body.get("alt") or "")
+                try:
+                    if op == "delete":
+                        return self.send(200, {"ok": True, "name": scene_version_delete(folder, alt)})
+                    if op == "restore":
+                        return self.send(200, {"ok": True, "name": scene_version_restore(folder, alt)})
+                except (ValueError, OSError) as e:
+                    return self.send(400, {"error": str(e)})
+                return self.send(400, {"error": "scene/version takes op delete or restore, and alt"})
             if path == "/scene/sound":   # the Sounds panel in the scene editor: a library sound copied into media/ ({name})
                 try:
                     return self.send(200, {"ok": True, **scene_library_sound(folder, str(body.get("name") or ""))})
@@ -6398,11 +6454,32 @@ def demo_sessions(tmp, opened, typed):
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
 
+def demo_versions(tmp):
+    """A copied version deletes (entry and scene file out of the way) and comes back; Claude's versions do not delete."""
+    f = tmp / "versions"
+    (f / "review").mkdir(parents=True)
+    d = {"stage": "edit", "round": 1, "video": "v.mp4", "alts": [{"name": "Main copy", "video": "v.mp4", "copy_of": ""},
+                                                                  {"name": "b", "video": "b.mp4"}], "rounds": []}
+    (f / "review.json").write_text(json.dumps(d), encoding="utf-8")
+    (f / scene.name_of("Main copy")).write_text("{}", encoding="utf-8")
+    scene_version_delete(f, "Main copy")
+    assert [a["name"] for a in load(f / "review.json")["alts"]] == ["b"] and not (f / scene.name_of("Main copy")).exists()
+    try:
+        scene_version_delete(f, "b")
+        raise AssertionError("a version Claude made must not delete")
+    except ValueError:
+        pass
+    scene_version_restore(f, "Main copy")
+    d = load(f / "review.json")
+    assert [a["name"] for a in d["alts"]] == ["b", "Main copy"] and not d["deleted_alts"] and (f / scene.name_of("Main copy")).exists()
+
+
 def demo():
     import contextlib
     import io
     import tempfile
     tmp = Path(tempfile.mkdtemp(prefix="review_demo_"))
+    demo_versions(tmp)
     os.environ["AI_EDITOR_HOME"] = str(tmp / "home")   # start records the folder in the library index there
     os.environ.setdefault("AI_EDITOR_CLAUDE", shutil.which("true") or "true")   # a learn job never runs the real Claude Code here
     demo_timings(tmp)
