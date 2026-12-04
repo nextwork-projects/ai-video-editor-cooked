@@ -284,6 +284,8 @@ body.preview #pins,body.preview #cmprow{visibility:hidden}
 #vtabbar button:hover{color:var(--ink)}#vtabbar button:focus-visible{outline:none;color:var(--ink);background:var(--hover);border-radius:6px 6px 0 0}
 #vtabbar button[aria-selected=true]{color:var(--strong);font-weight:600;border-bottom-color:var(--strong)}
 #vtabbar button:disabled{color:var(--quiet);cursor:default}
+#vtabbar .vx{display:inline-grid;place-items:center;width:18px;height:18px;margin:0 -4px 0 6px;border-radius:5px;font-size:15px;line-height:1;color:var(--quiet);opacity:0;vertical-align:1px}
+#vtabbar button:hover .vx,#vtabbar button[aria-selected=true] .vx,#vtabbar button:focus-visible .vx{opacity:1}#vtabbar .vx:hover{background:var(--hover);color:var(--ink)}
 #vtabbar .vgrow{flex:1;min-width:12px}#vtabbar button.vact{align-self:center;height:28px;padding:0 10px;border:1px solid var(--line2);border-radius:7px;font-size:12px;font-weight:600;color:var(--ink);margin-left:4px}#vtabbar button.vact:hover{border-color:var(--ink)}
 #vtabbar i{align-self:center;width:1px;height:16px;margin:0 6px;background:var(--line2);flex-shrink:0}
 
@@ -1266,7 +1268,8 @@ function renderVer(){
     const h=mains.map(o).join('')+(tr.length||todo.length?`<optgroup label="Trial reels">${tr.map(a=>o(a.name)).join('')}${todo.map(n=>`<option disabled>${esc(trLab(n))} (making)</option>`).join('')}</optgroup>`:'');
     const sel=$('vsel');if(sel._h!==h){sel._h=h;sel.innerHTML=h}sel.value=alt;
     // the same list as tabs: main and its copies, a divider, then the trial reels (one being made shows, greyed)
-    const t=x=>`<button type="button" role="tab" data-v="${esc(x)}" aria-selected="${x===alt}" tabindex="${x===alt?0:-1}">${esc(trLab(x))}</button>`;
+    const cp=new Set(alts.filter(a=>'copy_of' in a).map(a=>a.name));   // a copy you made (+ Duplicate, + Trial reel): its tab has a delete
+    const t=x=>`<button type="button" role="tab" data-v="${esc(x)}" aria-selected="${x===alt}" tabindex="${x===alt?0:-1}">${esc(trLab(x))}${cp.has(x)&&isCur()?`<span class="vx" data-vdel="${esc(x)}" role="button" aria-label="delete ${esc(trLab(x))}" title="Delete this copy">×</span>`:''}</button>`;
     const th=mains.map(t).join('')+(tr.length||todo.length?'<i></i>'+tr.map(a=>t(a.name)).join('')+todo.map(n=>`<button type="button" role="tab" disabled>${esc(trLab(n))} (making)</button>`).join(''):'')
       +(window.SC&&SC.on?'<span class="vgrow"></span><button type="button" class="vact" data-act="dup" title="Copy this timeline with your edits">+ Duplicate</button><button type="button" class="vact" data-act="trial" title="A copy to recut for Instagram Trial Reels">+ Trial reel</button>':'');
     const bar=$('vtabbar');if(bar._h!==th){const f=bar.contains(document.activeElement),on=()=>bar.querySelector('[aria-selected=true]');bar._h=th;bar.innerHTML=th;on()?.scrollIntoView({block:'nearest',inline:'nearest'});if(f)on()?.focus()}
@@ -2586,6 +2589,13 @@ async function dupTimeline(trial){const r=await post('/scene/duplicate',{alt:alt
 $('scdup').onclick=()=>{$('moremenu').hidePopover?.();dupTimeline(false)};
 $('vsel').onchange=e=>{alt=e.target.value;inT=outT=null;setVideo();render();SC.check()};   // a version swaps in its own scene, no reload
 // a version tab: that version's player and its own timeline (its scene), no reload. Arrow keys move along the tabs
+$('vtabbar').addEventListener('click',async e=>{const x=e.target.closest('[data-vdel]');if(!x)return;e.stopImmediatePropagation();const name=x.dataset.vdel;
+  const r=await post('/scene/version',{op:'delete',alt:name});if(!r.ok)return toast(r.error||'That did not delete.');
+  if(alt===name){const s=$('vsel');alt='';s.value='';s.dispatchEvent(new Event('change'))}await load(true);
+  toast(`"${trLab(name)}" deleted.`,9000);const t=$('toast');t.insertAdjacentHTML('beforeend',`<button data-vback="${esc(name)}">Undo</button>`);t.classList.add('act')},true);
+$('toast').addEventListener('click',async e=>{const b=e.target.closest('[data-vback]');if(!b)return;b.disabled=true;const name=b.dataset.vback;
+  const r=await post('/scene/version',{op:'restore',alt:name});if(!r.ok)return toast(r.error||'That did not come back.');await load(true);
+  const s=$('vsel');if([...s.options].some(o=>o.value===name)){s.value=name;s.dispatchEvent(new Event('change'))}toast(`"${trLab(name)}" is back.`)});
 $('vtabbar').onclick=e=>{const a=e.target.closest('button[data-act]');if(a)return dupTimeline(a.dataset.act==='trial');const b=e.target.closest('button[data-v]');if(!b||b.disabled||b.dataset.v===alt)return;const s=$('vsel');s.value=b.dataset.v;s.dispatchEvent(new Event('change'))};
 addEventListener('keydown',e=>{if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'||e.altKey||e.metaKey||e.ctrlKey||e.shiftKey||!$('vtabbar').contains(e.target))return;e.preventDefault();e.stopImmediatePropagation();   // window, capture: before the frame-step keys
   const bs=[...$('vtabbar').querySelectorAll('button[data-v]')],i=bs.indexOf(document.activeElement),n=bs[(i+(e.key==='ArrowRight'?1:-1)+bs.length)%bs.length];
