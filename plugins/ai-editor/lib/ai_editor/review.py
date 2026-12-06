@@ -331,6 +331,17 @@ def round_data(folder, video, stage, rnd, plan, prev=None):
         d["rules"] = taste.applied_ids(folder)
     except Exception:
         pass
+    try:   # the recipe the edit used (<folder>/recipe.json, recipes.py): the page says it and offers a swap
+        from ai_editor import recipes
+        rec = recipes.of_edit(folder)
+        if rec:
+            names = {p: n for p, n in recipes.PART_NAMES.items()}
+            d["recipe"] = {"id": rec["id"], "label": rec.get("label") or rec["id"],
+                           "swaps": [f"{names[p].lower()} from {rec['parts'][p].get('label')}" for p in rec.get("swaps") or {}],
+                           "others": [{"id": r["id"], "label": r["label"]} for r in recipes.load_all()
+                                      if r["id"] != rec["id"] and r.get("aspect") in (rec.get("aspect"), None)]}
+    except Exception:
+        pass
     name = f"data-{stage}{rnd}.json"
     save(folder / "review" / name, d)
     return name
@@ -1209,6 +1220,13 @@ def timeline_cuts(body):
     # timeline closes the gaps (the page's view only; the bake always takes the pieces out)
 
 
+def draft_cuts(ov, d):
+    """overrides.json's page cuts, only on the draft they were made on: they are times on that draft's clock, and a
+    new round is a new video (an old [[0, 1.75]] skipped a line the next draft says there). {} for another draft."""
+    c = ov.get("cuts") or {}
+    return c if c.get("draft") == f'{d.get("stage")}-{d.get("round")}' else {}
+
+
 def cuts_text(transcript, gone):
     """The note for the timeline's cut pieces: each range on the edit's clock with the words said in it (a word is
     in when its middle is, apply_edits' rule), for Claude to take out of spans.json and render again. "" for none."""
@@ -1702,10 +1720,11 @@ def scene_for(folder, d, alt=None):
     return sc
 
 
-def scene_duplicate(folder, alt=None):
+def scene_duplicate(folder, alt=None, trial=False):
     """Copy a version's timeline (the main draft's when alt is None) into a new version beside it, named "<name> copy"
     (then "copy 2", ...): the same video, transcript and plan, and the scene exactly as it is now, every hand edit kept.
-    Claude's change log stays with the original. Returns the new version's name."""
+    Claude's change log stays with the original. trial: a new trial reel instead, "Trial 1", "Trial 2", ..., listed under
+    Trial reels in the version menu. Returns the new version's name."""
     d = load(folder / "review.json")
     sc = scene_for(folder, d, alt)
     if sc is None:
@@ -1715,12 +1734,13 @@ def scene_duplicate(folder, alt=None):
         raise ValueError(f"no version {alt}")
     base = f"{alt or d.get('label') or 'Main'} copy"
     names = {a["name"] for a in d.get("alts") or []}
-    name = next(n for n in (base if i == 1 else f"{base} {i}" for i in range(1, 1000)) if n not in names)
+    name = next(f"Trial {i}" for i in range(1, 1000) if f"Trial {i}" not in names) if trial else \
+        next(n for n in (base if i == 1 else f"{base} {i}" for i in range(1, 1000)) if n not in names)
 
     def f(d):
         e = {k: v for k, v in (src or {"video": d["video"], "transcript": d.get("transcript")}).items()
              if k in ("video", "transcript", "plan", "trial", "aspect")}
-        d["alts"] = list(d.get("alts") or []) + [{**e, "name": name, "copy_of": alt or ""}]
+        d["alts"] = list(d.get("alts") or []) + [{**e, "name": name, "copy_of": alt or "", **({"trial": True} if trial else {})}]
         log_round(d)
         return d
     with SCENE_LOCK:
@@ -1747,7 +1767,10 @@ def scene_vs(folder, d):
     """/state.scene_v: each version's scene file's stamp ("" the main draft), so the page fetches the one it shows when
     Claude changed it."""
     alts = ["", *(a["name"] for a in d.get("alts") or [] if a.get("name"))]
-    return {a: (folder / scene.name_of(a)).stat().st_mtime_ns if (folder / scene.name_of(a)).exists() else None for a in alts}
+    # .scene's own stamp too: a proxy landing there is a new file, so the page fetches the scene again and plays the light
+    # copy at once. Before, it kept the source (a 4K take) until a reload, and playback lagged the whole session
+    px = (folder / ".scene").stat().st_mtime_ns if (folder / ".scene").is_dir() else 0
+    return {a: f"{(folder / scene.name_of(a)).stat().st_mtime_ns}:{px}" if (folder / scene.name_of(a)).exists() else None for a in alts}
 
 
 def scene_out(folder, sc, alt=None):
@@ -2022,6 +2045,18 @@ def last_export(folder):
     return max(fs, key=lambda f: f.stat().st_mtime) if fs else None
 
 
+def export_file(folder, d, alt=None):
+    """A scene's export with every change on its timeline in: <exports>/<name>.mp4 started after the version's scene
+    last changed, and no export running. None when there is none, so Download makes one first (the draft MP4 has none
+    of the hand edits: Max, "when I download stuff it doesnt always have all media I put on")."""
+    name = download_name(folder, d)
+    p = exports_dir(folder) / (f"{name[:-4]} - {alt}.mp4" if alt else name)
+    sf = folder / scene.name_of(alt)
+    if (EXPORT.get(str(folder)) or {}).get("state") == "working" or not p.is_file() or not sf.is_file():
+        return None
+    return p if p.stat().st_mtime >= sf.stat().st_mtime else None
+
+
 def export_state(folder, d):
     """/state's export: the running or last export and what it would leave out."""
     ex = dict(EXPORT.get(str(folder)) or {})
@@ -2035,7 +2070,8 @@ def export_state(folder, d):
         ex["name"] = Path(ex["file"]).name
     return {k: ex.get(k) for k in ("state", "pct", "elapsed", "why", "note", "name", "done_at", "alt")} | {
         "left_out": None if scene_mode(folder, d) else export_left_out(folder, d),   # a scene has every edit in it
-        "url": "/export/file" if ex.get("state") == "done" and ex.get("file") else None}
+        "url": "/export/file" if ex.get("state") == "done" and ex.get("file") else None,
+        "fresh": {a: bool(export_file(folder, d, a)) for a in scene_vs(folder, d)} if scene_mode(folder, d) else None}
 
 
 def start_export(folder, alt=None):
@@ -2069,7 +2105,8 @@ def export_job(folder, run=subprocess.run):
         if src.name == ".export.mp4":
             src.unlink()
             src = out
-        os.utime(out)   # a clone keeps the draft's time: the export's own is when it was made (home's Exported)
+        os.utime(out, (ex["since"], ex["since"]))   # when it was made (home's Exported); its start, so a change made
+        # while it rendered still counts as newer than the export (export_file)
         try:   # the library's exports folder, beside edits/
             import library
             lib = library.path() / "exports"
@@ -2638,7 +2675,7 @@ def log_round(d):
     rs = [r for r in d.setdefault("rounds", []) if (r["stage"], r["round"]) != (d["stage"], d["round"])]
     old = next((r for r in d["rounds"] if (r["stage"], r["round"]) == (d["stage"], d["round"])), {})
     d["rounds"] = rs + [{**{k: d.get(k) for k in ("stage", "round", "video", "note", "label", "alts", "data", "stills",
-                                                       "snap", "src", "changed", "back_to")},
+                                                       "snap", "src", "changed", "back_to", "checks")},
                          "at": old.get("at") or now()}]
 
 
@@ -2973,6 +3010,11 @@ def make_handler(folder, token):
                 return
             if path == "/":
                 return self.send(200, themed(HTML.read_bytes()), "text/html; charset=utf-8", cookie=True)
+            if path == "/styles":   # the cut's Approve menu
+                try:
+                    return self.send(200, edit_style_picks(folder))
+                except Exception as e:   # noqa: BLE001  no library or home page: Approve without a pick
+                    return self.send(200, {"styles": [], "here": None, "error": str(e)})
             if path == "/state":
                 d = load(rj)
                 d["theme"] = theme()
@@ -2982,7 +3024,7 @@ def make_handler(folder, token):
                 d["sfx_removed"] = [float(k) for k, v in ((load(ovf).get("sfx") or {}) if ovf.exists() else {}).items()
                                     if isinstance(v, dict) and v.get("deleted")]
                 d["cap_words"] = ((load(ovf).get("words") or {}) if ovf.exists() else {})   # caption words retyped, for the next draft
-                d["cuts"] = ((load(ovf).get("cuts") or {}) if ovf.exists() else {})
+                d["cuts"] = draft_cuts(load(ovf), d) if ovf.exists() else {}
                 d["cap_times"] = ((load(ovf).get("cap_times") or {}) if ovf.exists() else {})   # caption pages retimed, until baked   # the timeline's splits and cut pieces
                 d["placed_sounds"] = placed_sounds(folder)   # the timeline's Sounds row: the ones the user put there
                 d["lanes"] = ((load(ovf).get("lanes") or {}) if ovf.exists() else {})   # the timeline's lanes (/timeline/lanes)
@@ -3099,6 +3141,9 @@ def make_handler(folder, token):
                 return self.file(p, "video/mp4") if p.exists() else self.send(404, {})
             if path == "/download":   # the finished video, named "<video name> - <style name>.mp4"
                 d = load(rj)
+                if scene_mode(folder, d):   # the timeline as the page shows it: an export newer than every change, else make one
+                    p = export_file(folder, d, q.get("alt") or None)
+                    return self.file(p, "video/mp4", p.name) if p else self.send(409, {"export": True})
                 p = Path(alt_of(d, q.get("alt", ""), d)["video"])
                 return self.file(p, "video/mp4", download_name(folder, d)) if p.exists() else self.send(404, {})
             if path == "/export/file":   # the last export, saved as "<video name> - <style name>.mp4"
@@ -3782,7 +3827,7 @@ def make_handler(folder, token):
                 return self.send(200, {"ok": True, "scene": scene_out(folder, sc, alt), **({"change": ch} if by else {})})
             if path == "/scene/duplicate":   # the timeline on screen copied, hand edits and all, as a new version ({alt}): {name}
                 try:
-                    return self.send(200, {"ok": True, "name": scene_duplicate(folder, body.get("alt") or None)})
+                    return self.send(200, {"ok": True, "name": scene_duplicate(folder, body.get("alt") or None, bool(body.get("trial")))})
                 except (scene.SceneError, ValueError, OSError) as e:
                     return self.send(400, {"error": str(e)})
             if path == "/scene/sound":   # the Sounds panel in the scene editor: a library sound copied into media/ ({name})
@@ -3861,8 +3906,8 @@ def make_handler(folder, token):
                     return self.send(400, {"error": "timeline/cut takes splits [t] and gone [[start, end]]"})
                 ovf = folder / "overrides.json"
                 ov = load(ovf) if ovf.exists() else {}
-                was = [list(g) for g in (ov.get("cuts") or {}).get("gone") or []]
-                ov["cuts"] = cuts
+                was = [list(g) for g in draft_cuts(ov, d).get("gone") or []]
+                ov["cuts"] = {**cuts, "draft": f'{d["stage"]}-{d["round"]}'}   # draft_cuts: this draft only
                 save(ovf, ov)
                 for g in cuts["gone"]:   # each new piece with the words said in it ("" for a pause)
                     if g not in was:
@@ -3970,6 +4015,19 @@ def make_handler(folder, token):
                 if body["type"] == "stop":   # the round's notes open again; `status` tells Claude to stop
                     err = stop_round(folder)
                     return self.send(409, {"error": err}) if err else self.send(200, {})
+                pick = body.get("style") if body["type"] == "approve" and isinstance(body.get("style"), str) else None
+                said = body.get("instructions") if body["type"] == "approve" and isinstance(body.get("instructions"), str) else ""
+                said = said.strip()[:4000]   # broll.NOTE_MAX, as New video's "Additional instructions for Claude"
+                if pick or said:   # the cut's Approve panel: the edit is made in this style, with these instructions
+                    d0 = load(rj)
+                    if d0["stage"] != "cut" or d0.get("final"):
+                        return self.send(409, {"error": "A style and instructions are picked on the cut only."})
+                    if pick and not set_edit_style(folder, pick):
+                        return self.send(409, {"error": "That style could not be used. Pick another, or try again once it is ready."})
+                    if said:   # added to New video's instructions.md, which style-edit and visual-prep read
+                        f = folder / "instructions.md"
+                        had = f.read_text(encoding="utf-8").rstrip() if f.is_file() else ""
+                        f.write_text((had + "\n\n" if had else "") + said + "\n", encoding="utf-8")
                 style = style_label(folder) if body["type"] == "approve" else None
                 choices = style_choices(folder) if body["type"] == "approve" else None
                 skills = skill_choices() if body["type"] == "approve" else None
@@ -3980,7 +4038,8 @@ def make_handler(folder, token):
                     if d.get("sent") and d["events"] and d["events"][-1]["type"] == "edits":
                         return False   # Claude is applying transcript changes: Stop first
                     d["events"].append({"type": body["type"], "stage": d["stage"], "round": d["round"],
-                                        "at": now(), "handled": False, **({"stills": True} if d.get("stills") else {})})
+                                        "at": now(), "handled": False, **({"stills": True} if d.get("stills") else {}),
+                                        **({"style": pick} if pick else {}), **({"instructions": said} if said else {})})
                     d["sent"] = True
                     d.pop("stopped", None)
                     if body["type"] == "approve" and (d["stage"] == "edit" and not d.get("stills") or d.get("final")):   # the finished video
@@ -4316,6 +4375,7 @@ def cmd_start(a, folder):
     raw = getattr(a, "raw", False)
     if d.get("raw") and not raw:   # the cut after the raw clip: round 1, with the notes left on the raw clip
         return cmd_round(a, folder)
+    checks = None if raw else draft_gate(folder, a.video, a.stage, getattr(a, "stills", False), a, plan=a.plan)
     d.update(folder=str(folder), stage=a.stage, round=0 if raw else d.get("round", 0) + 1 if d.get("stage") == a.stage else 1,
              video=str(Path(a.video).resolve()), note=a.note or "", sent=False, alts=[],
              transcript=str(Path(a.transcript).resolve()) if a.transcript else None,
@@ -4332,7 +4392,7 @@ def cmd_start(a, folder):
     d["video"] = d["video"] if raw else keep(folder, a.video, d["stage"], d["round"])
     d.pop("base_video", None)
     d.update(src=None if raw else str(Path(a.video).resolve()), snap=None if raw else snapshot(folder, d["stage"], d["round"]),
-             changed=list(getattr(a, "changed", None) or []), back_to=None)
+             changed=list(getattr(a, "changed", None) or []), back_to=None, checks=checks)
     d["data"] = round_data(folder, d["video"], d["stage"], d["round"], d["plan"])
     log_round(d)
     save(rj, d)
@@ -4449,6 +4509,14 @@ def cmd_round(a, folder):
                 d["scene_from"] = frm   # the next round: Claude's changes made on this one stay listed and undoable there
     elif not a.video:
         sys.exit("round takes --video <the new render>, or --scene when the notes were answered in scene.json")
+    checks = draft_gate(folder, None if getattr(a, "scene", False) else a.video, a.stage or d0["stage"],
+                        getattr(a, "stills", False), a, scene=getattr(a, "scene", False), plan=a.plan)
+    check0 = check
+
+    def check(d):
+        if check0:
+            check0(d)
+        d["checks"] = checks
     d = open_round(folder, a.video, a.stage, a.transcript, a.plan, a.note, getattr(a, "stills", False), a.name, changed, check=check,
                    alts=alts)
     still = [str(c["id"]) for c in d["comments"]
@@ -4702,6 +4770,34 @@ def timings(folder):
 EDIT_PY = Path(__file__).resolve().parents[2] / "skills" / "style-edit" / "scripts" / "edit.py"
 
 
+def draft_gate(folder, video, stage, stills, a, scene=False, plan=None, items=True):
+    """An edit draft (not the cut, not the stills) passes gate.py's seven checks (style-edit/scripts/gate.py) before the
+    page shows it: SystemExit REFUSED, nothing changed, when one fails that --skip-check NAME --why "..." did not skip.
+    Returns what the round keeps, {"line", "skipped"}; None when the gate does not apply (another stage, the stills, a
+    folder with no plan.json or scene.json: a product video)."""
+    if stage != "edit" or stills or not ((folder / "plan.json").is_file() or (folder / "scene.json").is_file()):
+        return None
+    names, whys = list(getattr(a, "skip_check", None) or []), list(getattr(a, "why", None) or [])
+    if len(names) != len(whys) or any(not w.strip() for w in whys):
+        sys.exit('REFUSED: every --skip-check NAME needs its own --why "<reason>", in the same order')
+    sys.path.insert(0, str(EDIT_PY.parent))
+    import gate
+    pf = Path(plan).name if plan and Path(plan).resolve().parent == folder.resolve() else "plan.json"
+    try:
+        doc = gate.run(folder, video, pf, dict(zip(names, whys)), scene=scene, items=items)
+    except ValueError as e:
+        sys.exit(f"REFUSED: {e}")
+    if doc["failed"]:
+        gate.print_doc(doc)
+        q = lambda x: shlex.quote(str(x))  # noqa: E731
+        sys.exit(f"REFUSED: {doc['line']}. Fix each failure above, render again and run this command again (the stills of "
+                 f"each failure are in {q(folder / 'check')}). A check that is wrong for this video: run this command again "
+                 f"with --skip-check <name> --why \"<reason>\" (the page shows it). Recheck alone: "
+                 f"python3 {q(EDIT_PY.parent / 'gate.py')} run {q(folder)}" + (f" --video {q(video)}" if video else " --scene"))
+    print(doc["line"])
+    return {"line": doc["line"], "skipped": doc["skipped"]}
+
+
 def alive(pid):
     if os.name == "nt":
         r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
@@ -4856,9 +4952,13 @@ def cmd_status(a, folder):
 
 def cmd_alt(a, folder):
     """Add (or replace) another video in this round: the other aspect, another clip."""
+    d0 = load(folder / "review.json")
+    plan = getattr(a, "plan", None)
+    checks = draft_gate(folder, a.video, d0["stage"], d0.get("stills"), a, plan=plan, items=bool(plan))
+
     def f(d):
         d["alts"] = [x for x in d.get("alts") or [] if x["name"] != a.name] + [
-            {"name": a.name, "video": keep(folder, a.video, d["stage"], d["round"], a.name),
+            {"name": a.name, "video": keep(folder, a.video, d["stage"], d["round"], a.name), "checks": checks,
              "transcript": str(Path(a.transcript).resolve()) if a.transcript else None,
              **({"trial": True} if getattr(a, "trial", False) else {})}]
         log_round(d)
@@ -4924,6 +5024,13 @@ def cmd_wait(folder, poll=1.0):
           f"{len(cs)} note{'' if len(cs) == 1 else 's'}. video {r['video']}")
     for x in r.get("alts") or []:
         print(f"  also {x['name']}: {x['video']}")
+    if e["type"] == "approve" and e.get("style"):
+        print(f"STYLE: {e['style']} ({style_label(folder)}), picked on Approve. {folder / 'style.json'} is written as it. "
+              "Make the edit in that style: keep style.json, never run profile.py style over it, ask nothing about the style.")
+    if e["type"] == "approve" and e.get("instructions"):
+        print("INSTRUCTIONS: " + e["instructions"].replace("\n", "\n    "))
+        print(f"  typed on Approve for the edit, also in {folder / 'instructions.md'}. Follow them through the edit (captions, cards, "
+              "zooms, sound); they beat the style where the two differ. Anything already prepared that goes against them: redo it.")
     if r.get("back_to"):
         print(f"  this round is round {r['back_to']} again: the user pressed Go back, which put that round's files "
               f"(plan.json, spans.json, visuals.json, ...) and its render back. Fix from these files.")
@@ -5023,6 +5130,31 @@ def shown_style(sp):
     from ai_editor import styleskill
     n = styleskill.display(sp)
     return "New format" if n.startswith("@links-") else n
+
+
+def edit_style_picks(folder):
+    """The cut's Approve menu: every style on the home page (home.style_cards, by its shown name), and the one this
+    edit's style.json holds (else the home page's default). A style picked there is written with set_edit_style."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    import library
+    from home import style_cards, default_style
+    from ai_editor import profile as pf
+    cards = style_cards(library.path(make=False))
+    try:
+        had = json.loads((folder / "style.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        had = None
+    here = next((c["id"] for c in cards if had is not None and pf.picked(had, c["id"]) is None), None) or default_style(cards)
+    line = lambda c: re.sub(r"^Copied by the editor\.\s*", "", c.get("line") or "")   # says nothing about the look: dropped
+    return {"styles": [{"id": c["id"], "name": c["name"], "line": line(c)} for c in cards], "here": here}
+
+
+def set_edit_style(folder, sid):
+    """The style picked on the cut's Approve: <edit>/style.json written as it (home.seed_style, as New video does).
+    False when it could not be written (an unknown id, a creator still being analysed)."""
+    import library
+    from home import seed_style
+    return seed_style({"edit": str(folder), "as": sid}, library.path(make=False)) in ("written", "kept")
 
 
 def style_choices(folder):
@@ -6348,7 +6480,12 @@ def demo():
     pl = tmp / "plan.json"
     pl.write_text(json.dumps({"cards": [{"src": "images/a.png", "start": 3.5, "end": 5.5, "trigger_word": "later"}]}), encoding="utf-8")
     folder = tmp / "edits" / "demo"
-    ns = argparse.Namespace
+    sys.path.insert(0, str(EDIT_PY.parent))
+    import gate
+    # the generated clip is no real draft (a test pattern, no speech, cards made up): its edit rounds skip every check
+    # of gate.py, saying so; the gate itself is tested below (gb) and in gate.py demo
+    skip_all = {"skip_check": list(gate.CHECKS), "why": ["the demo's generated clip"] * len(gate.CHECKS)}
+    ns = lambda **k: argparse.Namespace(**{**skip_all, **k})  # noqa: E731
     cmd_start(ns(video=str(vid), stage="cut", transcript=str(tr), plan=None, note=None, name=None), folder)
     assert str(folder.resolve()) in load(tmp / "home" / "library.json")["edits"], "start lists the edit in the library"
     end = tmp / "end.jpg"   # the playhead on the last frame: -ss there writes nothing, so grab seeks from the end
@@ -6708,7 +6845,12 @@ def demo():
     assert timeline_cuts({"splits": [3, 1, 1, 0], "gone": [[2, 3], [1, 2], [5, 5.01]]}) == {"splits": [1, 3], "gone": [[1, 3]]}
     r = post("/timeline/cut", {"splits": [1, 2], "gone": [[1, 2]]})
     note = [c for c in load(folder / "review.json")["comments"] if (c.get("on") or {}).get("k") == "cuts"]
-    assert load(folder / "overrides.json")["cuts"] == {"splits": [1.0, 2.0], "gone": [[1.0, 2.0]]} and r["id"] and len(note) == 1 and "0:01.0-0:02.0" in note[0]["text"], note
+    assert load(folder / "overrides.json")["cuts"] == {"splits": [1.0, 2.0], "gone": [[1.0, 2.0]], "draft": "edit-1"} and r["id"] and len(note) == 1 and "0:01.0-0:02.0" in note[0]["text"], note
+    assert json.loads(get("/state").read())["cuts"]["gone"] == [[1.0, 2.0]]
+    update(folder / "review.json", lambda x: x.update(round=2))   # the next draft is a new video: its clock, not draft 1's
+    assert json.loads(get("/state").read())["cuts"] == {}, "a cut from draft 1 skipped on draft 2"
+    assert draft_cuts({"cuts": {"gone": [[0, 1.75]]}}, {"stage": "edit", "round": 1}) == {}   # saved before cuts had a draft
+    update(folder / "review.json", lambda x: x.update(round=1))
     assert json.loads(get("/state").read())["cuts"]["gone"] == [[1.0, 2.0]]
     post("/timeline/cut", {"splits": [1, 2], "gone": []})
     assert not [c for c in load(folder / "review.json")["comments"] if (c.get("on") or {}).get("k") == "cuts"]
@@ -7161,6 +7303,11 @@ def demo():
     taste.record(folder, "plan.py", [small["id"], 99999])
     rn = round_data(folder, vid, "edit", 7, None)
     assert load(folder / "review" / rn)["rules"] == [small["id"], 99999]
+    (folder / "recipe.json").write_text(json.dumps({"id": "just-talking", "label": "Just talking", "aspect": "9:16",
+                                                    "parts": {"visuals": {"label": "Fact or cap"}}, "swaps": {"visuals": "fact-or-cap"}}), encoding="utf-8")
+    rc = load(folder / "review" / round_data(folder, vid, "edit", 7, None))["recipe"]   # the page names the recipe it used
+    assert rc["label"] == "Just talking" and rc["swaps"] == ["visuals from Fact or cap"] and isinstance(rc["others"], list), rc
+    (folder / "recipe.json").unlink()
     used = rules_used([small["id"], 99999])   # a rule gone since drops out
     assert used == [{"id": small["id"], "rule": "Captions one size smaller", "where": "@alice", "off": False,
                      "did": "caption size to 4"}], used
@@ -7457,8 +7604,18 @@ def demo():
     c = next(c for c in d1["comments"] if c["id"] == n0["id"])
     assert (d1["round"], d1["sent"], "raw" in d1) == (1, False, False) and [r["round"] for r in d1["rounds"]] == [0, 1], d1
     assert (c["round"], c["t"], c["moved"], "queued" in c) == (1, 2.0, "words", False), c
-    p2("/event", {"type": "approve"})
+    # the cut's Approve panel: the instructions the user typed go to instructions.md and `wait` prints them, with the style picked
+    (rf / "instructions.md").write_text("Desk for the intro.\n", encoding="utf-8")   # New video's, kept
+    p2("/event", {"type": "approve", "instructions": "  no zooms in the first 5 seconds\nkeep it calm  "})
     assert "learn" not in load(rf / "review.json"), "the cut's approve is not the end: nothing to learn yet"
+    assert (rf / "instructions.md").read_text(encoding="utf-8") == "Desk for the intro.\n\nno zooms in the first 5 seconds\nkeep it calm\n"
+    update(rf / "review.json", lambda d: d["events"][-1].update(style="@sample-card-edit"))   # the pick, without a library here
+    o = io.StringIO()
+    with contextlib.redirect_stdout(o):
+        cmd_wait(rf, poll=0.01)
+    assert "\nSTYLE: @sample-card-edit (" in o.getvalue() and "keep style.json" in o.getvalue(), o.getvalue()
+    assert "\nINSTRUCTIONS: no zooms in the first 5 seconds\n    keep it calm\n" in o.getvalue(), o.getvalue()
+    assert f"also in {rf / 'instructions.md'}" in o.getvalue(), o.getvalue()
     # the final approve with no notes all session: the panel says so, LEARN asks nothing
     update(rf / "review.json", lambda d: d.update(final=True, sent=False, comments=[]))
     p2("/event", {"type": "approve"})
@@ -7644,7 +7801,23 @@ def demo():
     (gb / "a.png").write_text("old", encoding="utf-8")
     shutil.copy(vid, gb / "render.mp4")
     with contextlib.redirect_stdout(io.StringIO()):
+        try:   # the gate: a draft that fails a check is refused before review.json exists
+            cmd_start(argparse.Namespace(video=str(gb / "render.mp4"), stage="edit", transcript=None, plan=str(gb / "plan.json"),
+                                         note=None, name=None), gb)
+            raise AssertionError("a draft that fails gate.py must be refused")
+        except SystemExit as e:
+            assert "REFUSED" in str(e.code) and not (gb / "review.json").exists(), e.code
+        try:
+            cmd_start(ns(video=str(gb / "render.mp4"), stage="edit", transcript=None, plan=None, note=None, name=None,
+                         skip_check=["audio"], why=[]), gb)
+            raise AssertionError("a skip with no --why must be refused")
+        except SystemExit as e:
+            assert "--why" in str(e.code), e.code
         cmd_start(ns(video=str(gb / "render.mp4"), stage="edit", transcript=None, plan=str(gb / "plan.json"), note=None, name=None), gb)
+    ck = load(gb / "review.json")["rounds"][-1]["checks"]
+    assert "failed" not in ck["line"] and "skipped" in ck["line"], ck
+    assert {x["why"] for x in ck["skipped"]} == {"the demo's generated clip"}, ck
+    with contextlib.redirect_stdout(io.StringIO()):
         (gb / "plan.json").write_text(json.dumps(B), encoding="utf-8")
         (gb / "overrides.json").write_text(json.dumps({"zooms": "none here"}), encoding="utf-8")   # a "no zoom here" fix
         cmd_round(ns(video=str(gb / "render.mp4"), stage=None, transcript=None, plan=None, note=None, name=None,
@@ -7729,6 +7902,9 @@ def main():
     s.add_argument("--note")
     s.add_argument("--raw", action="store_true", help="round 0: the raw clip, shown while the cut is made")
     s.add_argument("--stills", action="store_true", help="the stills before the render (edit.py storyboard): approve renders")
+    s.add_argument("--skip-check", action="append", metavar="NAME", help="an edit draft: post it although this check of "
+                   "gate.py fails (repeat); each needs a --why")
+    s.add_argument("--why", action="append", metavar="REASON", help="why that check is skipped (shown on the page)")
     s = sp.add_parser("serve")
     s.add_argument("--port", type=int, default=0)
     s.add_argument("--no-open", action="store_true", help="do not open the browser (tests, headless checks)")
@@ -7746,6 +7922,9 @@ def main():
     s.add_argument("--name")
     s.add_argument("--changed", action="append", metavar="TEXT",
                    help='anything changed beyond the notes, one line each: "Captions one size smaller" (repeat)')
+    s.add_argument("--skip-check", action="append", metavar="NAME", help="an edit draft: post it although this check of "
+                   "gate.py fails (repeat); each needs a --why")
+    s.add_argument("--why", action="append", metavar="REASON", help="why that check is skipped (shown on the page)")
     s = sp.add_parser("back", help="go back to an earlier round of this stage: its files and render return as a new round")
     s.add_argument("n", type=int, metavar="ROUND")
     s = sp.add_parser("status")
@@ -7757,7 +7936,11 @@ def main():
     s.add_argument("name")
     s.add_argument("--video", required=True)
     s.add_argument("--transcript")
-    s.add_argument("--trial", action="store_true", help="a trial reel: listed under Trial reels in the Version menu")
+    s.add_argument("--trial", action="store_true", help="a trial reel: its own tab after the trial-reels divider above the timeline")
+    s.add_argument("--plan", help="the plan this version was rendered from (its cards, texts and captions are checked too)")
+    s.add_argument("--skip-check", action="append", metavar="NAME", help="an edit draft: post it although this check of "
+                   "gate.py fails (repeat); each needs a --why")
+    s.add_argument("--why", action="append", metavar="REASON", help="why that check is skipped (shown on the page)")
     s = sp.add_parser("resolve")
     s.add_argument("id", type=int)
     s.add_argument("status", choices=["fixed", "wontfix", "open"])

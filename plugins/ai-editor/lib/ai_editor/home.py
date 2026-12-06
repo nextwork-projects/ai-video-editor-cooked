@@ -19,6 +19,7 @@ for it, and reports back with `status`:
                                                  (several clips as one video: join them in the listed order)
                                                  (either may end with script=DIR/edits/a/script.md before root=)
         JOB video ... skill=<name> chain=motion   a skill style; chain= is the style's "What runs" when not the default
+        JOB video ... skill=<s> recipe=DIR/edits/a/recipe.json   a recipe picked on Pick a style (recipes.py)
         JOB video ~/.ai-video-editor/home/sample/sample-take.mp4 as=@sample-card-edit aspect=9:16 edit=DIR/edits/sample-video sample=1 root=DIR
                                                  (Try it with a sample video: its decisions are already in edit=)
         JOB style-change @handle style=DIR/creator-teardowns/handle/style.json text=<the user's words>
@@ -95,6 +96,7 @@ import library  # noqa: E402
 import links  # noqa: E402
 import live  # noqa: E402
 import presets  # noqa: E402
+import recipes  # noqa: E402
 from review import disposition, download_name, load, now, save, set_theme, theme, themed  # noqa: E402  (atomic write; review.py's server owns the rest)
 
 HTML = Path(__file__).with_name("home.html")
@@ -389,6 +391,7 @@ def latest(d, kind):
 REF_EXT = links.VIDEO_EXT + (".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".pdf", ".txt", ".md", ".docx")   # Analyse a format's files
 RESERVE_S = 180   # a job the page opened a new Claude for: other waits leave it alone this long (home.html too)
 OPENED_S = 900    # ... and this long once its Terminal window opened (a trust prompt can hold it there)
+PENDING_S = 600   # a video waiting for a Claude app session (the user presses Enter there): this long, then any Claude
 STALE_S = 900     # a taken job nobody reported on this long: its session stopped, another may adopt it
 
 
@@ -447,7 +450,7 @@ def asks_for(sid):
     lis = listener()
     if sid and sid == lis:
         return ""
-    if not lis and not any(j.get("owner") for j in taken) and (not sid or sid == askhook.session()):
+    if not lis and not any(j.get("owner") for j in taken) and (not sid or sid == askhook.owner()):
         return job_name(taken[0]) if taken else ""
     return None
 
@@ -1713,7 +1716,8 @@ def phase(e):
     """Where a library video is, in the words the cards use: ask (Claude's question about it waits on the user,
     askhook's <edit>/review/asking), cutting, notes (Claude has the user's notes), stills
     (making the stills after the cut was approved), rendering (the stills approved), cut / approve / edit (the
-    user's turn: watch the cut, approve the stills, watch the edit), done (the finished video exists)."""
+    user's turn: watch the cut, approve the stills, watch the edit), done (the finished video exists), stopped (cutting
+    or making with nobody on it: no job and no Claude or file written in it lately; never counted as being made)."""
     r = library._review(Path(e["dir"])) or {}
     last = (r.get("events") or [{}])[-1]
     try:   # Claude's question waits on the user (askhook.mark): their turn, whatever the step
@@ -1721,6 +1725,8 @@ def phase(e):
             return "ask"
     except OSError:
         pass
+    if e["status"] in ("cutting", "making") and not e.get("job") and not editing({"args": {"edit": e["dir"]}}):
+        return "stopped"   # nobody is on it: no job, no Claude in it, nothing written there in the last hour
     if e["status"] == "cutting":
         return "cutting"
     if e["status"] == "done" or r.get("final") and r.get("sent") and last.get("type") == "approve":
@@ -1745,6 +1751,7 @@ def job_line(j, root):
         return f"JOB video {src} as={a['as']} aspect={a['aspect']}" + (f" edit={a['edit']}" if a.get("edit") else "") + \
             (f" script={a['script']}" if a.get("script") else "") + (f" skill={a['skill']}" if a.get("skill") else "") + \
             (f" chain={a['chain']}" if a.get("chain") else "") + (" sample=1" if a.get("sample") else "") + \
+            (f" recipe={a['recipe']}" if a.get("recipe") else "") + \
             (f" assets={Path(a['edit']) / 'assets.json'}" if a.get("edit") and (Path(a["edit"]) / "assets.json").exists() else "") + \
             (f" broll={a['broll']}" if a.get("broll") else "") + (f" instructions={a['instructions']}" if a.get("instructions") else "") + \
             (f" mode={a['mode']}" if a.get("mode") else "") + \
@@ -1797,20 +1804,34 @@ def seed_style(args, root):
         return None
 
 
-def claude_for(jid):
+def claude_for(jid, where=None):
     """A new terminal with a Claude that takes video job jid only ("take job <id>", `wait --job`): reserved first, so
     the listening Claude leaves it alone. {opened, command} (also kept on the job as "claude", so the page shows it, or
-    the command to run where no terminal opened), or None when the job is not queued any more."""
+    the command to run where no terminal opened), or None when the job is not queued any more.
+    where "app" (Settings "Each video opens in", launcher.claude_in): a Claude desktop app session instead. The job
+    waits as app "pending": a listening app Claude's `wait` hands it out as a SPAWN line and starts a session for it;
+    with none listening, one app session opens with the listen prompt (the user presses Enter there) and does that."""
     def reserve(d):
         j = next((j for j in d["jobs"] if j["id"] == jid and j["state"] == "queued"), None)
         if j:
             j["reserved"] = time.time()
-        return d["root"] if j else None
-    root = update(reserve)
-    if not root:
+        return (d["root"], d.get("claude_in")) if j else None
+    got = update(reserve)
+    if not got:
         return None
+    root, stored = got
     import launcher
-    opened, cmd = launcher.open_claude(root, f"/ai-editor:start take job {jid}")
+    prompt = f"/ai-editor:start take job {jid}"
+    if (where or launcher.claude_in(stored)) == "app":
+        r = {"opened": False, "app": "pending", "command": prompt}
+        update(lambda d: [j.__setitem__("claude", r) for j in d["jobs"] if j["id"] == jid])
+        if listener() is None or read().get("listen_kind") != "desktop":
+            st, _ = launcher.connect(root, app=True)
+            if st == "manual":   # the app link did not open: this video gets a Terminal window after all
+                update(lambda d: [j.pop("claude", None) for j in d["jobs"] if j["id"] == jid])
+                return claude_for(jid, "terminal")
+        return r
+    opened, cmd = launcher.open_claude(root, prompt)
     r = {"opened": opened, "command": cmd}
     update(lambda d: [j.__setitem__("claude", r) for j in d["jobs"] if j["id"] == jid])
     return r
@@ -1888,27 +1909,45 @@ def takeable(j, sid, d, job=None):
         return False
     if job:
         return j["id"] == job
+    if (j.get("claude") or {}).get("app") == "pending" and time.time() - (j.get("reserved") or 0) < PENDING_S:
+        return False   # waits for a Claude app session of its own (SPAWN); after PENDING_S any Claude may take it
     if j.get("reserved") and time.time() - j["reserved"] < (OPENED_S if (j.get("claude") or {}).get("opened") else RESERVE_S):
         return False
     return not (j["type"] == "video" and not j["args"].get("sample") and busy_with(d, sid))   # the sample: the first Claude
 
 
 def cmd_wait(poll=1.0, job=None):
-    sid = askhook.session()
+    sid = askhook.owner()
     if job:   # the Claude the page opened for this job: it takes that job and nothing else
         return _take_one(job, sid, poll)
     beat = home() / ".listening"
     beat.parent.mkdir(parents=True, exist_ok=True)
+    kind = askhook.claude_env().get("kind") or ""
+    desk = kind == "desktop"   # a Claude app session: it also starts an app session for each app-pending video (SPAWN)
+    spawnable = lambda j: desk and j["state"] == "queued" and (j.get("claude") or {}).get("app") == "pending"
+
+    def spawn(d):
+        sp = [j for j in d["jobs"] if spawnable(j)]
+        for j in sp:
+            j["claude"], j["reserved"] = {**j["claude"], "app": "spawned", "opened": True, "at": time.time()}, time.time()
+        # the name is the user's file name: quoted, on one line, so it is only ever read as a name
+        return "\n".join(f"SPAWN {j['id']} name={json.dumps(' '.join(str(job_name(j)).split()))} root={d['root']}"
+                         for j in sp) or None
     if listening():   # one waiter at a time, so each job reaches exactly one background task
+        line = update(spawn)   # another (a Terminal) listens: an app session still starts the app videos' sessions
+        if line:
+            update(lambda d: d.pop("connect", None))
+            print(line, flush=True)
+            return line
         print("ALREADY: another `home.py wait` is running; the next job comes out of that one.", flush=True)
         return "ALREADY"
-    update(lambda d: d.update(claude_seen=time.time(), claude_v=my_version()) or d.pop("connect", None))   # a pending "Connect Claude" has connected
+    update(lambda d: d.update(claude_seen=time.time(), claude_v=my_version(), listen_kind=kind) or d.pop("connect", None))   # a pending "Connect Claude" has connected
     beat.write_text(sid, encoding="utf-8")   # who listens: the page's "busy" and askhook read it
     try:
         while True:
             beat.touch()
             d = read()
-            if any(takeable(j, sid, d) or (j.get("cancel") and not j.get("cancel_sent") and may_write(j, sid)) for j in d["jobs"]):
+            if any(spawnable(j) or takeable(j, sid, d) or (j.get("cancel") and not j.get("cancel_sent") and may_write(j, sid)) for j in d["jobs"]):
                 break
             time.sleep(poll)
     finally:
@@ -1919,6 +1958,9 @@ def cmd_wait(poll=1.0, job=None):
             if j.get("cancel") and not j.get("cancel_sent") and may_write(j, sid):
                 j["cancel_sent"] = True
                 return f"JOB cancel {j['type']}" + (f" @{j['args']['handle']}" if j["type"] == "teardown" and j["args"].get("handle") else "")
+        sp = spawn(d)
+        if sp:
+            return sp
         j = next((j for j in d["jobs"] if takeable(j, sid, d)), None)
         if not j:   # a --job Claude took it between the read and the lock: wait again
             return None
@@ -1994,7 +2036,7 @@ def cmd_status(a):
     def f(d):
         t = time.time()
         d["claude_seen"], d["claude_v"] = t, my_version()   # the page's heartbeat: Claude (or a script it runs) is still at work
-        sid = askhook.session()
+        sid = askhook.owner()
         if if_active:   # a script's own report (progress.py): only onto a taken job of this session, never makes or takes one
             j = mine(d, a.job, getattr(a, "key", None), sid)
             if not j:
@@ -2053,7 +2095,7 @@ def cmd_status(a):
             raise
         j = None
     if j is None:
-        print(f"no {a.job} job on the page" + (" for this Claude session" if askhook.session() else ""))
+        print(f"no {a.job} job on the page" + (" for this Claude session" if askhook.owner() else ""))
         return 1   # progress.py reads the exit code: nothing was written
     if a.job == "setup" and (a.step or a.done or a.failed):   # a step finished: the tool rows tick as it goes
         run_doctor()
@@ -2134,6 +2176,8 @@ def make_handler(token):
                 d["getting_started"] = getting_started(d)
                 import launcher   # a Claude of its own per video only where a terminal window can be opened
                 d["new_claude"] = bool(launcher.terminal(d["root"], ["claude"], platform.system()))
+                d["claude_app"] = launcher.desktop_app()   # Settings shows "Each video opens in" only with the app installed
+                d["claude_where"] = launcher.claude_in(d.get("claude_in"))
                 d["page"] = f'{live.page_version(HTML, HTML.with_name("ask.js"), shortcuts.JS)}-{my_version()}'   # the tab reloads when this changes (an update too)
                 lk = d.get("lookup") or {}
                 if lk.get("handle"):
@@ -2177,7 +2221,8 @@ def make_handler(token):
                 return self.send(200, {"path": root, "place": place(root), "env": bool(os.environ.get("AI_EDITOR_LIBRARY", "").strip()),
                                        "custom": str(custom.path(False)), "videos": vids, "folders": folders(),
                                        "styles": [c for c in cards if c["id"] not in arch], "archived_styles": [c for c in cards if c["id"] in arch],
-                                       "default_style": default_style(cards), "to_review": to_review(vids)})
+                                       "default_style": default_style(cards), "to_review": to_review(vids),
+                                       "recipes": recipes.for_page(root)})   # recipes: Pick a style is a row of style cards
             if path == "/skills":   # the Skills view and New style, "Use your own skill"
                 return self.send(200, editing_skills(read()["root"]))
             if path == "/recent":
@@ -2240,6 +2285,15 @@ def make_handler(token):
                 with open(f, "rb") as fh:
                     shutil.copyfileobj(fh, self.wfile)
                 return
+            if path == "/recipe/still":   # a recipe's still; only files a recipe names (recipes.still_file)
+                try:
+                    f = recipes.still_file(read()["root"], q.get("id", [""])[0], int(q.get("n", ["0"])[0]))
+                except ValueError:
+                    f = None
+                if not f:
+                    return self.send(404, {"error": "no such example"})
+                ct = {".png": "image/png", ".webp": "image/webp"}.get(f.suffix.lower(), "image/jpeg")
+                return self.send(200, f.read_bytes(), ct, cache="private, max-age=3600")
             if path in ("/style/cover", "/style/face", "/style/thumb", "/style/example"):
                 d = style_dir(read()["root"], q.get("id", [""])[0])
                 f = face_pic(d) if path.endswith("face") else d / {"/style/cover": "cover.jpg", "/style/thumb": "thumb.jpg",
@@ -2374,6 +2428,14 @@ def make_handler(token):
                 return self.send(200, added(probe(body.get("path") or "")))
             if path == "/job":
                 return self.job(body)
+            if path == "/recipes/save":   # a mashup on Pick a style saved as a new style card (recipes.save)
+                try:
+                    r = recipes.save(read()["root"], str(body.get("name") or ""), str(body.get("base") or ""), body.get("swaps") or {})
+                except (ValueError, AttributeError) as e:
+                    return self.send(400, {"ok": False, "msg": str(e)})
+                except OSError:
+                    return self.send(400, {"ok": False, "msg": "That did not save. Check the library folder is there."})
+                return self.send(200, {"ok": True, "id": r["id"], "recipes": recipes.for_page(read()["root"])})
             if path == "/reveal":   # Show in Finder / Explorer: the library, one of its videos, or the custom folder
                 if body.get("export"):   # a video's last export (review.py Export), picked in <edit>/exports/
                     d = Path(str(body["export"])).resolve()
@@ -2663,9 +2725,20 @@ def make_handler(token):
                 return self.send(200, {"path": str(p)})
             if path == "/sample":   # "Try it with a sample video"
                 return self.sample()
+            if path == "/claudein":   # Settings: each video's Claude opens in the Claude app or a Terminal window
+                if body.get("where") not in ("app", "terminal"):
+                    return self.send(400, {"ok": False, "msg": "Pick the Claude app or Terminal."})
+                update(lambda d: d.__setitem__("claude_in", body["where"]))
+                if body["where"] == "terminal":   # videos still waiting for an app session get a Terminal window now
+                    waiting = update(lambda d: [j.pop("claude") and j["id"] for j in d["jobs"] if j["state"] == "queued"
+                                                and (j.get("claude") or {}).get("app") == "pending"])
+                    for jid in waiting:
+                        claude_for(jid, "terminal")
+                return self.send(200, {"ok": True})
             if path == "/connect":   # "Connect Claude": a new terminal with a listening Claude, one at a time
                 import launcher
-                st, cmd = launcher.connect(read()["root"])
+                d = read()
+                st, cmd = launcher.connect(d["root"], app=launcher.claude_in(d.get("claude_in")) == "app")
                 return self.send(200, {"status": st, "command": cmd})
             if path == "/stop" and body.get("edit"):   # {edit}: Stop on a video Claude is fixing from its review page
                 e = Path(str(body["edit"])).resolve()
@@ -2809,8 +2882,14 @@ def make_handler(token):
             if bad:
                 return self.send(400, bad)
             want, td = str(b.get("as") or "creator"), latest(d, "teardown")
-            skill = None
-            if want.startswith("@"):
+            skill, rec = None, None
+            if isinstance(b.get("recipe"), dict):   # a style card on Pick a style (recipes.py), with any parts swapped in
+                try:
+                    rec = recipes.mix(d["root"], str(b["recipe"].get("id") or ""), b["recipe"].get("swaps") or {})
+                except (ValueError, AttributeError) as e:
+                    return self.send(400, {"ok": False, "msg": str(e) or "Pick a style."})
+                style, skill, chain = "mine", rec.get("skill"), None
+            elif want.startswith("@"):
                 h = re.sub(r"[^a-z0-9._-]", "", want[1:].lower())
                 studying = any(j["type"] == "teardown" and j["args"].get("handle") == h and j["state"] in ("queued", "taken")
                                for j in d["jobs"])   # the cut starts now; the styled pass waits for the study
@@ -2851,7 +2930,8 @@ def make_handler(token):
             # Terminal window did not start): that video again, never a second job and a second Claude
             making = {tuple(j["args"].get("paths") or [j["args"].get("path")]): j for j in d["jobs"]
                       if j["type"] == "video" and j["state"] == "queued" and j["args"].get("as") == style
-                      and j["args"].get("mode") == ("broll-reel" if reel else None)}
+                      and j["args"].get("mode") == ("broll-reel" if reel else None)
+                      and j["args"].get("recipe_pick") == (rec and {"id": rec["base"], "swaps": rec["swaps"]})}
             again = []
             for g in groups:
                 same = making.get(tuple(p["path"] for p in g))
@@ -2867,7 +2947,10 @@ def make_handler(token):
                 edit = new_edit(Path(d["root"]), SAMPLE_NAME if sample else g[0]["name"])
                 args = {"path": g[0]["path"], "paths": [p["path"] for p in g], "as": style, "aspect": "9:16" if reel else aspect,
                         "edit": str(edit), **({"skill": skill} if skill else {}), **({"chain": chain} if chain else {}),
+                        **({"recipe": str(edit / "recipe.json"), "recipe_pick": {"id": rec["base"], "swaps": rec["swaps"]}} if rec else {}),
                         **({"mode": "broll-reel"} if reel else {})}
+                if rec:   # what the edit used, for Claude, taste.py show --edit and the review page
+                    recipes.use(d["root"], edit, rec["base"], rec["swaps"])
                 if len(g) > 1:
                     t = edit / "takes.txt"
                     t.write_text("\n".join(p["path"] for p in g) + "\n", encoding="utf-8")
@@ -3211,9 +3294,12 @@ def demo():
     import shutil
     import tempfile
     tmp = Path(tempfile.mkdtemp(prefix="home_demo_"))
+    os.environ["AI_EDITOR_CLAUDE_APP"] = "0"   # Terminal windows unless a check turns the Claude app on
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT", None)   # the checks run as a terminal Claude, wherever they are started
     import atexit
     atexit.register(lambda: [p.terminate() for p in _spawned])   # a failed check leaves no review server behind
     os.environ["AI_EDITOR_HOME"] = str(tmp / "home")
+    askhook.claude_pid = lambda *a, **k: ""   # the waits below run in this process with no session: each is its own Claude, as written
     # a Claude mid-render is still busy: an old review/.claude but a render file written a minute ago (two projects
     # used to land in one Claude); nothing written for 2 hours, it is free for the next video
     ed = tmp / "render-busy-check"
@@ -3707,6 +3793,54 @@ def demo():
     tj = post("/job", {"type": "teardown", "handle": "listen", "platform": "youtube"})["id"]
     assert out(cmd_wait, 0.01).startswith("JOB teardown") and "connect" not in read(), "the new Claude's wait ends the pending connect"
     update(lambda d: next(j for j in d["jobs"] if j["id"] == tj).__setitem__("state", "done"))
+    # Claude app (Settings "Each video opens in"): the job waits for an app session; an app session's wait hands it out
+    assert get("/state")["claude_app"] is False and get("/state")["claude_where"] == "terminal", "no app: Terminal only"
+    os.environ["AI_EDITOR_CLAUDE_APP"] = "1"
+    assert post("/claudein", {"where": "app"})["ok"] and get("/state")["claude_where"] == "app"
+    try:
+        post("/claudein", {"where": "x"})
+        raise AssertionError("/claudein took a bad choice")
+    except urllib.error.HTTPError as e:
+        assert e.code == 400, e.code
+    apps, real_app = [], launcher.open_app
+    launcher.open_app = lambda f, p, os_name=None, run=None: apps.append((str(f), p)) or True
+    update(lambda d: d.pop("connect", None))
+    opened.clear()
+    os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-D"
+    jp = post("/job", {"type": "video", "path": str(vid), "aspect": "9:16", "as": "mine"})["id"]
+    assert not opened and apps == [(str(root.resolve()), launcher.LISTEN)], (opened, apps)
+    assert next(j for j in read()["jobs"] if j["id"] == jp)["claude"]["app"] == "pending"
+    assert not takeable(next(j for j in read()["jobs"] if j["id"] == jp), "sess-D", read()), "kept for its own app session"
+    os.environ["CLAUDE_CODE_ENTRYPOINT"] = "claude-desktop"
+    line = out(cmd_wait, 0.01)
+    assert line.startswith(f'SPAWN {jp} name="') and line.endswith(f"root={root.resolve()}"), line
+    assert next(j for j in read()["jobs"] if j["id"] == jp)["claude"]["app"] == "spawned", "handed out once"
+    assert out(cmd_wait, 0.01, jp).startswith("JOB video "), "the app session it started takes it with --job"
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jp).__setitem__("state", "done"))
+    # a video nobody starts in time goes to any Claude; Settings to Terminal opens a Terminal for each waiting one
+    os.environ.pop("CLAUDE_CODE_ENTRYPOINT")
+    update(lambda d: d.pop("connect", None))
+    jq = post("/job", {"type": "video", "path": str(vid), "aspect": "9:16", "as": "mine"})["id"]
+    jqj = lambda: next(j for j in read()["jobs"] if j["id"] == jq)
+    assert jqj()["claude"]["app"] == "pending" and not takeable(jqj(), "sess-D", read())
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jq).__setitem__("reserved", time.time() - PENDING_S - 1))
+    assert takeable(jqj(), "sess-E", read()), "waited too long: any Claude takes it"
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jq).__setitem__("reserved", time.time()))
+    opened.clear()
+    assert post("/claudein", {"where": "terminal"})["ok"]
+    assert opened == [(str(root.resolve()), f"/ai-editor:start take job {jq}")] and jqj()["claude"].get("app") is None, opened
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jq).__setitem__("state", "done"))
+    # the app link does not open: that video gets a Terminal window, never a Terminal listener in the app's place
+    assert post("/claudein", {"where": "app"})["ok"]
+    launcher.open_app = lambda f, p, os_name=None, run=None: False
+    update(lambda d: d.pop("connect", None))
+    opened.clear()
+    jr = post("/job", {"type": "video", "path": str(vid), "aspect": "9:16", "as": "mine"})["id"]
+    assert opened == [(str(root.resolve()), f"/ai-editor:start take job {jr}")], opened
+    update(lambda d: next(j for j in d["jobs"] if j["id"] == jr).__setitem__("state", "done"))
+    os.environ["AI_EDITOR_CLAUDE_APP"] = "0"
+    launcher.open_app = real_app
+    update(lambda d: d.pop("claude_in", None) or d.pop("connect", None) or d.pop("listen_kind", None))
     os.environ["CLAUDE_CODE_SESSION_ID"] = "sess-A"   # A's status goes to A's job, never C's
     vs(step="Cutting out the mistakes", done=True)
     j1, j2 = (next(j for j in read()["jobs"] if j["id"] == i) for i in (ja["id"], jb))
@@ -3788,6 +3922,38 @@ def demo():
     r3 = post("/job", {"type": "video", "paths": [str(vid), str(vid)], "join": False, "aspect": "9:16", "as": "mine"})
     assert [p for _, p in opened] == [f"/ai-editor:start take job {i}" for i in r3["ids"]], opened
     assert not (Path(r3["edits"][0]) / "assets.json").exists() and " assets=" not in job_line(latest(read(), "video"), root)
+    # recipes from the library's skill tree: Pick a style's cards; a mashup saved as a new card; the edit records it
+    assert get("/library")["recipes"] is None
+    had_custom = (root / "custom").exists()
+    (root / recipes.TREE).write_text(json.dumps({"formats": [
+        {"id": "talk", "label": "Talking reel", "kind": "open", "aspect": "any", "cut": "tight",
+         "look": {"default": "auto-by-aspect", "options": ["look-a", "look-b"]}, "visuals": {"default": "real", "options": ["real"]}},
+        {"id": "rec", "label": "Fact or cap", "kind": "recipe", "aspect": "9:16", "skill": "rec-skill"}],
+        "cuts": {"skill": "cut", "presets": {"tight": "jump cut"}},
+        "looks": {"auto-by-aspect": {"9:16": "look-b", "16:9": "look-a"}, "look-a": {"label": "A"}, "look-b": {"label": "B"}},
+        "visuals": {"real": {"label": "Real"}}}), encoding="utf-8")
+    assert [c["id"] for c in get("/library")["recipes"]["cards"]] == ["a", "b", "rec"]
+    post("/job", {"type": "video", "path": str(vid), "aspect": "9:16", "as": "@nope", "recipe": {"id": "b", "swaps": {"visuals": "rec"}}})
+    j = latest(read(), "video")
+    tl = job_line(j, root)
+    assert " as=mine " in tl and " skill=look-b " in tl and f" recipe={Path(j['args']['edit']) / 'recipe.json'} " in tl, tl
+    assert recipes.of_edit(j["args"]["edit"])["parts"]["visuals"]["from"] == "rec"
+    sv = post("/recipes/save", {"name": "B with facts", "base": "b", "swaps": {"visuals": "rec"}})
+    assert sv["id"] == "b-with-facts" and sv["recipes"]["cards"][-1]["mine"], sv
+    assert (root / "custom" / "recipes" / "b-with-facts" / "recipe.json").is_file()
+    for bad in ({"type": "video", "path": str(vid), "aspect": "9:16", "as": "mine", "recipe": {"id": "zzz"}},):
+        try:
+            post("/job", bad)
+            raise AssertionError(bad)
+        except urllib.error.HTTPError as e:
+            assert e.code == 400
+    try:
+        post("/recipes/save", {"name": "B with facts", "base": "b"})
+        raise AssertionError("saved the same name twice")
+    except urllib.error.HTTPError as e:
+        assert e.code == 400
+    (root / recipes.TREE).unlink()
+    shutil.rmtree(root / "custom" / ("recipes" if had_custom else ""))
     # no terminal can open (Linux without x-terminal-emulator): the job keeps the command, the editor shows it to run
     rec = launcher.open_claude
     launcher.open_claude = lambda folder, prompt: (False, "claude '" + prompt + "'")
@@ -4713,6 +4879,8 @@ def main():
     s.add_argument("--no-open", action="store_true")
     s = sp.add_parser("wait")
     s.add_argument("--job", help="take this job only (the page opened a new Claude for it)")
+    s = sp.add_parser("claude-for", help="a video's own Claude in a new Terminal window (an app session could not start)")
+    s.add_argument("job")
     s = sp.add_parser("status")
     s.add_argument("job", choices=JOBS)
     s.add_argument("--step")
@@ -4747,6 +4915,10 @@ def main():
             print("already serving" + ("" if a.no_open else "; opened it"))
     elif a.cmd == "wait":
         cmd_wait(job=a.job)
+    elif a.cmd == "claude-for":
+        update(lambda d: [j.pop("claude", None) for j in d["jobs"] if j["id"] == a.job])
+        r = claude_for(a.job, "terminal")
+        print("opened a Terminal window" if r and r["opened"] else f"run this in a terminal: {r['command']}" if r else "GONE")
     elif a.cmd == "status":
         sys.exit(cmd_status(a))
 

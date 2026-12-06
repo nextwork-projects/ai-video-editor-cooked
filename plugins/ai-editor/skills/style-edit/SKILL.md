@@ -48,11 +48,11 @@ Follow every taste rule; the scripts read the settings themselves. When the user
 
 - **No cut.mp4?** Run the cut skill first, never style a raw take. **`prep-decisions.json`?** The
   `visual-prep` agent did steps 1-3 and the sheet: `references/plan.md` "Prepared while the cut was reviewed".
+- **The cut's Approve** (`wait`): `STYLE:` is the style picked there (style.json is written: keep it). `INSTRUCTIONS:` is what the user typed for the edit, also in `EDIT/instructions.md`: follow it in every step, over the style; redo anything prepared against it.
 - **No style.json?** `python3 "${CLAUDE_PLUGIN_ROOT}/lib/ai_editor/profile.py" style edits/<name>`.
   With no creators in the profile (or no profile) it writes the default style: a smooth zoom move
   at least every 5 s, 3-word captions (`references/plan.md` "No creator"). If it stops with
-  `no creator style.json found`, run creator-teardown quick mode for the profile's creators, then
-  again. plan.py also plans with the default style when style.json is missing, and says so.
+  `no creator style.json found`, run creator-teardown quick mode for the profile's creators, then again. plan.py also plans with the default style when style.json is missing, and says so.
 - **The user's images:** everything in the profile's `assets_dir` that fits a line, plus anything
   they hand over, goes in `edits/<name>/images/` and `images.json`:
   `[{"src": "images/dashboard.png", "word": "dashboard", "nth": 1}]` (optional `layout`, `hold_s`,
@@ -144,11 +144,11 @@ for a second approve (Max, 2026-10-15: users did not like the frames step).
 python3 "$S/edit.py" stills edits/<name>
 ```
 
-The first run installs the renderer (a few minutes, once; say so first). Writes one still per beat,
-`stills/sheet.png` (labelled with beat, time and card kind). Review the sheet yourself; open a single still only to
-zoom in. Fix before rendering: a box on the face, a zoom cutting the head, the wrong part of a capture, text too small
-for a phone, a default AI look. `stills-critic` can check it. Then go on to step 6 and render; the user's notes come on
-the rendered edit. Moving cards by hand only when the user asks: `references/render.md` "The live preview".
+The first run installs the renderer (a few minutes, once; say so first). Writes one still per beat and `stills/sheet.png`
+(beat, time, card kind). Review it yourself; open a single still only to zoom in. Fix before rendering: a box on the face,
+a zoom cutting the head, the wrong part of a capture, text too small for a phone, a default AI look (`stills-critic` can
+check). With `recipe.json`: `lib/ai_editor/references.py compare edits/<name>`, Read each draft-over-reference sheet and
+fix what differs. Then step 6 and render; the user's notes come on the rendered edit. Moving cards by hand only when the user asks: `references/render.md` "The live preview".
 
 ## 6. Where to render
 
@@ -211,7 +211,7 @@ Only on the second answer: `python3 "$S/quality.py" normalize edits/<name>/rende
 
 Hand over on the review page (`references/review.md`), `serve` and `wait` in the background: the scene with `round --stage edit --scene` (step 7), or a render with
 `python3 "${CLAUDE_PLUGIN_ROOT}/lib/ai_editor/review.py" edits/<name> round --stage edit --video edits/<name>/render.mp4`
-(no page: `start`, same flags). On `APPROVE`: motion skill `save`, then one AskUserQuestion: Post it / Not now (the post skill). Card and visual changes later: overlays skill (a motion clip: motion skill `note`); caption, zoom: plan, stills, render, `round`; cut: cut skill.
+(no page: `start`, same flags). A draft that fails one of `gate.py`'s seven checks is refused: fix, render, `round` again (`references/review.md` "Draft checks"). On `APPROVE`: motion skill `save`, then one AskUserQuestion: Post it / Not now (the post skill). Card and visual changes later: overlays skill (a motion clip: motion skill `note`); caption, zoom: plan, stills, render, `round`; cut: cut skill.
 
 ## 9. Export to another editor
 

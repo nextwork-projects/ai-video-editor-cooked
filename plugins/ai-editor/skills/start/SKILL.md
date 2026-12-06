@@ -24,7 +24,7 @@ setup skill's step 0 first (window, then installs in the background), then carry
 ## 0. Links first
 
 If the message has any link, @handle or file path, route it before anything else. Never ask what a
-link is; the classifier knows.
+link is.
 
 ```bash
 L="${CLAUDE_PLUGIN_ROOT}/lib/ai_editor/links.py"
@@ -42,13 +42,13 @@ videos, websites, music. Each item has a `kind`:
 | `long` | the clips skill, with this link as its source. |
 | `product` | the product-video skill with this URL. A plain website (not a video site, file or share link) is always `product`, even after "edit my video": go straight to its brief, with no "did you mean your own footage" line. |
 | `music` | the music question with rights (style-edit, or product-video's `music` step). |
-| `unsupported` | say its `note` to the user, word for word, and go on with the rest. |
+| `unsupported` | say its `note` word for word, go on with the rest. |
 
 An item with a `note` (Instagram profiles, Spotify, app stores, OneDrive): say the note once.
 fetch exit 3 means the site wants a login: ask in the question box "Use your browser's login for
 this one download?" (No, I'll download it myself (Recommended) / Yes, Chrome / Yes, another
 browser), and only on a yes re-run with `--cookies-from-browser <browser>`. Exit 1: say its message.
-Only download what the user may edit; a creator's video is for the teardown, not to re-edit.
+Only download what the user may edit; a creator's video is for the teardown.
 
 ## 1. The video
 
@@ -66,7 +66,7 @@ A `JOB video` (the window picked the style), "just edit it", or no id printed: r
 and ask nothing. It keeps every saved answer and fills the rest with the first option (audience "people
 curious about the topic", goal follow, names found in what they say). Post no status about defaults: the
 review page shows an audience only when the user gave one (`review.py <edit> status "For <their audience>"`).
-Otherwise read `references/intake.md` and ask the printed ids in one question box. Profile: `python3 "$P" show`.
+Otherwise read `references/intake.md` and ask the printed ids in one question box. Recipes: `references/home.md` "Recipe" first. Profile: `python3 "$P" show`.
 
 ## 3. Route
 
@@ -89,7 +89,7 @@ Do each step in order, skipping what is already done. Read each skill's SKILL.md
    cut `--max-pause 0.5`, `--layout letterbox`.
    `skill=<skill>` on the job: step 5 is that skill, not style-edit (`references/home.md`, Skill style).
 
-Between steps say one line about what is next. Never ask the user to do a step the skill can do.
+Between steps say one line about what is next. Never ask the user to do a step a skill can do.
 
 ## 4. After
 

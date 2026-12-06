@@ -35,7 +35,8 @@ What got installed is recorded in ~/.ai-video-editor/env.json. AI_EDITOR_HOME mo
   python3 setup.py matte      download the person-matting model (15 MB) for cards behind the speaker
   python3 setup.py later <step>   save an optional step for later (gemini elevenlabs style modal matte)
   python3 setup.py todo       every optional step not done yet ("finish setup")
-  python3 setup.py install-launcher     put the `nextwork-editor` command on the PATH (a user folder, no sudo;
+  python3 setup.py install-launcher     put the `nextwork-editor` command on the PATH and the cooked. app icon in
+                                        ~/Applications on a Mac (a user folder, no sudo;
                               idempotent). It opens the editor's window with Claude Code behind it.
   python3 setup.py uninstall-launcher   take it off again (and the PATH line, if install added one)
   python3 setup.py demo       self-check
@@ -1157,7 +1158,7 @@ def step_matte(force=False):
 
 LAUNCHER = PLUGIN / "lib" / "ai_editor" / "launcher.py"
 RC_LINE = 'export PATH="$HOME/.local/bin:$PATH"  # added by ai-editor setup.py install-launcher'
-from ai_editor.launcher import MARK, launcher_text  # noqa: E402  (home.py refreshes the installed file with it too)
+from ai_editor.launcher import MARK, install_app, launcher_text, uninstall_app  # noqa: E402  (home.py refreshes the installed file with it too)
 
 
 def bin_dirs(os_name=OS, path_env=None, home=None):
@@ -1194,6 +1195,9 @@ def install_launcher(os_name=OS, path_env=None, home=None):
         f.chmod(0o755)
     print(f"ok   nextwork-editor   {'already installed' if old == want else 'installed'} at {f}"
           + (f"\n     open a new terminal first (the PATH line is in {rc})" if rc else ""))
+    app = install_app(os_name, home)   # the app icon: double-click to open cooked. (Mac: ~/Applications, keep it in the Dock)
+    if app:
+        print(f"ok   cooked. app       {app}")
     return 0
 
 
@@ -1210,6 +1214,9 @@ def uninstall_launcher(os_name=OS, path_env=None, home=None):
         if rc.exists() and RC_LINE in rc.read_text(encoding="utf-8"):
             rc.write_text(rc.read_text(encoding="utf-8").replace(RC_LINE + "\n", "").replace(RC_LINE, ""), encoding="utf-8")
             gone.append(f"the PATH line in {rc}")
+    app = uninstall_app(os_name, home)
+    if app:
+        gone.append(str(app))
     print("removed " + ", ".join(gone) if gone else "nextwork-editor was not installed")
     return 0
 

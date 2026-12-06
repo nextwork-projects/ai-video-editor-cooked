@@ -2,6 +2,68 @@
 
 What changed for every user, newest first.
 
+## ai-editor 2.7.67, creator-teardown 2.7.67 (2026-11-28)
+- The window title and the Making count only count videos a Claude is working on. Before, every unfinished folder in edits/ counted ("Making 38" with nothing running). Videos nobody is on now say Stopped.
+- cooked. has an app icon. Setup puts cooked. in ~/Applications on a Mac: double-click it and the editor opens in its own window, with the pan icon in the Dock (right-click it, Options, Keep in Dock). A second click brings the window back instead of opening another. Open several cooked. pages at once as tabs: New Tab (⌘T) or the + in the tab bar, New Window (⌘N), and a video's editor opens as a new tab. Drag a tab out to make it its own window; Window > Merge All Windows puts them back together. The page keeps running after you close the window, and links to other sites open in your browser. On Linux, cooked. is in the applications menu.
+- With the Claude desktop app installed, Settings has "Each video opens in": Claude app or Terminal. On Claude app, every video you add gets its own session in the Claude app instead of a Terminal window. If no Claude app session is listening, one opens with the prompt typed in; press Enter and it starts a session for each video. The default follows where you opened the editor. Without the app, nothing changes: each video opens in Terminal.
+
+## ai-editor 2.7.66, creator-teardown 2.7.66 (2026-11-28)
+- A sound's wave on the timeline scales with its volume: half volume, half height. Dragged to silence, the wave is gone. Before, it shrank on a gentle curve, so a quiet clip still looked loud, and a muted clip still showed a line.
+
+## ai-editor 2.7.65, creator-teardown 2.7.65 (2026-11-28)
+- Claude checks every draft before it reaches you. Seven checks run on the rendered video: text and pictures inside the safe zone, nothing over your face, no black, flashing or frozen frames, one clean audio track as long as the video with no clipping, no picture shown twice, captions at your size, and your saved settings (zooms a minute, zoom kind, pause length). A draft that fails one is fixed and rendered again before you see it. Under each draft the page says "7 of 7 checks passed", or which check Claude skipped and why.
+
+## ai-editor 2.7.64, creator-teardown 2.7.64 (2026-11-28)
+- Pick a style is one page of style cards, each with a real still from a past edit. One pick sets the cut, captions, title, layout, visuals and sound. Before, a skill tree asked four steps (format, cut, look, visuals) and showed skill names.
+- Mix and match: keep a style and take any one part (cut, captions, title, layout, visuals or sound) from another style. Save the mix under a name and it becomes a new style card in your library (`custom/recipes/`).
+- Each style is a recipe: one folder per kind of video with its parts, up to 20 rules for that kind only, and the render checks it must pass. Your skill tree's formats load as recipes.
+- When the footage and your words make the kind of video clear (a tall talking take, say), Claude picks the style and asks nothing. Otherwise it asks once, with at most 3 styles.
+- The review page says which style the edit used. Swap the style there and Claude remakes the edit with the new one.
+- Rules can belong to one kind of video (`taste.py add --recipe reel`). An edit only gets the every-video rules and its own recipe's rules. `taste.py types` proposes a kind for each every-video rule as a sheet to review; `--apply` moves them after you check it.
+- Reference reels live in one library (`custom/references/`), each linked to the recipes it shows. At the stills, Claude puts the draft's stills over the reference's to compare.
+
+## ai-editor 2.7.63, creator-teardown 2.7.63 (2026-11-28)
+- The Trial reels tab works on every edit. Before, it showed on edits with no trial reels plan but jumped straight back to Notes when clicked. Now it lists the trial reels you've made (Open), and + New trial reel makes one from this edit with all your edits kept. When Claude plans trial reels, the tab shows that plan as before.
+
+## ai-editor 2.7.62, creator-teardown 2.7.62 (2026-11-27)
+- Approve the cut opens a panel to start the edit: the style for the edit, and a box for anything Claude should know for it ("no zooms in the first 5 seconds"). Start the edit approves the cut and hands Claude both. Before, the button read "Approve the cut and add captions" and the panel had only the style.
+- Words or pieces you cut on the page now only skip on the draft you cut them on. A new draft no longer jumps over the same seconds of a different video, so it starts where it should.
+- The home page's style picker goes in four steps, from the library's skill tree.
+
+## ai-editor 2.7.61, creator-teardown 2.7.61 (2026-11-26)
+- Two videos started at once each get their own Claude again. With a Claude Code that doesn't report a session id, every Claude looked free, so the first one took both videos and the window opened for the second found nothing to do. Now such a Claude is told apart by its own process.
+
+## ai-editor 2.7.60, creator-teardown 2.7.60 (2026-11-25)
+- Duplicating a timeline and starting a trial reel take one click. The version tabs above the timeline now show on every video, with + Duplicate (a copy with your edits) and + Trial reel at their right end.
+- + Trial reel makes a copy named Trial 1, Trial 2 and so on, after the trial reels divider, and opens it. A note for Claude is written and waiting ("a new opening line, a new look and a new CTA"): send it, change it, or recut the copy by hand.
+
+## ai-editor 2.7.59, creator-teardown 2.7.59 (2026-11-25)
+- Answer Claude's multiple-choice questions in the editor window or in the Claude chat, whichever you reach first. While the question is up in the window, type your answer in the chat: a word, your own answer, or the option's number ("2", or "1, 3" when it takes several). The window's card then says "Answered in the Claude chat." and closes. Before, the chat only showed "Asking in the editor window" and you had to answer there, or press "Answer in Claude Code instead" first.
+
+## ai-editor 2.7.58, creator-teardown 2.7.58 (2026-11-24)
+- Playback stops lagging once the light copy of your footage is ready. A new video plays its original file (a 4K take is heavy) for the minute or two that copy takes to make. Before, the page kept playing the original until you reloaded it, so a 4K take lagged the whole session. Now it switches to the light copy by itself.
+- Download gives you the timeline as the page shows it, with every image, video, text and sound you added. Before, it handed over Claude's last draft, which has none of your own additions. When the last export is older than your changes, Download makes a new one first and downloads it when it is done.
+- The Export box says when your newest changes are not in the last export, with Export again, instead of offering that older file.
+- The keyboard shortcuts Q and W are called Cut left and Cut right (in the help panel, the shortcut editor and the timeline buttons' tips).
+
+## ai-editor 2.7.57, creator-teardown 2.7.57 (2026-11-23)
+- Approve on the cut asks which style to make the edit in. Every style on your home page is in the list, with this video's style picked. Before, Approve made the edit in the default style with no choice.
+
+## ai-editor 2.7.56, creator-teardown 2.7.56 (2026-11-19)
+- Pick a text and click a look in the Text panel: the text changes to that look, keeping its words, size, place and time. Before, the click added a second text at the playhead. One undo puts the old look back. With nothing picked, a click still adds a new text, and Add text always does.
+- Pick a picture of words (a title or caption line made as an image) and click a look: it becomes a real text in that look, in the same place and time, so you can retype and restyle it.
+- The Text panel says what a click will do, and marks the picked text's look.
+
+## ai-editor 2.7.55, creator-teardown 2.7.55 (2026-11-19)
+- Every version of a video has its own tab above the timeline: main, then each trial reel (t1, t2, ...). Click a tab (or use the left and right arrow keys on the tabs) to see that version's video and its own timeline. Edits stay on that version. Before, one Version menu in the player bar swapped them.
+- A new draft no longer shows two identical Video tracks. When the timeline already played the new draft's video as the draft came in, it was kept as if you had added it by hand, on a second Video track.
+
+## ai-editor 2.7.54, creator-teardown 2.7.54 (2026-11-18)
+- The timeline stays where you scroll it. Before, with more rows than fit (an audio track added, say), every redraw (sound waves arriving, playback, picking or changing something) jumped the rows back to the top.
+
+## ai-editor 2.7.53, creator-teardown 2.7.53 (2026-11-17)
+- Sound plays in sync with the picture on the edit page again. Since 2.7.45 every clip's sound went through the browser's Web Audio engine (for the volume boost), which in Chrome plays late by the speakers' delay, most with Bluetooth headphones. Now only a clip you boosted above 100% goes that way.
+
 ## ai-editor 2.7.52, creator-teardown 2.7.52 (2026-11-13)
 - A new video no longer lands on a Claude that is still working on another one. Before, a Claude in the middle of a render or a long round looked free after 15 minutes, so it took the next new video too and both projects clogged one session. Now anything written in an edit in the last hour counts as busy, and the new video gets a Claude of its own.
 
