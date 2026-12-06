@@ -404,6 +404,7 @@ function startProject() {
       document.getElementById("project-source").textContent = project.has_source ? "Attached" : "Not attached yet";
       body.hidden = false;
       clearStatus(status);
+      startSetup(projectId, project);
       startCutReview("/api/work/" + encodeURIComponent(projectId) + "/cut");
       startEditReview("/api/work/" + encodeURIComponent(projectId) + "/edit");
     } catch (error) {
@@ -413,6 +414,170 @@ function startProject() {
   }
 
   load();
+}
+
+function startSetup(projectId, project) {
+  const panel = document.getElementById("setup-panel");
+  const styleFact = document.getElementById("project-style");
+  const startedFact = document.getElementById("project-started");
+  const stageFact = document.getElementById("project-stage");
+  const sourceFact = document.getElementById("project-source");
+  const sourceForm = document.getElementById("source-form");
+  const sourceFile = document.getElementById("source-file");
+  const sourceUpload = document.getElementById("source-upload");
+  const sourceProgress = document.getElementById("source-progress");
+  const sourceStatus = document.getElementById("source-status");
+  const styleForm = document.getElementById("style-form");
+  const styleChoice = document.getElementById("style-choice");
+  const styleInstructions = document.getElementById("style-instructions");
+  const stylePin = document.getElementById("style-pin");
+  const styleStatus = document.getElementById("style-status");
+  const pageStatus = document.getElementById("project-status");
+  const endpoint = "/api/work/" + encodeURIComponent(projectId);
+  let styles = [];
+  let uploading = false;
+  let pinning = false;
+
+  function drawStyle(style) {
+    styleFact.textContent = style ? style.id + " · v" + style.version : "Not pinned";
+  }
+
+  function drawVisibility(view) {
+    panel.hidden = !!view.has_source && !!view.style;
+    sourceForm.hidden = !!view.has_source;
+    styleForm.hidden = !!view.style;
+  }
+
+  function draw(view) {
+    startedFact.textContent = formatDate(view.created_at);
+    stageFact.textContent = stageLabel(view.stage);
+    sourceFact.textContent = view.has_source ? "Attached" : "Not attached yet";
+    drawStyle(view.style || null);
+    drawVisibility(view);
+  }
+
+  async function reloadFacts() {
+    const view = await api(endpoint);
+    draw(view);
+    return view;
+  }
+
+  async function loadStyles() {
+    styleChoice.disabled = true;
+    stylePin.disabled = true;
+    styleChoice.replaceChildren(el("option", { value: "", text: "Loading approved styles…" }));
+    try {
+      const catalog = await api("/api/styles");
+      styles = (catalog && catalog.styles) || [];
+      styleChoice.replaceChildren();
+      if (!styles.length) {
+        styleChoice.append(el("option", { value: "", text: "No approved styles available" }));
+        setStatus(styleStatus, "No approved styles are available on this account yet. A style must be reviewed and approved before it can be pinned.", "muted");
+        return;
+      }
+      for (const style of styles) {
+        styleChoice.append(el("option", { value: style.id, text: style.name + " (v" + style.version + ")" }));
+      }
+      styleChoice.disabled = false;
+      stylePin.disabled = false;
+      clearStatus(styleStatus);
+    } catch (error) {
+      if (error.status === 401) { toSignIn(); return; }
+      styles = [];
+      styleChoice.replaceChildren(el("option", { value: "", text: "Styles could not be loaded" }));
+      setStatus(styleStatus, (error.payload && error.payload.message) || "The style list could not be loaded. Reload this page to try again.", "error");
+    }
+  }
+
+  sourceForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (uploading) return;
+    const file = sourceFile.files && sourceFile.files[0];
+    if (!file) {
+      setStatus(sourceStatus, "Choose one footage file first.", "error");
+      sourceFile.focus();
+      return;
+    }
+    uploading = true;
+    sourceUpload.disabled = true;
+    sourceProgress.hidden = false;
+    sourceProgress.value = 0;
+    setStatus(sourceStatus, "Uploading " + (file.name || "footage") + " (" + formatSize(file.size) + ")…", "muted");
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", endpoint + "/source");
+    xhr.upload.onprogress = (progress) => {
+      if (!progress.lengthComputable) return;
+      sourceProgress.value = Math.round((progress.loaded / progress.total) * 100);
+    };
+    xhr.onload = async () => {
+      uploading = false;
+      sourceUpload.disabled = false;
+      sourceProgress.hidden = true;
+      let payload = null;
+      try { payload = JSON.parse(xhr.responseText); } catch (error) { payload = null; }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        sourceForm.hidden = true;
+        notifyReview("setup");
+        try {
+          const view = await reloadFacts();
+          setStatus(pageStatus, view.style
+            ? "Footage attached. Generate the initial cut when you are ready."
+            : "Footage attached. Pin a style to start the cut.", "ok");
+        } catch (error) {
+          if (error.status === 401) { toSignIn(); return; }
+          setStatus(pageStatus, "Footage attached. Reload this page to see the current state.", "muted");
+        }
+        return;
+      }
+      if (xhr.status === 401) { toSignIn(); return; }
+      const message = (payload && payload.message) || "The footage could not be uploaded.";
+      const guidance = payload && payload.guidance ? " " + payload.guidance : "";
+      setStatus(sourceStatus, message + guidance, "error");
+    };
+    xhr.onerror = () => {
+      uploading = false;
+      sourceUpload.disabled = false;
+      sourceProgress.hidden = true;
+      setStatus(sourceStatus, "The footage could not be uploaded. Check your connection and try again.", "error");
+    };
+    xhr.send(file);
+  });
+
+  styleForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (pinning) return;
+    const chosen = styles.find((style) => style.id === styleChoice.value);
+    if (!chosen) {
+      setStatus(styleStatus, "Choose an approved style first.", "error");
+      styleChoice.focus();
+      return;
+    }
+    pinning = true;
+    stylePin.disabled = true;
+    setStatus(styleStatus, "Pinning " + chosen.name + "…", "muted");
+    const body = { style_id: chosen.id, version: chosen.version };
+    const instructions = styleInstructions.value.trim();
+    if (instructions) body.instructions = instructions;
+    try {
+      const result = await api(endpoint + "/style", { method: "POST", body });
+      if (result.project) draw(result.project);
+      else styleForm.hidden = true;
+      notifyReview("setup");
+      setStatus(pageStatus, "Style pinned: " + chosen.name + " (v" + chosen.version + ").", "ok");
+    } catch (error) {
+      if (error.status === 401) { toSignIn(); return; }
+      const message = (error.payload && error.payload.message) || "The style could not be pinned.";
+      const guidance = error.payload && error.payload.guidance ? " " + error.payload.guidance : "";
+      setStatus(styleStatus, message + guidance, "error");
+    } finally {
+      pinning = false;
+      stylePin.disabled = false;
+    }
+  });
+
+  drawStyle(project.style || null);
+  drawVisibility(project);
+  loadStyles();
 }
 
 function startCutReview(endpoint) {

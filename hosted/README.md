@@ -471,7 +471,8 @@ Object finalization and project attachment are separate stores, not a cross-stor
 The guarantee here is immutable-object-first, conditional attachment, and retryable cleanup of
 unattached attempts. Intent state and adapter cleanup ownership are in memory. **Production
 gates AR-1, AR-9, AR-10, DEP-1 and DEP-2 remain open:** trusted HTTP/session and multipart adapters,
-browser controls/progress, durable intent state and reconciliation across crashes/restarts,
+resumable browser transport and production media policy (a local single-request upload with progress
+exists), durable intent state and reconciliation across crashes/restarts,
 deployed private object storage, and deletion retention generations and physical-erasure policy
 (story 1.6 implements logical deletion; retention and physical erasure stay open), and resource
 qualification of media validation (CPU, memory, disk, concurrent processes, and isolation).

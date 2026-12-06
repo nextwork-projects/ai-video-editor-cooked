@@ -226,3 +226,20 @@ class SourceInventoryTests(unittest.TestCase):
                         'project-review-change', 'approve.addEventListener("click", approveEdit)'):
             self.assertIn(snippet, flow)
         self.assertIn("overflow-wrap: anywhere", (STATIC / "app.css").read_text(encoding="utf-8"))
+
+    def test_project_setup_has_real_upload_and_style_controls(self):
+        page = render("project", signed_in=True)
+        for identifier in ("setup-panel", "source-file", "source-upload", "source-progress",
+                           "source-status", "style-choice", "style-instructions", "style-pin",
+                           "style-status", "project-style"):
+            self.assertIn(f'id="{identifier}"', page, identifier)
+        self.assertRegex(page, r'id="source-file"[^>]*type="file"')
+        self.assertRegex(page, r'id="source-file"[^>]*accept="video/\*"')
+        self.assertNotRegex(page, r'id="source-file"[^>]*multiple')
+        self.assertRegex(page, r'id="style-instructions"[^>]*maxlength="4000"')
+        for live in ("source-status", "style-status"):
+            self.assertRegex(page, rf'id="{live}"[^>]*aria-live="polite"')
+        script = (STATIC / "app.js").read_text(encoding="utf-8")
+        self.assertIn("XMLHttpRequest", script)
+        self.assertIn("/api/styles", script)
+        self.assertIn("startSetup", script)

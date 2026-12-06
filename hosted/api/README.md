@@ -70,6 +70,9 @@ API (JSON, `no-store`):
 | `GET /api/work` | session | project collection, project allowance, master allowance |
 | `POST /api/work` | session | `{command}` idempotency key; `created`, `replayed`, `denied` |
 | `GET /api/work/<id>` | session | one owned project, or `404` for missing/foreign/deleted |
+| `GET /api/styles` | session | the account's approved, named and current styles: `id`, `name`, `version` |
+| `POST /api/work/<id>/source` | session, same origin | one raw footage upload as the binary request body, at most 2,000,000,000 bytes; attaches the project's only source |
+| `POST /api/work/<id>/style` | session, same origin | `{ "style_id": "...", "version": "...", "instructions": "..." }` (instructions optional); pins an approved named style during setup |
 | `POST /api/work/<id>/cut/start` | session, same origin | queue initial intent for a prepared project; JSON `{}` |
 | `GET /api/work/<id>/cut` | session | queued/running/failed/completed/no_change status, current draft transcript, and its short-lived `review.playback` grant |
 | `GET` or `HEAD /api/work/<id>/cut/<revision>/video?playback=<grant>` | owner session and matching grant | private MP4, supports a single byte range |
@@ -203,8 +206,10 @@ The deletion confirmation is signed with `KEMBAR_CONFIRMATION_SECRET`, so a prev
 after a restart. That key is a runtime secret: keep it stable for a state directory and out of Git.
 
 Single-process SQLite with one connection is deliberate for this package. Multi-process locking and
-the production database remain part of D-02. Upload intents are not bound to this database yet: the
-browser media intake is LAUNCH-04, and the upload service still uses its in-memory adapter.
+the production database remain part of D-02. Upload intents are not bound to this database yet:
+the browser upload route exists, but the upload service still uses its in-memory intent adapter,
+so a restart loses an in-flight upload. Durable intents, object reconciliation, resumable transport
+and the production media policy remain LAUNCH-04 gates.
 
 ## Readiness
 

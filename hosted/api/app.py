@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import timedelta, timezone
 from pathlib import Path
 
 from ..access import Access, AccessError, ELIGIBILITY_DENIED, Principal
@@ -32,6 +32,7 @@ from ..persistence import (
 from ..projects import (
     DELETE_CONFIRMATION_MESSAGE, DeleteConfirmation, ProjectError, Projects,
 )
+from ..uploads import FFmpegValidator, MediaConfig, Uploads
 from ..waitlist import FileWaitlist
 
 MAX_EMAIL_LENGTH = 320
@@ -41,6 +42,39 @@ MAX_PROJECT_ID_LENGTH = 64
 PROJECT_ID = re.compile(r"^[0-9a-f]{32}$")
 COMMAND = re.compile(r"^[A-Za-z0-9._:-]{8,200}$")
 SESSION_COOKIE = "kembar_session"
+UPLOAD_TTL = timedelta(minutes=15)
+# Development media acceptance only. The product's media policy is an open owner decision.
+DEVELOPMENT_MEDIA = MediaConfig(
+    containers=("mov", "matroska"),
+    video_codecs=("h264", "hevc"),
+    audio_codecs=("aac", "mp3", "opus", "pcm_s16le"),
+    require_audio=True,
+    probe_timeout=60,
+    decode_timeout=300,
+)
+UPLOAD_ERRORS = {
+    "no_identity_context": (401, "Sign in to upload footage."),
+    "unknown_project": (404, "That project is not available."),
+    "source_occupied": (409, "This project already has footage. Use a project with an empty source."),
+    "file_too_large": (413, "Choose footage at most 2,000,000,000 bytes."),
+    "media_rejected": (422, "Upload a video with the configured container, codecs and audio."),
+    "upload_expired": (410, "Start a new upload and send the complete file."),
+    "unknown_upload": (410, "This upload is not available. Start a new upload."),
+    "validation_unavailable": (503, "Retry when the configured media service is available."),
+    "upload_unavailable": (503, "Retry when the upload service is available."),
+    "upload_failed": (503, "Retry with a new upload when the service is available."),
+}
+STYLE_ERRORS = {
+    "no_identity_context": (401, "Sign in to select a style."),
+    "unknown_style": (404, "This style is not available. Reload saved styles and choose one."),
+    "unknown_project": (404, "That project is not available."),
+    "stale_version": (409, "Reload saved styles and review the version before selecting it."),
+    "style_pin_conflict": (409, "Open the project to review its saved style and instructions."),
+    "project_not_in_setup": (409, "Open the project to continue from its current stage."),
+    "invalid_instructions": (422, "Enter up to 4,000 characters of video instructions or leave them out."),
+    "catalog_unavailable": (503, "Reload saved styles or retry the same save."),
+    "selection_unavailable": (503, "Open the project and retry when selection is available."),
+}
 
 BRAND_ASSETS = ("lockup-dark.svg", "lockup-light.svg", "favicon.svg", "mark.svg", "avatar.svg")
 
@@ -94,10 +128,34 @@ def project_view(project):
         "created_at": _iso(project.created_at),
         "stage": project.stage,
         "has_source": project.source is not None,
+        "style": style_view(project.style_pin),
         "instructions_count": len(project.instructions),
         "results_count": len(project.results),
         "edit_revision": project.edit_revision,
     }
+
+
+def style_view(pin):
+    if pin is None:
+        return None
+    return {"id": pin.style_id, "version": pin.version,
+            "has_instructions": bool(pin.instructions)}
+
+
+def _upload_error(result):
+    reason = result.reason or "upload_unavailable"
+    status, message = UPLOAD_ERRORS.get(reason, (403, "The upload could not be completed."))
+    if result.guidance:
+        message = result.guidance
+    return ApiError(status, reason, message)
+
+
+def _style_error(result):
+    reason = result.reason or "catalog_unavailable"
+    status, message = STYLE_ERRORS.get(reason, (403, "The style could not be selected."))
+    if result.guidance:
+        message = result.guidance
+    return ApiError(status, reason, message)
 
 
 def decision_view(decision):
@@ -121,6 +179,7 @@ class Composition:
     projects: Projects
     outbox: LocalOutbox
     cuts: Cuts
+    uploads: Uploads
     style_catalog: StyleCatalog
     interpreter: object | None
     edits: Edits
@@ -156,6 +215,8 @@ class Composition:
         cuts_store = SqliteCuts(store)
         cuts = Cuts(projects, admission, config.state_dir, store=cuts_store,
                     playback_secret=config.confirmation_secret)
+        uploads = Uploads(store, admission, cuts.sources, FFmpegValidator(DEVELOPMENT_MEDIA),
+                          ttl=UPLOAD_TTL)
         catalog_store = SqliteStyleCatalog(database)
         style_catalog = StyleCatalog(catalog_store)
         style_drafts = StyleDrafts(InMemoryStyleDrafts(catalog=catalog_store), admission, projects=projects)
@@ -184,7 +245,7 @@ class Composition:
         learning_store.bind_edits(edits.store)
         learning = Learning(projects, store=learning_store)
         return cls(config, database, waitlist, access, admission, sessions, policies, master_history,
-                   store, entitlements, projects, outbox, cuts, style_catalog, interpreter, edits,
+                   store, entitlements, projects, outbox, cuts, uploads, style_catalog, interpreter, edits,
                    learning, style_drafts)
 
 
@@ -290,6 +351,43 @@ class Application:
             return view
         except (ProjectError, EditError):
             raise ApiError(404, "not_found", "That project is not available.") from None
+
+    # -------------------------------------------------------------------- setup
+    def _project_view(self, principal, project_id):
+        try:
+            return project_view(self.parts.projects.open(principal, project_id))
+        except ProjectError:
+            raise ApiError(404, "not_found", "That project is not available.") from None
+
+    def upload_source(self, principal, project_id, declared_length, stream):
+        self._require(principal)
+        if not isinstance(project_id, str) or not PROJECT_ID.match(project_id):
+            raise ApiError(404, "not_found", "That project is not available.")
+        intent = self.parts.uploads.begin(principal, project_id, declared_length)
+        if intent.outcome != "ready":
+            raise _upload_error(intent)
+        result = self.parts.uploads.receive(principal, intent.intent_id, stream)
+        if result.outcome != "completed":
+            raise _upload_error(result)
+        return {"outcome": "completed", "project": self._project_view(principal, project_id)}
+
+    def saved_styles(self, principal):
+        self._require(principal)
+        result = self.parts.style_drafts.list_styles(principal)
+        if result.outcome != "listed":
+            raise _style_error(result)
+        return {"styles": [{"id": style.id, "name": style.name, "version": style.version}
+                           for style in result.styles]}
+
+    def select_style(self, principal, project_id, *, style_id, version, instructions=None):
+        self._require(principal)
+        if not isinstance(project_id, str) or not PROJECT_ID.match(project_id):
+            raise ApiError(404, "not_found", "That project is not available.")
+        result = self.parts.style_drafts.select_style(
+            principal, project_id, style_id=style_id, version=version, instructions=instructions)
+        if result.outcome != "selected" or result.project is None:
+            raise _style_error(result)
+        return {"outcome": "selected", "project": project_view(result.project)}
 
     def cut(self, principal, project_id, action, *, revision=None, text=None, playback=None):
         self._require(principal)

@@ -14,7 +14,34 @@
     <div><dt>Started</dt><dd id="project-started">—</dd></div>
     <div><dt>Stage</dt><dd id="project-stage">—</dd></div>
     <div><dt>Footage</dt><dd id="project-source">—</dd></div>
+    <div><dt>Style</dt><dd id="project-style">-</dd></div>
   </dl>
+</section>
+
+<section id="setup-panel" class="panel" hidden aria-labelledby="setup-title">
+  <h2 id="setup-title">Project setup</h2>
+  <p class="meta">Attach one source video and pin a style to start.</p>
+  <form id="source-form">
+    <div class="field">
+      <label for="source-file">Footage file</label>
+      <input id="source-file" type="file" accept="video/*" required>
+    </div>
+    <button id="source-upload" type="submit">Upload footage</button>
+    <progress id="source-progress" max="100" value="0" hidden></progress>
+    <p id="source-status" class="status" role="status" aria-live="polite"></p>
+  </form>
+  <form id="style-form">
+    <div class="field">
+      <label for="style-choice">Style</label>
+      <select id="style-choice" required></select>
+    </div>
+    <div class="field">
+      <label for="style-instructions">Instructions for this video (optional)</label>
+      <textarea id="style-instructions" maxlength="4000" rows="2"></textarea>
+    </div>
+    <button id="style-pin" type="submit">Pin style</button>
+    <p id="style-status" class="status" role="status" aria-live="polite"></p>
+  </form>
 </section>
 
 <section id="cut-panel" class="panel" hidden aria-labelledby="cut-title">

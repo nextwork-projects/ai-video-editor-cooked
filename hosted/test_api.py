@@ -1075,3 +1075,105 @@ class EditApiTests(unittest.TestCase):
             self.assertEqual(connection.execute(
                 "SELECT count(*) FROM edit_revisions WHERE project_id = ?",
                 (self.project.id,)).fetchone()[0], 2)
+
+
+@unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+class SetupApiTests(unittest.TestCase):
+    """Browser source upload and named-style pinning over the documented HTTP surface."""
+
+    STYLE = "style_" + "a" * 32
+    OTHER_STYLE = "style_" + "b" * 32
+
+    def setUp(self):
+        self.fixture = ServerFixture()
+        self.addCleanup(self.fixture.close)
+        parts = self.fixture.composition
+        self.owner = self.fixture.sign_in("creator@example.invalid")
+        self.other = self.fixture.sign_in("other@example.invalid")
+        self.fixture.grant("creator@example.invalid", "setup-http")
+        self.fixture.grant("other@example.invalid", "setup-http-other")
+        self.principal = self.fixture.application.principal_for(self.owner)
+        self.project = parts.projects.claim(self.principal, "setup-project").project
+        self.video = fixture_video(self.fixture.root)
+        account = parts.access.accounts.by_address("creator@example.invalid").id
+        for style_id, name in ((self.STYLE, "Documentary"), (self.OTHER_STYLE, "Punchy")):
+            parts.style_catalog.add(account, self.project.program, style_id, "1", {},
+                                    approved=True, name=name)
+        self.base = f"/api/work/{self.project.id}"
+
+    def raw(self, path, data, *, cookie=None, origin="default"):
+        headers = {}
+        if cookie:
+            headers["Cookie"] = f"kembar_session={cookie}"
+        if origin == "default":
+            origin = self.fixture.server.url
+        if origin is not None:
+            headers["Origin"] = origin
+        request = Request(self.fixture.server.url + path, data=data, headers=headers, method="POST")
+        try:
+            with self.fixture.opener.open(request, timeout=10) as response:
+                return Response(response.status, dict(response.headers), response.read())
+        except HTTPError as error:
+            with error:
+                return Response(error.code, dict(error.headers), error.read())
+
+    def test_upload_is_private_owner_only_and_one_source(self):
+        data = self.video.read_bytes()
+        self.assertEqual(self.fixture.call("POST", self.base + "/source").status, 401)
+        self.assertEqual(self.raw(self.base + "/source", b"x", cookie=self.owner, origin=None).status, 403)
+        self.assertEqual(self.raw(self.base + "/source", b"", cookie=self.owner).status, 400)
+        self.assertEqual(self.raw("/api/work/" + "f" * 32 + "/source", b"x", cookie=self.owner).status, 404)
+        self.assertEqual(self.raw(self.base + "/source", b"x", cookie=self.other).status, 404)
+        rejected = self.raw(self.base + "/source", b"not a video", cookie=self.owner)
+        self.assertEqual(rejected.status, 422)
+        self.assertEqual(rejected.json()["error"], "media_rejected")
+        uploaded = self.raw(self.base + "/source", data, cookie=self.owner)
+        self.assertEqual(uploaded.status, 200, uploaded.body)
+        self.assertEqual(uploaded.json()["outcome"], "completed")
+        self.assertTrue(uploaded.json()["project"]["has_source"])
+        self.assertTrue(self.fixture.call("GET", self.base, cookie=self.owner).json()["has_source"])
+        self.assertEqual(self.raw(self.base + "/source", b"x", cookie=self.owner).status, 409)
+
+    def test_style_list_pin_and_start_cut(self):
+        parts = self.fixture.composition
+        account = parts.access.accounts.by_address("creator@example.invalid").id
+        parts.style_catalog.add(account, self.project.program, "style_" + "c" * 32, "1", {})
+        parts.style_catalog.add(account, self.project.program, "style_" + "d" * 32, "1", {},
+                                approved=False, name="Hidden")
+        self.assertEqual(self.fixture.call("GET", "/api/styles").status, 401)
+        styles = self.fixture.call("GET", "/api/styles", cookie=self.owner).json()["styles"]
+        self.assertEqual({style["id"] for style in styles}, {self.STYLE, self.OTHER_STYLE})
+        self.assertEqual({style["name"] for style in styles}, {"Documentary", "Punchy"})
+        self.assertEqual({style["version"] for style in styles}, {"1"})
+
+        self.assertEqual(self.fixture.call("POST", self.base + "/style",
+                                           body={"style_id": self.STYLE},
+                                           cookie=self.owner).status, 400)
+        pinned = self.fixture.call("POST", self.base + "/style",
+                                   body={"style_id": self.STYLE, "version": "1",
+                                         "instructions": "Keep it tight."}, cookie=self.owner)
+        self.assertEqual(pinned.status, 200, pinned.body)
+        self.assertEqual(pinned.json()["project"]["style"],
+                         {"id": self.STYLE, "version": "1", "has_instructions": True})
+        self.assertEqual(self.fixture.call("POST", self.base + "/style",
+                                           body={"style_id": self.STYLE, "version": "1",
+                                                 "instructions": "Keep it tight."},
+                                           cookie=self.owner).status, 200)
+        self.assertEqual(self.fixture.call("POST", self.base + "/style",
+                                           body={"style_id": self.STYLE, "version": "0" * 32},
+                                           cookie=self.owner).status, 409)
+        self.assertEqual(self.fixture.call("POST", self.base + "/style",
+                                           body={"style_id": self.OTHER_STYLE, "version": "1"},
+                                           cookie=self.owner).status, 409)
+        self.assertEqual(self.fixture.call("POST", self.base + "/style",
+                                           body={"style_id": self.STYLE, "version": "1",
+                                                 "instructions": "x" * 4001},
+                                           cookie=self.owner).status, 422)
+        self.assertEqual(self.fixture.call("POST", self.base + "/style",
+                                           body={"style_id": self.STYLE, "version": "1"},
+                                           cookie=self.other).status, 404)
+
+        self.assertEqual(self.raw(self.base + "/source", self.video.read_bytes(),
+                                  cookie=self.owner).status, 200)
+        started = self.fixture.call("POST", self.base + "/cut/start", body={}, cookie=self.owner)
+        self.assertEqual(started.status, 202, started.body)

@@ -140,7 +140,7 @@ h3 { font-size: 16px; font-weight: 700; }
 .field { display: flex; flex-direction: column; gap: 6px; margin: var(--space-panel) 0; }
 label { font-size: 14px; font-weight: 600; }
 
-input[type="email"], input[type="text"], textarea {
+input[type="email"], input[type="text"], select, textarea {
   width: 100%;
   background: var(--panel-raised);
   color: var(--white);
@@ -150,6 +150,8 @@ input[type="email"], input[type="text"], textarea {
   font: inherit;
   min-height: 44px;
 }
+
+select:disabled { opacity: .72; }
 
 input[type="file"] {
   width: 100%;
@@ -254,6 +256,23 @@ button:disabled { cursor: progress; opacity: .72; }
 
 #cut-video { display: block; max-width: 100%; }
 #cut-transcript { overflow-wrap: anywhere; }
+
+#source-form, #style-form { margin-top: var(--space-panel); }
+#source-form .field, #style-form .field { margin: var(--space-inline) 0 var(--space-control); }
+#style-instructions { min-height: 72px; resize: vertical; }
+#source-progress {
+  width: 100%;
+  height: 10px;
+  margin: var(--space-inline) 0;
+  accent-color: var(--sky);
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--panel-raised);
+}
+#source-progress::-webkit-progress-bar { background: var(--panel-raised); border-radius: 999px; }
+#source-progress::-webkit-progress-value { background: var(--sky); border-radius: 999px; }
+#source-progress::-moz-progress-bar { background: var(--sky); border-radius: 999px; }
+#setup-panel .status { margin-top: var(--space-inline); }
 
 .stage-header {
   margin: 0 0 var(--space-inline);

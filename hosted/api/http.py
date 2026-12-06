@@ -30,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from ..config import Config, ConfigError
+from ..uploads import MAX_BYTES
 from ..web import PAGES, asset, render
 from .app import Application, ApiError, BRAND_ASSETS, Composition, SESSION_COOKIE
 
@@ -59,6 +60,9 @@ EDIT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/video$")
 EDIT_BODY_FIELDS = {"start": {"revision"}, "revise": {"revision", "text", "consent"}}
 LEARNING_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/learning$")
 LEARNING_COMMAND = re.compile(r"^/api/work/([0-9a-f]{32})/learning/(request|retry)$")
+SOURCE_UPLOAD = re.compile(r"^/api/work/([0-9a-f]{32})/source$")
+STYLE_PIN = re.compile(r"^/api/work/([0-9a-f]{32})/style$")
+STYLE_BODY_FIELDS = {"style_id", "version", "instructions"}
 
 
 class Refused(Exception):
@@ -68,6 +72,23 @@ class Refused(Exception):
         self.code = code
         self.message = message
         self.headers = headers or {}
+
+
+class BoundedBody:
+    """Read exactly the declared request length; never wait for bytes beyond it."""
+
+    def __init__(self, stream, length):
+        self.stream, self.remaining = stream, length
+
+    def read(self, size=-1):
+        if self.remaining <= 0:
+            return b""
+        if not isinstance(size, int) or size < 0:
+            size = self.remaining
+        chunk = self.stream.read(min(size, self.remaining))
+        self.remaining -= len(chunk)
+        return chunk
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -178,6 +199,26 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(401, "not_signed_in", "Sign in to continue.")
         return principal
 
+    def _content_length(self):
+        value = self.headers.get("Content-Length")
+        if value is None or not value.isdigit():
+            raise Refused(411, "invalid_request", "A request length is required.")
+        length = int(value)
+        if length == 0:
+            raise Refused(400, "invalid_request", "Choose a non-empty footage file.")
+        if length > MAX_BYTES:
+            raise Refused(413, "invalid_request", "Choose footage at most 2,000,000,000 bytes.")
+        return length
+
+    def _upload_source(self, project_id):
+        # The body is binary, not JSON, and may be refused before it is read: never reuse
+        # this connection for another request.
+        self.close_connection = True
+        principal = self._require_principal()
+        length = self._content_length()
+        self._json(200, self.app.upload_source(
+            principal, project_id, length, BoundedBody(self.rfile, length)))
+
     def _readiness_allowed(self):
         token = self.app.config.readiness_token
         if token is None:
@@ -282,6 +323,9 @@ class Handler(BaseHTTPRequestHandler):
                 principal = self._require_principal()
                 self._json(200, self.app.saved_work(principal))
                 return
+            if path == "/api/styles":
+                self._json(200, self.app.saved_styles(self._require_principal()))
+                return
             if match := CUT_STATUS.fullmatch(path):
                 self._json(200, self.app.cut(self._require_principal(), match[1], "status"))
                 return
@@ -345,6 +389,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not self._origin_ok():
                 raise Refused(403, "request_forbidden", "This request is not from the application.")
+            if match := SOURCE_UPLOAD.fullmatch(path):
+                self._upload_source(match[1])
+                return
             payload = self._read_json()
             if path == "/api/access/request":
                 self._json(200, self.app.request_link(payload.get("email")))
@@ -362,6 +409,17 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/work":
                 principal = self._require_principal()
                 self._json(200, self.app.claim(principal, payload.get("command")))
+                return
+            if match := STYLE_PIN.fullmatch(path):
+                principal = self._require_principal()
+                if (not {"style_id", "version"} <= set(payload) <= STYLE_BODY_FIELDS
+                        or any(type(payload[name]) is not str for name in ("style_id", "version"))
+                        or ("instructions" in payload and type(payload["instructions"]) is not str)):
+                    raise Refused(400, "invalid_request",
+                                  "Send only the style id, version and optional instructions.")
+                self._json(200, self.app.select_style(
+                    principal, match[1], style_id=payload["style_id"],
+                    version=payload["version"], instructions=payload.get("instructions")))
                 return
             if match := CUT_REQUEST.fullmatch(path):
                 principal = self._require_principal()
