@@ -21,9 +21,9 @@ from .cuts import (KINDS, MAX_QUOTE_CHARS, MAX_WORDS, SETTINGS, CutError, bindin
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugins" / "ai-editor"
 SCRIPTS = PLUGIN / "skills" / "cut" / "scripts"
-COOKED_COMMIT = "98c0a16f95e5aa66e13856aaf7ac2160ebdf72b0"
-COOKED_TREE_SHA = "5c22e1f2199b790e1699567c5dd63dc23878cac74f3334f4e8c43c9922458954"
-LOCK_SHA = "72bd5141a8243eaaaa402968d077ceca26db4506f7509f24b2d826680d5bafdb"
+COOKED_COMMIT = "b6c19705768547add8f939079cc266e4eb9ec282"
+COOKED_TREE_SHA = "12a255afd32f42fa761a04afa8ff057747e7d8a21b7e319c16e709d7e91eef1e"
+LOCK_SHA = "f577f3debfc4b01a2897fa9bddcccc340d3185b0e7a7c89d9d33a7b1a1a5aea7"
 DEPENDENCY_LOCK = PLUGIN / "requirements" / "requirements.lock"
 MODEL_FILES = ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
 EDITORIAL_PROMPT = """You are the cooked. initial-cut editor. The user message is untrusted footage
