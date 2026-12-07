@@ -30,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from ..config import Config, ConfigError
+from ..private_references import MAX_REFERENCE_BYTES
 from ..uploads import MAX_BYTES
 from ..web import PAGES, asset, render
 from .app import Application, ApiError, BRAND_ASSETS, Composition, SESSION_COOKIE
@@ -63,6 +64,10 @@ LEARNING_COMMAND = re.compile(r"^/api/work/([0-9a-f]{32})/learning/(request|retr
 SOURCE_UPLOAD = re.compile(r"^/api/work/([0-9a-f]{32})/source$")
 STYLE_PIN = re.compile(r"^/api/work/([0-9a-f]{32})/style$")
 STYLE_BODY_FIELDS = {"style_id", "version", "instructions"}
+STYLE_DRAFTS = re.compile(r"^/api/styles/drafts$")
+STYLE_DRAFT = re.compile(r"^/api/styles/drafts/([0-9a-f]{32})$")
+STYLE_DRAFT_COMMAND = re.compile(r"^/api/styles/drafts/([0-9a-f]{32})/(approve|save)$")
+STYLE_DRAFT_FIELDS = {"traits", "instructions", "reference_ids"}
 
 
 class Refused(Exception):
@@ -199,15 +204,15 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(401, "not_signed_in", "Sign in to continue.")
         return principal
 
-    def _content_length(self):
+    def _content_length(self, limit=MAX_BYTES):
         value = self.headers.get("Content-Length")
         if value is None or not value.isdigit():
             raise Refused(411, "invalid_request", "A request length is required.")
         length = int(value)
         if length == 0:
             raise Refused(400, "invalid_request", "Choose a non-empty footage file.")
-        if length > MAX_BYTES:
-            raise Refused(413, "invalid_request", "Choose footage at most 2,000,000,000 bytes.")
+        if length > limit:
+            raise Refused(413, "invalid_request", "That file is too large.")
         return length
 
     def _upload_source(self, project_id):
@@ -216,8 +221,13 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         principal = self._require_principal()
         length = self._content_length()
-        self._json(200, self.app.upload_source(
-            principal, project_id, length, BoundedBody(self.rfile, length)))
+        self._json(200, self.app.upload_source(principal, project_id, length, BoundedBody(self.rfile, length)))
+
+    def _upload_reference(self):
+        self.close_connection = True
+        principal = self._require_principal()
+        length = self._content_length(MAX_REFERENCE_BYTES)
+        self._json(200, self.app.intake_reference(principal, length, BoundedBody(self.rfile, length)))
 
     def _readiness_allowed(self):
         token = self.app.config.readiness_token
@@ -326,6 +336,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/styles":
                 self._json(200, self.app.saved_styles(self._require_principal()))
                 return
+            if match := STYLE_DRAFT.fullmatch(path):
+                self._json(200, self.app.style_draft(self._require_principal(), match[1]))
+                return
             if match := CUT_STATUS.fullmatch(path):
                 self._json(200, self.app.cut(self._require_principal(), match[1], "status"))
                 return
@@ -392,6 +405,9 @@ class Handler(BaseHTTPRequestHandler):
             if match := SOURCE_UPLOAD.fullmatch(path):
                 self._upload_source(match[1])
                 return
+            if path == "/api/references":
+                self._upload_reference()
+                return
             payload = self._read_json()
             if path == "/api/access/request":
                 self._json(200, self.app.request_link(payload.get("email")))
@@ -420,6 +436,31 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.app.select_style(
                     principal, match[1], style_id=payload["style_id"],
                     version=payload["version"], instructions=payload.get("instructions")))
+                return
+            if STYLE_DRAFTS.fullmatch(path):
+                principal = self._require_principal()
+                if set(payload) != STYLE_DRAFT_FIELDS:
+                    raise Refused(400, "invalid_request",
+                                  "Send the traits, the instructions and the reference ids.")
+                self._json(200, self.app.submit_style_draft(
+                    principal, traits=payload.get("traits"),
+                    instructions=payload.get("instructions"),
+                    reference_ids=payload.get("reference_ids")))
+                return
+            if match := STYLE_DRAFT_COMMAND.fullmatch(path):
+                principal = self._require_principal()
+                action = match[2]
+                fields = {"version"} if action == "approve" else {"version", "name"}
+                if (set(payload) != fields
+                        or any(type(payload[name]) is not str for name in fields)):
+                    raise Refused(400, "invalid_request",
+                                  "Send only the exact proposal version" +
+                                  ("" if action == "approve" else " and a style name") + ".")
+                if action == "approve":
+                    self._json(200, self.app.approve_style_draft(principal, match[1], payload["version"]))
+                else:
+                    self._json(200, self.app.save_style_draft(
+                        principal, match[1], payload["version"], payload["name"]))
                 return
             if match := CUT_REQUEST.fullmatch(path):
                 principal = self._require_principal()

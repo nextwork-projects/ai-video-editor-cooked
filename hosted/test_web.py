@@ -102,14 +102,21 @@ class SourceInventoryTests(unittest.TestCase):
             self.assertTrue(path.is_file(), name)
             self.assertIn("<svg", path.read_text(encoding="utf-8").lower())
 
-    def test_reference_page_does_not_promise_analysis(self):
+    def test_reference_page_connects_local_analysis_and_keeps_instagram_honest(self):
         page = (ROOT / "pages" / "references.html").read_text(encoding="utf-8")
         script = (STATIC / "app.js").read_text(encoding="utf-8")
-        self.assertIn("Analysis is not connected", page)
-        self.assertNotIn("Run analysis", page + script)
-        self.assertNotIn("<button", page)
-        self.assertIn("Nothing was uploaded", script)
-        self.assertIn("not saved in this build", script)
+        self.assertIn("Instagram references are not connected", page)
+        self.assertIn("stored privately on this server", page)
+        self.assertNotIn("Nothing is uploaded", page + script)
+        for identifier in ("reference-captions", "reference-pacing", "reference-analyze",
+                           "reference-progress", "draft-status", "draft-review", "draft-captions",
+                           "draft-pacing", "draft-coverage", "draft-approve", "style-name",
+                           "draft-save", "draft-saved"):
+            self.assertIn(f'id="{identifier}"', page, identifier)
+        self.assertIn("XMLHttpRequest", script)
+        self.assertIn("/api/styles/drafts", script)
+        self.assertIn("toSignIn", script)
+        self.assertNotIn("innerHTML", script)
 
     def test_work_page_has_real_loading_and_dialog_states(self):
         page = (ROOT / "pages" / "work.html").read_text(encoding="utf-8")

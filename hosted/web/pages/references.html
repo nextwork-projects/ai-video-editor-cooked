@@ -1,13 +1,13 @@
 <header class="page-head">
   <div>
     <h1>References</h1>
-    <p class="lede">Check a reference selection against the agreed limits and see what is actually available.</p>
+    <p class="lede">Choose reference videos, analyze them into a style proposal, and save the style you approve.</p>
   </div>
 </header>
 
-<div class="notice emphasis" role="note" id="analysis-note">
-  <h2>Analysis is not connected</h2>
-  <p id="analysis-message">Reference analysis and style proposals are not connected in this build.</p>
+<div class="notice" role="note" id="analysis-note">
+  <h2>What happens to your references</h2>
+  <p id="analysis-message">Your uploaded reference videos are stored privately on this server and analyzed into a style proposal you can review. Instagram references are not connected.</p>
 </div>
 
 <div id="references-status" class="status" role="status" aria-live="polite">Loading the reference limits…</div>
@@ -16,25 +16,35 @@
   <section class="panel" aria-labelledby="upload-title">
     <h2 id="upload-title">Choose reference videos</h2>
     <p id="upload-requested" class="meta">3–6 videos</p>
-    <p class="field-note">Selection only: this build checks the count and size. It does not upload, analyse or keep the files.</p>
+    <p class="field-note">Pick 3–6 videos and the traits to measure. Analysis can take a few minutes.</p>
     <div class="field">
       <label for="reference-files">Choose 3–6 reference videos</label>
       <input id="reference-files" type="file" accept="video/*" multiple
              aria-describedby="reference-note">
-      <p class="field-note" id="reference-note">Files stay in this browser. Nothing is uploaded or kept.</p>
+      <p class="field-note" id="reference-note">Uploaded reference videos are stored privately on this server.</p>
     </div>
     <p id="selection-status" class="status" role="status" aria-live="polite"></p>
     <ul id="selection-list" class="file-list"></ul>
+
+    <fieldset class="reference-traits">
+      <legend>Traits to measure</legend>
+      <label class="check" for="reference-captions"><input id="reference-captions" type="checkbox" checked> Captions</label>
+      <label class="check" for="reference-pacing"><input id="reference-pacing" type="checkbox" checked> Pacing</label>
+    </fieldset>
 
     <div class="field">
       <label for="trait-instructions">What should the style take from these references?</label>
       <textarea id="trait-instructions" rows="4"
                 placeholder="Captions and pacing. Don't copy the creator's music or transitions."
                 aria-describedby="trait-note"></textarea>
-      <p class="field-note" id="trait-note">Trait instructions are not saved in this build.</p>
+      <p class="field-note" id="trait-note">Your description is sent with the references when you analyze.</p>
     </div>
 
     <p class="status" id="traits-status" role="status" aria-live="polite"></p>
+
+    <button id="reference-analyze" type="button" disabled>Analyze references</button>
+    <progress id="reference-progress" max="100" value="0" hidden></progress>
+    <p id="draft-status" class="status" role="status" aria-live="polite"></p>
   </section>
 
   <section class="panel" aria-labelledby="instagram-title">
@@ -44,6 +54,23 @@
     <p id="instagram-note" class="field-note">Needs the retrieval provider and account authorization. Neither is set up in this build.</p>
   </section>
 </div>
+
+<section id="draft-review" class="panel" hidden aria-labelledby="draft-title">
+  <h2 id="draft-title">Style proposal</h2>
+  <p class="field-note">Measured from your uploaded references. Review it before approving; approving does not save it.</p>
+  <dl class="facts">
+    <div><dt>Captions</dt><dd id="draft-captions">not measured</dd></div>
+    <div><dt>Pacing</dt><dd id="draft-pacing">not measured</dd></div>
+  </dl>
+  <p id="draft-coverage" class="meta"></p>
+  <button id="draft-approve" type="button">Approve proposal</button>
+  <div class="field">
+    <label for="style-name">Style name</label>
+    <input id="style-name" type="text" maxlength="100">
+  </div>
+  <button id="draft-save" type="button" disabled>Save style</button>
+  <p id="draft-saved" class="status" role="status" aria-live="polite"></p>
+</section>
 
 <section class="panel" aria-labelledby="coverage-title" id="coverage-panel" hidden>
   <h2 id="coverage-title">Actual coverage</h2>

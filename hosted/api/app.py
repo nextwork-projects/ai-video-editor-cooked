@@ -11,6 +11,7 @@ guidance. Unexpected exceptions are not turned into success and their text is no
 from __future__ import annotations
 
 import re
+import threading
 from dataclasses import dataclass
 from datetime import timedelta, timezone
 from pathlib import Path
@@ -21,7 +22,9 @@ from ..config import Config
 from ..cuts import Cuts, CutError
 from ..edits import Edits, EditError, StyleCatalog
 from ..learning import Learning, LearningError
-from ..style_drafts import InMemoryStyleDrafts, StyleDrafts
+from ..private_references import MAX_REFERENCE_BYTES, PrivateReferenceStore, ReferenceError
+from ..style_analysis import TeardownAnalysis
+from ..style_drafts import DraftScope, InMemoryStyleDrafts, StyleDraftWorker, StyleDrafts
 from ..entitlements import PROGRAM, SCOPE_PROGRAM, EntitlementError, Entitlements, seed_early_access_defaults
 from ..mailbox import LocalOutbox, OutboxError
 from ..persistence import (
@@ -68,12 +71,43 @@ STYLE_ERRORS = {
     "no_identity_context": (401, "Sign in to select a style."),
     "unknown_style": (404, "This style is not available. Reload saved styles and choose one."),
     "unknown_project": (404, "That project is not available."),
+    "unknown_draft": (404, "This draft is not available."),
     "stale_version": (409, "Reload saved styles and review the version before selecting it."),
     "style_pin_conflict": (409, "Open the project to review its saved style and instructions."),
     "project_not_in_setup": (409, "Open the project to continue from its current stage."),
+    "approval_required": (409, "Review and approve the current style proposal."),
+    "duplicate_name": (409, "Choose another name for this style."),
     "invalid_instructions": (422, "Enter up to 4,000 characters of video instructions or leave them out."),
+    "invalid_name": (400, "Enter a name of 1-100 characters without control characters."),
+    "invalid_version": (400, "Provide the version of the style proposal you reviewed."),
     "catalog_unavailable": (503, "Reload saved styles or retry the same save."),
     "selection_unavailable": (503, "Open the project and retry when selection is available."),
+}
+DRAFT_ERRORS = {
+    "no_identity_context": (401, "Sign in to request a style draft."),
+    "unknown_draft": (404, "This draft is not available."),
+    "invalid_traits": (400, "Select captions, pacing, or both."),
+    "invalid_instructions": (400, "Describe what to study in 1-4,000 characters of plain text."),
+    "invalid_source": (400, "Choose one source for the draft."),
+    "invalid_references": (400, "Choose 3-6 distinct validated references."),
+    "invalid_correction": (400, "Provide adjusted caption or pacing settings."),
+    "unmeasured_trait": (409, "Only measured traits can be corrected."),
+    "unchanged_correction": (409, "Change at least one measured setting to revise the proposal."),
+    "not_reviewable": (409, "There is no measured style proposal to review yet."),
+    "stale_version": (409, "Review the current style proposal before taking this action."),
+    "reference_route_unavailable": (503, "Private reference intake is unavailable."),
+    "draft_unavailable": (503, "Retry when the draft service is available."),
+    "catalog_unavailable": (503, "Reload saved styles or retry the same save."),
+}
+REFERENCE_ERRORS = {
+    "invalid_scope": (401, "Sign in again to analyze references."),
+    "invalid_length": (400, "Choose a non-empty reference video within the size limit."),
+    "length_mismatch": (400, "Retry with the complete file and its exact size."),
+    "invalid_stream": (400, "Retry with one bounded binary file stream."),
+    "file_too_large": (413, "Choose a smaller reference video."),
+    "media_rejected": (422, "Choose a supported, complete video with an audio track."),
+    "upload_failed": (503, "Retry when the reference service is available."),
+    "reference_unavailable": (404, "Choose references again."),
 }
 
 BRAND_ASSETS = ("lockup-dark.svg", "lockup-light.svg", "favicon.svg", "mark.svg", "avatar.svg")
@@ -92,11 +126,10 @@ REFERENCE_ROUTES = (
         "id": "upload",
         "title": "Upload reference videos",
         "requested": "3-6 videos",
-        "connected": False,
-        "selection_only": True,
+        "connected": True,
         "minimum": 3,
         "maximum": 6,
-        "note": "Choose files to check the count and size of your selection. Nothing is uploaded or kept.",
+        "note": "Uploaded videos are stored privately on this server and analyzed into a style proposal you can review and save.",
     },
 )
 
@@ -158,6 +191,14 @@ def _style_error(result):
     return ApiError(status, reason, message)
 
 
+def _draft_error(result):
+    reason = result.reason or "draft_unavailable"
+    status, message = DRAFT_ERRORS.get(reason, (403, "The style draft could not be reviewed."))
+    if result.guidance:
+        message = result.guidance
+    return ApiError(status, reason, message)
+
+
 def decision_view(decision):
     return decision.to_dict()
 
@@ -180,11 +221,13 @@ class Composition:
     outbox: LocalOutbox
     cuts: Cuts
     uploads: Uploads
+    references: PrivateReferenceStore
     style_catalog: StyleCatalog
     interpreter: object | None
     edits: Edits
     learning: Learning
     style_drafts: StyleDrafts
+    style_worker: StyleDraftWorker
 
     def close(self):
         self.database.close()
@@ -219,7 +262,16 @@ class Composition:
                           ttl=UPLOAD_TTL)
         catalog_store = SqliteStyleCatalog(database)
         style_catalog = StyleCatalog(catalog_store)
-        style_drafts = StyleDrafts(InMemoryStyleDrafts(catalog=catalog_store), admission, projects=projects)
+        references = PrivateReferenceStore(config.state_dir / "references",
+                                           FFmpegValidator(DEVELOPMENT_MEDIA))
+        style_store = InMemoryStyleDrafts(catalog=catalog_store)
+        style_drafts = StyleDrafts(style_store, admission,
+                                   private_references=references, projects=projects)
+        style_worker = StyleDraftWorker(
+            style_store, admission,
+            TeardownAnalysis(validate_media=FFmpegValidator(DEVELOPMENT_MEDIA).validate,
+                             max_bytes=MAX_REFERENCE_BYTES, workspace_root=config.state_dir),
+            private_references=references)
 
         def cut_media(scope, revision):
             manifest = cuts.store.revision(scope, revision)
@@ -245,8 +297,8 @@ class Composition:
         learning_store.bind_edits(edits.store)
         learning = Learning(projects, store=learning_store)
         return cls(config, database, waitlist, access, admission, sessions, policies, master_history,
-                   store, entitlements, projects, outbox, cuts, uploads, style_catalog, interpreter, edits,
-                   learning, style_drafts)
+                   store, entitlements, projects, outbox, cuts, uploads, references, style_catalog,
+                   interpreter, edits, learning, style_drafts, style_worker)
 
 
 class Application:
@@ -256,6 +308,14 @@ class Application:
         self.parts = composition
         self.config = composition.config
         self.origin = composition.config.origin
+        self.style_worker = composition.style_worker
+        self.style_dispatch = self._background_style
+
+    def _background_style(self, draft_id):
+        worker = self.style_worker
+        if worker is None:
+            return
+        threading.Thread(target=worker.run, args=(draft_id,), daemon=True).start()
 
     # ------------------------------------------------------------------ identity
     def principal_for(self, session_id):
@@ -388,6 +448,57 @@ class Application:
         if result.outcome != "selected" or result.project is None:
             raise _style_error(result)
         return {"outcome": "selected", "project": project_view(result.project)}
+
+    # ---------------------------------------------------------------- references
+    def intake_reference(self, principal, declared_length, stream):
+        self._require(principal)
+        try:
+            decision = self.parts.admission.evaluate(principal)
+        except Exception:
+            raise ApiError(401, "no_identity_context", "Sign in to analyze references.") from None
+        if not decision.allowed:
+            raise ApiError(403, decision.state, decision.guidance)
+        scope = DraftScope(self.parts.admission.environment, self.parts.admission.program,
+                           decision.account)
+        try:
+            reference_id = self.parts.references.intake(scope, stream, declared_length)
+        except ReferenceError as error:
+            status, message = REFERENCE_ERRORS.get(error.reason, (400, "The reference could not be stored."))
+            raise ApiError(status, error.reason, error.guidance or message) from None
+        return {"outcome": "stored", "reference_id": reference_id}
+
+    def submit_style_draft(self, principal, *, traits, instructions, reference_ids):
+        self._require(principal)
+        result = self.parts.style_drafts.submit(
+            principal, traits=traits, instructions=instructions, reference_ids=reference_ids)
+        if result.draft_id is None:
+            raise _draft_error(result)
+        if result.outcome == "pending" and self.style_dispatch is not None:
+            self.style_dispatch(result.draft_id)
+        return {"draft_id": result.draft_id, "status": result.to_dict()}
+
+    def style_draft(self, principal, draft_id):
+        self._require(principal)
+        result = self.parts.style_drafts.status(principal, draft_id)
+        if result.outcome == "denied":
+            raise _draft_error(result)
+        return result.to_dict()
+
+    def approve_style_draft(self, principal, draft_id, version):
+        self._require(principal)
+        result = self.parts.style_drafts.approve(principal, draft_id, version=version)
+        if result.outcome == "denied":
+            raise _draft_error(result)
+        return result.to_dict()
+
+    def save_style_draft(self, principal, draft_id, version, name):
+        self._require(principal)
+        result = self.parts.style_drafts.save_style(principal, draft_id, version=version, name=name)
+        if result.outcome != "saved" or result.style is None:
+            raise _style_error(result)
+        style = result.style
+        return {"outcome": "saved",
+                "style": {"id": style.id, "name": style.name, "version": style.version}}
 
     def cut(self, principal, project_id, action, *, revision=None, text=None, playback=None):
         self._require(principal)
@@ -524,8 +635,9 @@ class Application:
     def references(self):
         return {
             "analysis": {
-                "connected": False,
-                "message": "Reference analysis and style proposals are not connected in this build.",
+                "connected": True,
+                "message": ("Reference videos you upload are analyzed locally into a caption and "
+                            "pacing proposal you can review. Instagram references are not connected."),
             },
             "routes": [dict(route) for route in REFERENCE_ROUTES],
             "traits": {
@@ -533,8 +645,8 @@ class Application:
                 "prompt": "What should the style take from these references?",
                 "example": "Captions and pacing. Don't copy the creator's music or transitions.",
             },
-            "disclosure": ("Choose files to check the count and total size against the reference limits. "
-                           "Nothing is uploaded, analysed or saved, and no style is created."),
+            "disclosure": ("Choose 3-6 videos. Uploaded references are stored privately and analyzed; "
+                           "the style is saved only when you name and save the approved proposal."),
         }
 
     # ---------------------------------------------------------------- readiness

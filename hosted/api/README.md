@@ -92,7 +92,12 @@ API (JSON, `no-store`):
 | `POST /api/work/<id>/learning/retry` | owner session, same origin | exact `{ "revision": "...", "analysis_id": "..." }`; fresh generation/review identity after failure/staleness or explicit reanalysis; queued/running work refuses retry |
 | `POST /api/work/<id>/delete-preview` | session | project identity, contents digest, consequence text, signed token |
 | `POST /api/work/<id>/delete` | session | `{contents, token}`; `deleted`, `stale_confirmation`, `delete_unavailable` |
-| `GET /api/references` | session | reference routes, limits, disclosure; analysis `connected: false` |
+| `GET /api/references` | session | reference routes, limits, disclosure; local reference analysis is connected, Instagram is not |
+| `POST /api/references` | session, same origin | one reference video as the binary request body, at most 200,000,000 bytes; stores a private validated reference and returns `reference_id` |
+| `POST /api/styles/drafts` | session, same origin | `{traits, instructions, reference_ids}`; starts local analysis of 3-6 stored references |
+| `GET /api/styles/drafts/<id>` | session | draft or proposal status, coverage, measured guidance, version and approval |
+| `POST /api/styles/drafts/<id>/approve` | session, same origin | `{version}`; approves the exact current proposal |
+| `POST /api/styles/drafts/<id>/save` | session, same origin | `{version, name}`; saves the approved proposal as a named style |
 
 Cut submissions return `202` with `{ "job_id": "...", "outcome": "queued" }`, or `200` with
 `"outcome": "replayed"` and the existing job ID for the same active intent. Neither means a

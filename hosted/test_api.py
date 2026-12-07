@@ -602,9 +602,13 @@ class ApiTests(unittest.TestCase):
         response = self.call("GET", "/api/references", cookie=self.cookie)
         self.assertEqual(response.status, 200)
         payload = response.json()
-        self.assertFalse(payload["analysis"]["connected"])
-        self.assertIn("not connected", payload["analysis"]["message"].lower())
+        self.assertTrue(payload["analysis"]["connected"])
+        message = payload["analysis"]["message"].lower()
+        self.assertIn("instagram", message)
+        self.assertIn("not connected", message)
         upload = next(route for route in payload["routes"] if route["id"] == "upload")
+        self.assertTrue(upload["connected"])
+        self.assertNotIn("selection_only", upload)
         self.assertEqual((upload["minimum"], upload["maximum"]), (3, 6))
         instagram = next(route for route in payload["routes"] if route["id"] == "instagram")
         self.assertFalse(instagram["connected"])
@@ -1177,3 +1181,113 @@ class SetupApiTests(unittest.TestCase):
                                   cookie=self.owner).status, 200)
         started = self.fixture.call("POST", self.base + "/cut/start", body={}, cookie=self.owner)
         self.assertEqual(started.status, 202, started.body)
+
+
+@unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+class ReferenceStyleApiTests(unittest.TestCase):
+    """Private reference intake, local analysis review and named style creation over HTTP."""
+
+    def setUp(self):
+        from .style_drafts import StyleDraftWorker
+        self.fixture = ServerFixture()
+        self.addCleanup(self.fixture.close)
+        parts = self.fixture.composition
+        self.owner = self.fixture.sign_in("creator@example.invalid")
+        self.other = self.fixture.sign_in("other@example.invalid")
+        self.fixture.grant("creator@example.invalid", "reference-http")
+        self.fixture.grant("other@example.invalid", "reference-http-other")
+        self.video = fixture_video(self.fixture.root)
+        self.worker = StyleDraftWorker(parts.style_drafts._store, parts.admission,
+                                      FixtureReferenceAnalyzer(), private_references=parts.references)
+        self.fixture.server.application.style_dispatch = lambda draft_id: self.worker.run(draft_id)
+
+    def raw(self, path, data, *, cookie=None, origin="default"):
+        headers = {}
+        if cookie:
+            headers["Cookie"] = f"kembar_session={cookie}"
+        if origin == "default":
+            origin = self.fixture.server.url
+        if origin is not None:
+            headers["Origin"] = origin
+        request = Request(self.fixture.server.url + path, data=data, headers=headers, method="POST")
+        try:
+            with self.fixture.opener.open(request, timeout=10) as response:
+                return Response(response.status, dict(response.headers), response.read())
+        except HTTPError as error:
+            with error:
+                return Response(error.code, dict(error.headers), error.read())
+
+    def references(self, cookie, count=3):
+        data = self.video.read_bytes()
+        return [self.raw("/api/references", data, cookie=cookie).json()["reference_id"]
+                for _ in range(count)]
+
+    def test_reference_intake_is_private_and_bounded(self):
+        data = self.video.read_bytes()
+        self.assertEqual(self.fixture.call("POST", "/api/references").status, 401)
+        self.assertEqual(self.raw("/api/references", b"x", cookie=self.owner, origin=None).status, 403)
+        self.assertEqual(self.raw("/api/references", b"", cookie=self.owner).status, 400)
+        rejected = self.raw("/api/references", b"not a video", cookie=self.owner)
+        self.assertEqual(rejected.status, 422)
+        self.assertEqual(rejected.json()["error"], "media_rejected")
+        stored = self.raw("/api/references", data, cookie=self.owner)
+        self.assertEqual(stored.status, 200, stored.body)
+        self.assertEqual(stored.json()["outcome"], "stored")
+        self.assertRegex(stored.json()["reference_id"], r"^ref_[0-9a-f]{32}$")
+
+    def test_reference_analysis_review_and_saved_style(self):
+        ids = self.references(self.owner)
+        other_ids = self.references(self.other, count=1)
+        draft = {"traits": ["captions", "pacing"], "instructions": "Study captions and pace.",
+                 "reference_ids": ids}
+        self.assertEqual(self.fixture.call("POST", "/api/styles/drafts", cookie=self.owner,
+                                           body={**draft, "reference_ids": ids[:2]}).status, 400)
+        self.assertEqual(self.fixture.call("POST", "/api/styles/drafts", cookie=self.owner,
+                                           body={**draft, "reference_ids": ids[:2] + other_ids}).status, 400)
+        created = self.fixture.call("POST", "/api/styles/drafts", cookie=self.owner, body=draft)
+        self.assertEqual(created.status, 200, created.body)
+        draft_id = created.json()["draft_id"]
+        base = f"/api/styles/drafts/{draft_id}"
+        status = self.fixture.call("GET", base, cookie=self.owner).json()
+        self.assertEqual(status["outcome"], "complete", status)
+        self.assertEqual(status["draft"]["captions"],
+                         {"present": True, "y_pct": 59.4, "size_pct": 2.95,
+                          "words_per_caption": 4, "lines": 1, "case": "lower"})
+        self.assertEqual(status["draft"]["pacing"], {"cuts_per_min": 7.8})
+        self.assertEqual(status["coverage"]["analyzed"], 3)
+        self.assertFalse(status["approved"])
+        self.assertRegex(status["version"], r"^[0-9a-f]{32}$")
+        self.assertEqual(self.fixture.call("GET", base, cookie=self.other).status, 404)
+
+        approve = {"version": status["version"]}
+        self.assertEqual(self.fixture.call("POST", base + "/approve", cookie=self.owner,
+                                           body={"version": "0" * 32}).status, 409)
+        approved = self.fixture.call("POST", base + "/approve", cookie=self.owner, body=approve)
+        self.assertEqual(approved.status, 200, approved.body)
+        self.assertTrue(approved.json()["approved"])
+        saved = self.fixture.call("POST", base + "/save", cookie=self.owner,
+                                  body={**approve, "name": "Reference captions"})
+        self.assertEqual(saved.status, 200, saved.body)
+        style = saved.json()["style"]
+        self.assertEqual(style["name"], "Reference captions")
+        self.assertRegex(style["id"], r"^style_[0-9a-f]{32}$")
+        listed = self.fixture.call("GET", "/api/styles", cookie=self.owner).json()["styles"]
+        self.assertIn(style["id"], {entry["id"] for entry in listed})
+        project = self.fixture.composition.projects.claim(
+            self.fixture.application.principal_for(self.owner), "reference-edit").project
+        pinned = self.fixture.call("POST", f"/api/work/{project.id}/style", cookie=self.owner,
+                                   body={"style_id": style["id"], "version": style["version"]})
+        self.assertEqual(pinned.status, 200, pinned.body)
+
+
+class FixtureReferenceAnalyzer:
+    """Fast deterministic measurements; it opens every private source like the real adapter."""
+
+    def analyze(self, sources, traits, instructions):
+        from .style_analysis import AnalysisReport, CaptionGuidance, PacingGuidance
+        for source in sources:
+            with source() as stream:
+                assert stream.read(4)
+        return AnalysisReport(CaptionGuidance(True, 59.4, 2.95, 4, 1, "lower"),
+                              PacingGuidance(7.8),
+                              tuple(range(len(sources))), tuple(range(len(sources))))

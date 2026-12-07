@@ -1378,20 +1378,75 @@ function startReferences() {
   const selectionList = document.getElementById("selection-list");
   const traits = document.getElementById("trait-instructions");
   const traitsStatus = document.getElementById("traits-status");
+  const captionsTrait = document.getElementById("reference-captions");
+  const pacingTrait = document.getElementById("reference-pacing");
+  const analyze = document.getElementById("reference-analyze");
+  const progress = document.getElementById("reference-progress");
+  const draftStatus = document.getElementById("draft-status");
+  const review = document.getElementById("draft-review");
+  const captionsOut = document.getElementById("draft-captions");
+  const pacingOut = document.getElementById("draft-pacing");
+  const coverageOut = document.getElementById("draft-coverage");
+  const approve = document.getElementById("draft-approve");
+  const styleName = document.getElementById("style-name");
+  const save = document.getElementById("draft-save");
+  const savedStatus = document.getElementById("draft-saved");
+  const POLL_MS = 3000;
+  const POLL_LIMIT_MS = 10 * 60 * 1000; // 600000 ms: stop checking after ten minutes.
   let limits = { minimum: 3, maximum: 6 };
   let chosen = [];
+  let draftId = null;
+  let draft = null;
+  let analyzingCount = 0;
+  let pollTimer = null;
+  let pollStarted = 0;
+  let generation = 0;
+  let analyzing = false;
+  let approving = false;
+  let saving = false;
+  let savedStyle = null;
+
+  function selectedTraits() {
+    const list = [];
+    if (captionsTrait.checked) list.push("captions");
+    if (pacingTrait.checked) list.push("pacing");
+    return list;
+  }
+
+  function withinLimits() {
+    return chosen.length >= limits.minimum && chosen.length <= limits.maximum;
+  }
+
+  function updateAnalyze() {
+    analyze.disabled = analyzing || !withinLimits() || selectedTraits().length === 0;
+  }
 
   function renderCoverage() {
     const count = chosen.length;
-    const within = count >= limits.minimum && count <= limits.maximum;
+    const within = withinLimits();
+    const checked = selectedTraits();
     const traitsWritten = traits.value.trim().length > 0;
+    const ready = within && checked.length > 0 && traitsWritten;
+    const outcome = draft ? draft.outcome : null;
+    const analysis = analyzing ? ["Running", "In progress"]
+      : outcome === "complete" ? ["Complete", "Done"]
+        : outcome === "partial" ? ["Partial", "Review"]
+          : outcome === "failed" || outcome === "denied" ? ["Failed", "Blocked"]
+            : ready ? ["Ready", "Ready"] : ["Not started", "Not started"];
+    const proposal = savedStyle ? ["Saved as " + savedStyle.name, "Done"]
+      : draft && draft.approved ? ["Approved, not saved", "Ready to save"]
+        : outcome === "complete" || outcome === "partial" ? ["Awaiting review", "Review"]
+          : outcome === "failed" || outcome === "denied" ? ["No proposal", "Blocked"]
+            : ["Not started", "Not started"];
     const rows = [
       ["Reference videos chosen", count ? `${count} of ${limits.minimum}–${limits.maximum}` : "None yet",
         count ? (within ? "Ready" : "Not within the limit") : "Not started"],
+      ["Traits checked", checked.length ? checked.join(" and ") : "None",
+        checked.length ? "Ready" : "Not started"],
       ["Trait instructions", traitsWritten ? "Written" : "Empty",
         traitsWritten ? "Ready" : "Not started"],
-      ["Analysis", "Not connected", "Blocked"],
-      ["Style proposal", "Not connected", "Blocked"]
+      ["Analysis", analysis[0], analysis[1]],
+      ["Style proposal", proposal[0], proposal[1]]
     ];
     coverageRows.replaceChildren();
     for (const [step, actual, state] of rows) {
@@ -1400,13 +1455,22 @@ function startReferences() {
         el("td", { text: actual }),
         el("td", { text: state })));
     }
-    coverageNote.textContent = count && within && traitsWritten
-      ? "Your selection and instructions are complete. Analysis cannot run in this build, so no style is produced."
-      : "Choose the references and describe the traits to see what is ready; analysis stays unavailable in this build.";
+    coverageNote.textContent = savedStyle
+      ? "The style is saved and ready to use when you set up a project."
+      : draft && draft.approved
+        ? "The proposal is approved. Name the style and save it to reuse it."
+        : outcome === "complete" || outcome === "partial"
+          ? "Review the proposal below. Approving is separate from saving."
+          : analyzing
+            ? "Uploads finish first; analysis can take a few minutes."
+            : ready
+              ? "Ready to analyze. Uploaded references are stored privately on this server."
+              : "Choose 3–6 references, at least one trait, and describe what the style should take from them.";
   }
 
   fileInput.addEventListener("change", () => {
     chosen = Array.from(fileInput.files || []);
+    updateAnalyze();
     selectionList.replaceChildren();
     if (!chosen.length) {
       setStatus(selectionStatus, "No files chosen.", "muted");
@@ -1429,18 +1493,280 @@ function startReferences() {
     } else if (empty) {
       setStatus(selectionStatus, `${empty} of those files ${empty === 1 ? "is" : "are"} empty. Choose playable videos.`, "error");
     } else {
-      setStatus(selectionStatus, `${chosen.length} of ${limits.minimum}–${limits.maximum} chosen, ${formatSize(total)} in total. Nothing was uploaded.`, "ok");
+      setStatus(selectionStatus, `${chosen.length} of ${limits.minimum}–${limits.maximum} chosen, ${formatSize(total)} in total. Files upload only when you choose Analyze references.`, "ok");
     }
     renderCoverage();
   });
 
   traits.addEventListener("input", () => {
     if (traits.value.trim()) {
-      setStatus(traitsStatus, "Instructions stay in this browser; they are not saved in this build.", "muted");
+      setStatus(traitsStatus, "Sent with the references when you analyze.", "muted");
     } else {
       clearStatus(traitsStatus);
     }
     renderCoverage();
+  });
+
+  for (const box of [captionsTrait, pacingTrait]) {
+    box.addEventListener("change", () => {
+      updateAnalyze();
+      renderCoverage();
+    });
+  }
+
+  function uploadReference(file, index, count) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/references");
+      xhr.upload.onprogress = (event) => {
+        if (!event.lengthComputable) return;
+        progress.value = Math.round(((index + event.loaded / event.total) / count) * 100);
+      };
+      xhr.onload = () => {
+        let payload = null;
+        try { payload = JSON.parse(xhr.responseText); } catch (error) { payload = null; }
+        if (xhr.status === 401) {
+          const failure = new Error("Your sign-in expired.");
+          failure.status = 401;
+          reject(failure);
+          return;
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && payload && payload.reference_id) {
+          resolve(payload.reference_id);
+          return;
+        }
+        const failure = new Error((payload && payload.message) || "A reference video could not be uploaded.");
+        failure.payload = payload;
+        reject(failure);
+      };
+      xhr.onerror = () => reject(new Error("A reference video could not be uploaded. Check your connection and try again."));
+      xhr.send(file);
+    });
+  }
+
+  function captionSummary(captions) {
+    if (!captions || !captions.present) return "not measured";
+    const parts = [];
+    if (Number.isFinite(captions.words_per_caption)) {
+      parts.push(captions.words_per_caption + (captions.words_per_caption === 1 ? " word" : " words"));
+    }
+    if (captions.case) parts.push(captions.case + " case");
+    if (Number.isFinite(captions.y_pct)) parts.push(Math.round(captions.y_pct) + "% down");
+    if (Number.isFinite(captions.size_pct)) parts.push(captions.size_pct.toFixed(1) + "% size");
+    return parts.length ? parts.join(", ") : "not measured";
+  }
+
+  function pacingSummary(pacing) {
+    if (!pacing || !Number.isFinite(pacing.cuts_per_min)) return "not measured";
+    return (Math.round(pacing.cuts_per_min * 10) / 10) + " cuts a minute";
+  }
+
+  function coverageSummary(coverage) {
+    if (!coverage) return "";
+    const total = Number.isFinite(coverage.selected) ? coverage.selected : coverage.target;
+    if (!Number.isFinite(total)) return "";
+    const parts = [];
+    if (Number.isFinite(coverage.captions_analyzed)) {
+      parts.push(coverage.captions_analyzed + " of " + total + " references measured captions");
+    }
+    if (Number.isFinite(coverage.pacing_analyzed)) {
+      parts.push(coverage.pacing_analyzed + " of " + total + " pacing");
+    }
+    return parts.length ? parts.join(", ") + "." : "";
+  }
+
+  function drawDraft(state) {
+    const outcome = state.outcome;
+    if (outcome === "pending" || outcome === "running") {
+      review.hidden = true;
+      setStatus(draftStatus, "Analyzing " + analyzingCount + " references... This can take a few minutes.", "muted");
+      return;
+    }
+    if (outcome === "complete" || outcome === "partial") {
+      const measured = state.draft || {};
+      captionsOut.textContent = captionSummary(measured.captions);
+      pacingOut.textContent = pacingSummary(measured.pacing);
+      coverageOut.textContent = coverageSummary(state.coverage);
+      review.hidden = false;
+      if (state.approved) {
+        approve.disabled = true;
+        save.disabled = false;
+        setStatus(draftStatus, "Proposal approved. Name the style and save it.", "ok");
+      } else {
+        approve.disabled = false;
+        save.disabled = true;
+        if (outcome === "partial") {
+          setStatus(draftStatus, "Some references could not be fully measured."
+            + (state.guidance ? " " + state.guidance : ""), "muted");
+        } else {
+          setStatus(draftStatus, "Proposal ready. Review it, then approve it to save a style.", "ok");
+        }
+      }
+      return;
+    }
+    review.hidden = true;
+    setStatus(draftStatus, (outcome === "denied" ? "The analysis was declined." : "The analysis did not finish.")
+      + (state.guidance ? " " + state.guidance : ""), "error");
+  }
+
+  async function pollDraft() {
+    if (!draftId || !analyzing) return;
+    const request = generation;
+    if (Date.now() - pollStarted > POLL_LIMIT_MS) {
+      analyzing = false;
+      updateAnalyze();
+      setStatus(draftStatus, "Analysis is still running after 10 minutes, so this page stopped checking. It can take a few minutes more; analyze again to keep waiting.", "muted");
+      renderCoverage();
+      return;
+    }
+    try {
+      const state = await api("/api/styles/drafts/" + encodeURIComponent(draftId));
+      if (request !== generation) return;
+      draft = state;
+      drawDraft(state);
+      if (state.outcome === "pending" || state.outcome === "running") {
+        pollTimer = setTimeout(pollDraft, POLL_MS);
+      } else {
+        analyzing = false;
+        updateAnalyze();
+        renderCoverage();
+      }
+    } catch (error) {
+      if (error.status === 401) { toSignIn(); return; }
+      const message = (error.payload && error.payload.message) || "The analysis status could not be checked.";
+      const guidance = error.payload && error.payload.guidance ? " " + error.payload.guidance : "";
+      if (error.status === 404) {
+        analyzing = false;
+        updateAnalyze();
+        setStatus(draftStatus, message + guidance, "error");
+        renderCoverage();
+        return;
+      }
+      setStatus(draftStatus, message + guidance + " Retrying…", "error");
+      pollTimer = setTimeout(pollDraft, POLL_MS);
+    }
+  }
+
+  analyze.addEventListener("click", async () => {
+    if (analyzing) return;
+    if (!withinLimits()) {
+      setStatus(draftStatus, `Choose ${limits.minimum}–${limits.maximum} reference videos first.`, "error");
+      return;
+    }
+    const selected = selectedTraits();
+    if (!selected.length) {
+      setStatus(draftStatus, "Choose at least one trait: captions or pacing.", "error");
+      return;
+    }
+    const instructions = traits.value.trim();
+    if (!instructions) {
+      setStatus(draftStatus, "Describe what the style should take from these references.", "error");
+      traits.focus();
+      return;
+    }
+    const files = chosen.slice();
+    generation += 1;
+    analyzing = true;
+    analyzingCount = files.length;
+    updateAnalyze();
+    clearTimeout(pollTimer);
+    draft = null;
+    draftId = null;
+    savedStyle = null;
+    review.hidden = true;
+    clearStatus(savedStatus);
+    approve.disabled = false;
+    save.disabled = true;
+    progress.hidden = false;
+    progress.value = 0;
+    renderCoverage();
+    try {
+      const referenceIds = [];
+      for (const [index, file] of files.entries()) {
+        setStatus(draftStatus, `Uploading ${index + 1} of ${files.length}: ${file.name || "reference video"}…`, "muted");
+        referenceIds.push(await uploadReference(file, index, files.length));
+      }
+      progress.value = 100;
+      setStatus(draftStatus, "Uploads complete. Starting analysis…", "muted");
+      const created = await api("/api/styles/drafts", {
+        method: "POST",
+        body: { traits: selected, instructions, reference_ids: referenceIds }
+      });
+      draftId = created.draft_id;
+      progress.hidden = true;
+      setStatus(draftStatus, "Analyzing " + referenceIds.length + " references... This can take a few minutes.", "muted");
+      pollStarted = Date.now();
+      pollDraft();
+    } catch (error) {
+      if (error.status === 401) { toSignIn(); return; }
+      analyzing = false;
+      updateAnalyze();
+      progress.hidden = true;
+      const message = (error.payload && error.payload.message) || error.message || "The references could not be analyzed.";
+      const guidance = error.payload && error.payload.guidance ? " " + error.payload.guidance : "";
+      setStatus(draftStatus, message + guidance, "error");
+      renderCoverage();
+    }
+  });
+
+  approve.addEventListener("click", async () => {
+    if (approving || !draft || draft.approved || !draftId) return;
+    const request = generation;
+    approving = true;
+    approve.disabled = true;
+    setStatus(draftStatus, "Approving the proposal…", "muted");
+    try {
+      const state = await api("/api/styles/drafts/" + encodeURIComponent(draftId) + "/approve", {
+        method: "POST",
+        body: { version: draft.version }
+      });
+      if (request !== generation) return;
+      draft = state;
+      drawDraft(state);
+      renderCoverage();
+      styleName.focus();
+    } catch (error) {
+      if (error.status === 401) { toSignIn(); return; }
+      const message = (error.payload && error.payload.message) || "The proposal could not be approved.";
+      const guidance = error.payload && error.payload.guidance ? " " + error.payload.guidance : "";
+      setStatus(draftStatus, message + guidance, "error");
+    } finally {
+      approving = false;
+      if (!draft || !draft.approved) approve.disabled = false;
+    }
+  });
+
+  save.addEventListener("click", async () => {
+    if (saving || !draft || !draft.approved || !draftId) return;
+    const request = generation;
+    const name = styleName.value.trim();
+    if (!name) {
+      setStatus(savedStatus, "Name the style before saving.", "error");
+      styleName.focus();
+      return;
+    }
+    saving = true;
+    save.disabled = true;
+    clearStatus(savedStatus);
+    try {
+      const result = await api("/api/styles/drafts/" + encodeURIComponent(draftId) + "/save", {
+        method: "POST",
+        body: { version: draft.version, name }
+      });
+      if (request !== generation) return;
+      savedStyle = (result && result.style) || { name };
+      save.disabled = true;
+      setStatus(savedStatus, "Saved: " + savedStyle.name + ". It is now available when you set up a project.", "ok");
+      renderCoverage();
+    } catch (error) {
+      if (error.status === 401) { toSignIn(); return; }
+      save.disabled = false;
+      const message = (error.payload && error.payload.message) || "The style could not be saved.";
+      const guidance = error.payload && error.payload.guidance ? " " + error.payload.guidance : "";
+      setStatus(savedStatus, message + guidance, "error");
+    } finally {
+      saving = false;
+    }
   });
 
   async function load() {
@@ -1458,13 +1784,10 @@ function startReferences() {
           document.getElementById("reference-files").setAttribute("aria-describedby", "reference-note");
         }
       }
-      if (!capabilities.analysis.connected) {
-        document.getElementById("analysis-message").textContent =
-          capabilities.analysis.message + " " + capabilities.disclosure;
-      }
       document.getElementById("trait-instructions").placeholder = capabilities.traits.example;
       grid.hidden = false;
       coveragePanel.hidden = false;
+      updateAnalyze();
       clearStatus(status);
       renderCoverage();
     } catch (error) {

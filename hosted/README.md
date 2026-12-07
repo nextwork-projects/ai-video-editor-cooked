@@ -557,9 +557,11 @@ Live hosted provider access and production reference upload are not verified or 
 
 ### Style analysis review
 
-Story 2.2 extends the same callable service; it does not add a new transport or style catalog.
-`status` identifies a reviewable result as `kind="style_proposal"` and returns the typed guidance,
-coverage, per-reference measurement flags and an opaque `version`.
+Story 2.2 extends the same callable service. The local web shell now connects it: `/references`
+uploads 3-6 private reference videos, starts the local measurement adapter, shows the reviewed
+proposal and saves an approved named style. `status` identifies a reviewable result as
+`kind="style_proposal"` and returns the typed guidance, coverage, per-reference measurement flags
+and an opaque `version`.
 
 - `correct(principal, draft_id, version=version, captions=..., pacing=...)` accepts one or both
   of `CaptionGuidance` and `PacingGuidance` for already measured traits. Omitted values stay
@@ -575,6 +577,11 @@ The proposal's `saved` and `selectable` fields remain false even after approval 
 catalog entry. Partial results with measured guidance are reviewable in these fixtures; production policy
 for incomplete coverage is still open. A production adapter must preserve the atomic version check
 and approval binding in durable, account-scoped storage and only expose the public projection.
+
+The local shell runs this analysis in the web process after the draft request. Reference measurement
+uses macOS Vision OCR through the teardown scripts; a hung OCR call is not bounded by a timeout yet,
+so a stuck draft would stay `running` until the process restarts. Durable worker isolation and a
+bounded per-reference timeout remain release gates.
 
 ### Named styles and project setup
 
@@ -596,7 +603,6 @@ if saved.outcome == "saved":
 An in-memory project store binds to the first `Projects` environment that uses it and rejects
 composition in another environment. Within one environment, live projects remain scoped by
 account and program. The style store enforces environment scope even when shared.
-
 `save_style` and `list_styles` do not require a project. Both a creator-entered name and an
 accepted suggested name use the same `name` argument; the callable does not generate suggestions.
 Saving and selecting require current editing admission; an owner can still list saved styles,
@@ -614,10 +620,12 @@ The fence checks the live, owned project is still in `setup` and publishes its i
 `style_pin` (style ID, version and optional per-video instructions of up to 4,000 characters)
 in one write. Reopening shows that pin; the identical setup selection is a no-op. Conflicting pins and non-setup selections
 instruct the caller to open the project. Missing and foreign resources have identical recovery
-within each resource type. A successful pin invalidates a previous deletion preview. Deleting a
-project does not delete its catalog entry, and no operation reads reference media, reruns analysis,
-or changes render usage. This is a callable composition only; there is no HTTP/UI, durable catalog,
-style-update workflow or rendering.
+within each resource type. A successful pin invalidates a previous deletion preview.
+Deleting a project does not delete its catalog entry, and no operation reads reference media, reruns
+analysis, or changes render usage. The HTTP connection exists in the local shell (upload, analyse,
+review, approve, save and pin); draft state is still process-local, a separate durable worker and
+queue are not implemented, Instagram references are not connected, and there is no style-update
+workflow or rendering on this surface.
 
 The durable project store carries that pin too: migration `002_style_pin_and_environment` adds the
 `style_pin` column, and `SqliteProjects.pin_setup_style` publishes the same immutable record under the
