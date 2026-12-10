@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import copy
 from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from importlib import import_module
 import re
 import secrets
+import statistics
 from threading import Lock
 from time import time
 from typing import BinaryIO, ContextManager, Iterable, Protocol
@@ -16,11 +18,11 @@ from .access import Principal
 from .admission import AdmissionError, PRODUCTION
 from .projects import Project, ProjectError, Projects, StylePin
 from .style_analysis import (AnalysisReport, CAPTIONS, PACING, TRAITS, CaptionGuidance,
-                             MediaSource, PacingGuidance, TEARDOWN)
+                             MediaSource, PacingGuidance, TEARDOWN, caption_projection, pacing_projection)
 
 INSTAGRAM = "instagram"
 STYLE_REFERENCE = "style_reference"
-INSTAGRAM_TARGET = 12
+INSTAGRAM_TARGET = 9
 _HANDLE = re.compile(r"[a-zA-Z0-9_](?:[a-zA-Z0-9_.]{0,28}[a-zA-Z0-9_])?")
 _REFERENCE_ID = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}")
 _TOKEN = re.compile(r"[0-9a-f]{32}")
@@ -80,6 +82,7 @@ class Coverage:
 class DraftGuidance:
     captions: CaptionGuidance | None = None
     pacing: PacingGuidance | None = None
+    style: dict | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -118,7 +121,8 @@ class DraftStatus:
         payload = asdict(self)
         payload["kind"] = self.kind
         if payload["draft"] is not None:
-            payload["draft"] = {trait: value for trait, value in payload["draft"].items() if value is not None}
+            payload["draft"] = {trait: payload["draft"][trait] for trait in TRAITS
+                                if payload["draft"].get(trait) is not None}
         return payload
 
 
@@ -244,10 +248,33 @@ class InMemoryStyleDrafts:
             self._records[draft_id] = replace(found, view=replace(found.view, outcome="running"))
             return job
 
+    def cancel(self, scope, draft_id):
+        """Cancel a pending/running draft. A running worker finishes its current
+        measurement but finish() discards the result; a pending one is dropped."""
+        with self._lock:
+            found = self._records.get(draft_id)
+            if found is None or found.scope != scope:
+                return None
+            if found.view.outcome not in ("pending", "running"):
+                return _denied("not_cancellable", "Only a running analysis can be cancelled.")
+            cancelled = DraftStatus("failed", draft_id, found.view.source_kind, found.view.coverage,
+                                    None, reason="cancelled",
+                                    guidance="The analysis was cancelled. Start again to analyze references.",
+                                    references=found.view.references)
+            self._records[draft_id] = replace(found, view=cancelled)
+            if found.view.outcome == "pending":
+                self._jobs.pop(draft_id, None)
+            return cancelled
+
     def finish(self, job, result, reference_set):
         with self._lock:
             found = self._records.get(job.id)
-            if found is None or self._jobs.get(job.id) is not job or found.view.outcome != "running":
+            if found is None or self._jobs.get(job.id) is not job:
+                raise ValueError("only the current claim can finish a draft")
+            if found.view.outcome == "failed" and found.view.reason == "cancelled":
+                del self._jobs[job.id]  # cancelled while running: discard the result
+                return
+            if found.view.outcome != "running":
                 raise ValueError("only the current claim can finish a draft")
             if result.draft is not None:
                 if reference_set is None or reference_set.kind != job.kind or not reference_set.ids:
@@ -291,7 +318,7 @@ class InMemoryStyleDrafts:
                     return _denied("unchanged_correction", "Change at least one measured setting to revise the proposal.")
                 corrected = tuple(trait for trait in TRAITS if trait in changes or trait in view.corrected_traits)
                 updated = replace(view, version=secrets.token_hex(16), approved=False, corrected_traits=corrected,
-                                  draft=replace(view.draft, **changes))
+                                  draft=replace(view.draft, style=_sync_style(view.draft.style, changes), **changes))
             self._records[draft_id] = replace(found, view=updated)
             return updated
 
@@ -382,6 +409,36 @@ def _denied(reason, guidance):
 
 def _unknown_draft():
     return _denied("unknown_draft", "This draft is not available.")
+
+
+def _sync_style(style, changes):
+    """Deep-copy a measured style and apply typed caption/pacing corrections to it."""
+    if type(style) is not dict:
+        return style
+    synced = copy.deepcopy(style)
+    cap = changes.get(CAPTIONS)
+    if cap is not None:
+        if cap.present is False:
+            synced["captions"] = {"present": False}
+        else:
+            existing = synced.get("captions") if isinstance(synced.get("captions"), dict) else {}
+            merged_cap = dict(existing)
+            merged_cap.update({
+                "present": cap.present,
+                "y_pct": cap.y_pct,
+                "size_pct": cap.size_pct,
+                "words_per_caption": cap.words_per_caption,
+                "lines": cap.lines,
+                "case": cap.case,
+            })
+            synced["captions"] = merged_cap
+    pace = changes.get(PACING)
+    if pace is not None:
+        synced["pacing"] = {"cuts_per_min": pace.cuts_per_min}
+        motion = synced.get("motion")
+        if isinstance(motion, dict):
+            motion["cuts_per_min"] = pace.cuts_per_min
+    return synced
 
 
 def _copy_correction(correction):
@@ -503,6 +560,14 @@ class StyleDrafts:
         """Approve only the exact current proposal. Approval does not save a named style."""
         return self._review(principal, draft_id, version)
 
+    def cancel(self, principal, draft_id):
+        """Cancel a pending/running analysis; the worker discards its result."""
+        scope = self._account_scope(principal)
+        if scope is None:
+            return _denied("no_identity_context", "Sign in to request a style draft.")
+        result = self._store.cancel(scope, draft_id)
+        return result if result is not None else _unknown_draft()
+
     def correct(self, principal, draft_id, *, version, captions: CaptionGuidance | None = None,
                 pacing: PacingGuidance | None = None):
         """Apply typed creator overrides without re-analyzing references or changing measured coverage."""
@@ -594,12 +659,45 @@ class StyleDraftWorker:
                 for row in self._instagram.list_media(job.scope, job.handle):
                     if isinstance(row, Mapping) and row.get("media_type") in ("VIDEO", "REEL"):
                         ts = row.get("timestamp")
-                        if type(ts) in (int, float) and 0 < ts <= cutoff:
-                            videos.append({"id": row.get("id"), "timestamp": ts})
+                        media_id = row.get("id")
+                        if (type(ts) in (int, float) and 0 < ts <= cutoff
+                                and isinstance(media_id, str) and media_id.strip()):
+                            candidate = {"id": media_id, "timestamp": ts}
+                            for field_name in ("view_count", "like_count"):
+                                reach_value = row.get(field_name)
+                                if type(reach_value) in (int, float):
+                                    candidate[field_name] = reach_value
+                            duration = row.get("duration")
+                            if type(duration) in (int, float):
+                                candidate["duration"] = duration
+                            videos.append(candidate)
             except Exception:
                 listing_complete = False
-            select = import_module(f"{TEARDOWN}.fetch").recent_ig_videos
-            ids = tuple(row["id"] for row in select(videos, job.target))
+            fetch_mod = import_module(f"{TEARDOWN}.fetch")
+            reaches = []
+            for candidate in videos:
+                reach = candidate.get("view_count") or candidate.get("like_count") or 0
+                if type(reach) in (int, float) and reach > 0:
+                    reaches.append(reach)
+            if reaches:
+                median_reach = statistics.median(reaches)
+                pick_videos, by_id = [], {}
+                for candidate in videos:
+                    reach = candidate.get("view_count") or candidate.get("like_count") or 0
+                    existing = by_id.get(candidate["id"])
+                    if existing is None:
+                        by_id[candidate["id"]] = candidate
+                        pick_videos.append(candidate)
+                    elif type(reach) in (int, float) and reach > (
+                            existing.get("view_count") or existing.get("like_count") or 0):
+                        by_id[candidate["id"]] = candidate
+                        pick_videos[pick_videos.index(existing)] = candidate
+                top, control, spare = fetch_mod.pick(pick_videos, median_reach, 5, 2, 2)
+                picked = list(top) + list(control) + list(spare)
+                ids = tuple(row["id"] for row in picked
+                            if isinstance(row, Mapping) and isinstance(row.get("id"), str))
+            else:
+                ids = tuple(row["id"] for row in fetch_mod.recent_ig_videos(videos, job.target))
             sources = tuple(partial(self._instagram.open_media, job.scope, job.handle, id_) for id_ in ids)
             return (sources if sources or listing_complete else None), listing_complete, _ReferenceSet(
                 job.kind, ids, job.handle)
@@ -620,6 +718,15 @@ class StyleDraftWorker:
             return None, ()
         return guide, tuple(set(indices))
 
+    @staticmethod
+    def _index_set(indices, selected):
+        """Validated index tuple as _trait checks it, or None when the tuple itself is invalid."""
+        if type(indices) is not tuple:
+            return None
+        if any(type(index) is not int or not 0 <= index < selected for index in indices):
+            return None
+        return tuple(set(indices))
+
     def _process(self, job, sources, listing_complete):
         if sources is None:
             return job.status("failed", reason="source_unavailable", guidance=self._next_step(job))
@@ -627,26 +734,65 @@ class StyleDraftWorker:
             return job.status("failed", reason="no_dated_videos", guidance=self._next_step(job))
 
         selected = len(sources)
-        unavailable = ()
+        report = None
         try:
             report = self._analyzer.analyze(sources, job.traits, job.instructions)
             if type(report) is not AnalysisReport:
                 raise ValueError("expected a typed analysis report")
-            captions, ci = self._trait(job, CAPTIONS, report.captions, CaptionGuidance, report.caption_indices, selected)
-            pacing, pi = self._trait(job, PACING, report.pacing, PacingGuidance, report.pacing_indices, selected)
+        except (Exception, SystemExit):
+            report = None
+
+        if report is not None and isinstance(report.style, dict) and report.style:
+            measured = self._index_set(report.measured_indices, selected)
+            caption_set = self._index_set(report.caption_indices, selected)
+            pacing_set = self._index_set(report.pacing_indices, selected)
+            captions_proj = caption_projection(report.style)
+            if captions_proj is None and type(report.captions) is CaptionGuidance:
+                captions_proj = report.captions
+            pacing_proj = pacing_projection(report.style)
+            if pacing_proj is None and type(report.pacing) is PacingGuidance:
+                pacing_proj = report.pacing
+
+            def _keep(projection, specific):
+                if specific is None:
+                    return None
+                if specific or measured:
+                    return projection
+                return None
+
+            captions = _keep(captions_proj, caption_set)
+            pacing = _keep(pacing_proj, pacing_set)
+            caption_idx = caption_set or ()
+            pacing_idx = pacing_set or ()
+            analyzed = set(measured) if measured else set(caption_idx) | set(pacing_idx)
+            unavailable = ()
             if type(report.unavailable_indices) is tuple:
                 unavailable = tuple(i for i in report.unavailable_indices
-                                    if type(i) is int and 0 <= i < selected and i not in ci and i not in pi)
-        except (Exception, SystemExit):
-            captions, pacing, ci, pi = None, None, (), ()
-        coverage = job.coverage(selected, ci, pi)
-        references = job.reference_coverage(selected, ci, pi, unavailable)
-        if not coverage.analyzed:
+                                    if type(i) is int and 0 <= i < selected
+                                    and i not in caption_idx and i not in pacing_idx)
+            draft_style = copy.deepcopy(report.style)
+        else:
+            captions, pacing, caption_idx, pacing_idx, unavailable = None, None, (), (), ()
+            if report is not None:
+                captions, caption_idx = self._trait(
+                    job, CAPTIONS, report.captions, CaptionGuidance, report.caption_indices, selected)
+                pacing, pacing_idx = self._trait(
+                    job, PACING, report.pacing, PacingGuidance, report.pacing_indices, selected)
+                if type(report.unavailable_indices) is tuple:
+                    unavailable = tuple(i for i in report.unavailable_indices
+                                        if type(i) is int and 0 <= i < selected
+                                        and i not in caption_idx and i not in pacing_idx)
+            analyzed = set(caption_idx) | set(pacing_idx)
+            draft_style = None
+        coverage = Coverage(selected, selected, len(analyzed),
+                            len(caption_idx) if CAPTIONS in job.traits else None,
+                            len(pacing_idx) if PACING in job.traits else None)
+        references = job.reference_coverage(selected, caption_idx, pacing_idx, unavailable)
+        if not analyzed:
             return job.status("failed", coverage=coverage, references=references, reason="no_measurements",
                               guidance=self._next_step(job))
-        draft = DraftGuidance(captions, pacing)
-        if listing_complete and all(count == job.target for count in (coverage.captions_analyzed, coverage.pacing_analyzed)
-                                    if count is not None):
+        draft = DraftGuidance(captions, pacing, style=draft_style)
+        if listing_complete and selected > 0 and len(analyzed) == selected:
             return job.status("complete", coverage=coverage, references=references, draft=draft)
         return job.status("partial", coverage=coverage, references=references, draft=draft,
                           reason="incomplete_coverage" if listing_complete else "listing_incomplete",

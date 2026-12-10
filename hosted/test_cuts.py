@@ -19,7 +19,8 @@ from .access import Principal
 from .admission import TEST_GRANT, GrantEvent
 from .api.app import Composition
 from .config import Config
-from .cut_worker import MODEL_FILES, Engine, OpenAIEditorial, Worker, editorial_plan, load, worker_step
+from .cut_worker import (MODEL_FILES, Engine, LocalEditorial, OpenAIEditorial, Worker,
+                         editorial_plan, load, worker_step)
 from .cuts import (CutError, binding, corrected_plan, correction_for, file_digest, media_duration,
                    projection, source_duration, verification_receipt)
 from .projects import StylePin
@@ -198,6 +199,27 @@ class CutsTests(unittest.TestCase):
             editorial_plan({"spans": [{"text": "Today", "kind": "retake"}]}, repeated)
         self.assertEqual(editorial_plan({"spans": []}, WORDS), [])
 
+    def test_local_editorial_provider_selects_without_credentials_and_decides_from_candidates(self):
+        with patch.dict(os.environ, {"KEMBAR_CUT_EDITORIAL_PROVIDER": "local"}, clear=True):
+            provider = LocalEditorial.from_env()
+        self.assertIsNotNone(provider)
+        self.assertEqual(provider.name, "local")
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(LocalEditorial.from_env())
+        transcript = ("# clip 10 tokens\n"
+                      "[0.50-1.26] Today we begin.\n"
+                      "[2.30-2.80] Wait, sorry.\n"
+                      "[3.80-4.56] Keep the detail.\n"
+                      "[5.15-5.65] Terima kasih.\n")
+        candidates = ("# Candidates found in code\n\n"
+                      "- 0.50s `retake` \"Today we\" -> said again: \"Today we begin.\"\n"
+                      "- 2.30s `meta` \"Wait, sorry.\"\n")
+        decision, model = provider.decide(transcript, candidates, 5)
+        self.assertEqual(model, "local-heuristic-1")
+        plan = editorial_plan(decision, WORDS)
+        self.assertEqual([(span["kind"], span["quote"]) for span in plan],
+                         [("retake", "Today we"), ("meta", "Wait, sorry.")])
+
     def test_correction_requires_disambiguation_for_repeated_quote(self):
         parent = {
             "raw": [*WORDS, *WORDS], "fitted": [*WORDS, *WORDS], "source_s": 7.0,
@@ -212,6 +234,24 @@ class CutsTests(unittest.TestCase):
         parent["raw"] = [{**WORDS[0], "unheard_s": 1}, *WORDS[1:]]
         with self.assertRaisesRegex(CutError, "ambiguous_correction"):
             correction_for('Remove "Today"', parent)
+
+    def test_flip_correction_toggles_render_state_without_changing_plan(self):
+        parent = {
+            "raw": WORDS, "fitted": WORDS, "source_s": 7.0,
+            "plan": [{"first": 3, "last": 4, "kind": "meta", "quote": "Wait, sorry."}],
+            "provenance": {"settings": {"pause": None}, "mirror": {"suspected": True, "flipped": False}},
+        }
+        self.assertEqual(correction_for("flip", parent), {"flip": True})
+        self.assertEqual(correction_for("Balikkan", parent), {"flip": True})
+        with self.assertRaisesRegex(CutError, "no_change"):
+            correction_for("unflip", parent)
+        plan, pause, keeps, restored = corrected_plan(parent, {"flip": True})
+        self.assertEqual(plan, parent["plan"])
+        self.assertIsNone(pause)
+        parent["provenance"]["mirror"]["flipped"] = True
+        self.assertEqual(correction_for("unflip", parent), {"flip": False})
+        with self.assertRaisesRegex(CutError, "no_change"):
+            correction_for("flip", parent)
 
     def test_restore_subspan_splits_both_sides_without_mutating_parent(self):
         parent = {

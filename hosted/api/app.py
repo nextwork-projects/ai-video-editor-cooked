@@ -10,6 +10,7 @@ guidance. Unexpected exceptions are not turned into success and their text is no
 """
 from __future__ import annotations
 
+import os
 import re
 import threading
 from dataclasses import dataclass
@@ -22,8 +23,10 @@ from ..config import Config
 from ..cuts import Cuts, CutError
 from ..edits import Edits, EditError, StyleCatalog
 from ..learning import Learning, LearningError
+from ..masters import Masters, MasterError
 from ..private_references import MAX_REFERENCE_BYTES, PrivateReferenceStore, ReferenceError
-from ..style_analysis import TeardownAnalysis
+from ..style_analysis import (TeardownAnalysis, deepgram_egress_consented, deepgram_key,
+                              deepgram_transcriber, default_transcriber)
 from ..style_drafts import DraftScope, InMemoryStyleDrafts, StyleDraftWorker, StyleDrafts
 from ..entitlements import PROGRAM, SCOPE_PROGRAM, EntitlementError, Entitlements, seed_early_access_defaults
 from ..mailbox import LocalOutbox, OutboxError
@@ -94,6 +97,7 @@ DRAFT_ERRORS = {
     "unmeasured_trait": (409, "Only measured traits can be corrected."),
     "unchanged_correction": (409, "Change at least one measured setting to revise the proposal."),
     "not_reviewable": (409, "There is no measured style proposal to review yet."),
+    "not_cancellable": (409, "Only a running analysis can be cancelled."),
     "stale_version": (409, "Review the current style proposal before taking this action."),
     "reference_route_unavailable": (503, "Private reference intake is unavailable."),
     "draft_unavailable": (503, "Retry when the draft service is available."),
@@ -203,6 +207,17 @@ def decision_view(decision):
     return decision.to_dict()
 
 
+def _style_transcriber():
+    """The reference transcriber for this host.
+
+    Deepgram is the default when the operator supplied a key and explicitly consented to
+    transcript egress (environment or the shared operator key file); the provisioned local
+    Whisper model is the fallback. Reference audio never leaves the host without consent.
+    """
+    key = deepgram_key() if deepgram_egress_consented() else None
+    return deepgram_transcriber(key) if key else default_transcriber()
+
+
 @dataclass
 class Composition:
     """One composed application. `close` releases the database handle."""
@@ -225,6 +240,7 @@ class Composition:
     style_catalog: StyleCatalog
     interpreter: object | None
     edits: Edits
+    masters: Masters
     learning: Learning
     style_drafts: StyleDrafts
     style_worker: StyleDraftWorker
@@ -270,7 +286,9 @@ class Composition:
         style_worker = StyleDraftWorker(
             style_store, admission,
             TeardownAnalysis(validate_media=FFmpegValidator(DEVELOPMENT_MEDIA).validate,
-                             max_bytes=MAX_REFERENCE_BYTES, workspace_root=config.state_dir),
+                             max_bytes=MAX_REFERENCE_BYTES, workspace_root=config.state_dir,
+                             transcriber=_style_transcriber(),
+                             gemini_key=os.environ.get("KEMBAR_STYLE_GEMINI_API_KEY") or None),
             private_references=references)
 
         def cut_media(scope, revision):
@@ -283,22 +301,26 @@ class Composition:
                 raise EditError("cut_unavailable") from None
 
         if interpreter == "from_env":
-            from ..edit_interpretation import OpenAIInterpreter
-            try:
-                interpreter = OpenAIInterpreter.from_env()
-            except EditError:
-                interpreter = None
+            from ..edit_interpretation import LocalInterpreter, OpenAIInterpreter
+            if os.environ.get("KEMBAR_EDIT_INTERPRETER_PROVIDER") == "local":
+                interpreter = LocalInterpreter()
+            else:
+                try:
+                    interpreter = OpenAIInterpreter.from_env()
+                except EditError:
+                    interpreter = None
         learning_store = SqliteLearning(None, catalog_store)
         edits_store = SqliteEdits(store, cuts_store, learning=learning_store)
         edits = Edits(projects, admission, config.state_dir,
                       store=edits_store,
                       playback_secret=config.confirmation_secret,
                       styles=style_catalog, cut_media=cut_media, interpreter=interpreter)
+        masters = Masters(edits, entitlements)
         learning_store.bind_edits(edits.store)
         learning = Learning(projects, store=learning_store)
         return cls(config, database, waitlist, access, admission, sessions, policies, master_history,
                    store, entitlements, projects, outbox, cuts, uploads, references, style_catalog,
-                   interpreter, edits, learning, style_drafts, style_worker)
+                   interpreter, edits, masters, learning, style_drafts, style_worker)
 
 
 class Application:
@@ -491,6 +513,21 @@ class Application:
             raise _draft_error(result)
         return result.to_dict()
 
+    def cancel_style_draft(self, principal, draft_id):
+        self._require(principal)
+        result = self.parts.style_drafts.cancel(principal, draft_id)
+        if result.outcome == "denied":
+            raise _draft_error(result)
+        return result.to_dict()
+
+    def correct_style_draft(self, principal, draft_id, *, version, captions=None, pacing=None):
+        self._require(principal)
+        result = self.parts.style_drafts.correct(principal, draft_id, version=version,
+                                                  captions=captions, pacing=pacing)
+        if result.outcome == "denied":
+            raise _draft_error(result)
+        return result.to_dict()
+
     def save_style_draft(self, principal, draft_id, version, name):
         self._require(principal)
         result = self.parts.style_drafts.save_style(principal, draft_id, version=version, name=name)
@@ -500,11 +537,17 @@ class Application:
         return {"outcome": "saved",
                 "style": {"id": style.id, "name": style.name, "version": style.version}}
 
-    def cut(self, principal, project_id, action, *, revision=None, text=None, playback=None):
+    def cut(self, principal, project_id, action, *, revision=None, text=None, playback=None,
+            selection=None, before=None):
         self._require(principal)
         try:
             if action == "status":
                 return self.parts.cuts.status(principal, project_id)
+            if action == "history":
+                return self.parts.cuts.history(principal, project_id, before=before)
+            if action == "batch":
+                job_id, replayed = self.parts.cuts.batch(principal, project_id, revision, selection)
+                return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
             if action == "video":
                 return self.parts.cuts.playback(principal, project_id, revision, playback)
             if action == "captions":
@@ -526,11 +569,27 @@ class Application:
             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
 
     def edit(self, principal, project_id, action, *, revision=None, text=None, consent=False,
-             playback=None):
+             playback=None, visual_endpoint=None, before=None, index=None, width=None, top=None, timing=None,
+             asset_name=None, changes=None):
         self._require(principal)
         try:
             if action == "status":
                 return self.parts.edits.status(principal, project_id)
+            if action == "history":
+                return self.parts.edits.history(principal, project_id, before=before)
+            if action == "timeline":
+                return self.parts.edits.timeline(principal, project_id, revision)
+            if action == "composition":
+                from ..editor_preview import composition
+                return composition(self.parts.edits, self.parts.edits._scope(principal, project_id),
+                                   revision, asset_name)
+            if action == "overlay":
+                job_id, replayed = self.parts.edits.overlay(principal, project_id, revision, index, width, top,
+                                                           timing=timing)
+                return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
+            if action == "overlay_batch":
+                job_id, replayed = self.parts.edits.overlays(principal, project_id, revision, changes)
+                return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
             if action == "video":
                 return self.parts.edits.playback(principal, project_id, revision, playback)
             if action == "approve":
@@ -544,6 +603,12 @@ class Application:
                         and learning.get("approval_id") == approval["id"]):
                     payload["learning"] = learning
                 return payload
+            if action == "stills-approve":
+                job_id = self.parts.edits.approve_stills(principal, project_id, revision)
+                return {"job_id": job_id, "outcome": "render_queued"}
+            if action == "stills-reject":
+                job_id = self.parts.edits.reject_stills(principal, project_id, revision)
+                return {"job_id": job_id, "outcome": "stills_rejected"}
             if action == "learning-prerequisite":
                 return self.parts.edits.learning_prerequisite(principal, project_id, revision)
             if action == "master-prerequisite":
@@ -556,7 +621,7 @@ class Application:
                 return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
             if action != "start":
                 raise ApiError(400, "invalid_request", "Unknown edit action.")
-            job_id, replayed = self.parts.edits.request(principal, project_id, revision)
+            job_id, replayed = self.parts.edits.request(principal, project_id, revision, consent, visual_endpoint)
             return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
         except ProjectError:
             raise ApiError(404, "not_found", "This edit preview is not available.") from None
@@ -564,10 +629,22 @@ class Application:
             status = {"not_found": 404, "playback_expired": 410, "edit_not_allowed": 403,
                       "needs_clarification": 422, "unsupported_revision": 422,
                       "revision_egress_not_consented": 422, "provider_decision_invalid": 422,
-                      "no_change": 422, "interpretation_unavailable": 503}.get(error.code, 409)
+                      "no_change": 422, "overlay_bounds": 422, "overlay_time": 422, "overlay_overlap": 422,
+                      "interpretation_unavailable": 503, "visual_prep_unavailable": 503}.get(error.code, 409)
             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
 
-    def learning(self, principal, project_id, action, *, revision=None, analysis_id=None):
+    def stills_sheet(self, principal, project_id, job_id, grant):
+        self._require(principal)
+        try:
+            return self.parts.edits.stills_sheet(principal, project_id, job_id, grant)
+        except ProjectError:
+            raise ApiError(404, "not_found", "This edit preview is not available.") from None
+        except EditError as error:
+            status = {"not_found": 404, "playback_expired": 410}.get(error.code, 409)
+            raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
+
+    def learning(self, principal, project_id, action, *, revision=None, analysis_id=None,
+                 proposal_id=None, base_version=None, preference_scope=None, settings=None, preference_id=None):
         self._require(principal)
         try:
             if action == "status":
@@ -576,11 +653,37 @@ class Application:
                 return self.parts.learning.request(principal, project_id, revision)
             if action == "retry":
                 return self.parts.learning.retry(principal, project_id, revision, analysis_id)
+            if action == "preferences":
+                return self.parts.learning.preferences(principal, project_id)
+            if action == "save":
+                return self.parts.learning.save_preferences(
+                    principal, project_id, proposal_id, base_version, preference_scope, settings)
+            if action == "forget":
+                return self.parts.learning.forget_preference(principal, project_id, preference_id)
             raise ApiError(400, "invalid_request", "Unknown learning action.")
         except ProjectError:
             raise ApiError(404, "not_found", "This learning review is not available.") from None
         except (LearningError, EditError) as error:
             raise ApiError(404 if error.code == "not_found" else 409, error.code, error.message) from None
+
+    def master(self, principal, project_id, action, *, revision=None, job_id=None):
+        self._require(principal)
+        try:
+            if action == "status":
+                return self.parts.masters.status(principal, project_id)
+            if action == "start":
+                return self.parts.masters.request(principal, project_id, revision)
+            if action == "download":
+                return self.parts.masters.download(principal, project_id, job_id)
+            if action == "export":
+                from ..master_export import export_for
+                return export_for(self.parts.masters, principal, project_id, job_id)
+            raise ApiError(400, "invalid_request", "Unknown master action.")
+        except ProjectError:
+            raise ApiError(404, "not_found", "This master is not available.") from None
+        except (EditError, MasterError) as error:
+            status = {"not_found": 404, "edit_not_allowed": 403, "master_policy_unavailable": 503}.get(error.code, 409)
+            raise ApiError(status, error.code, error.message) from None
 
     def delete_preview(self, principal, project_id):
         self._require(principal)
@@ -636,8 +739,8 @@ class Application:
         return {
             "analysis": {
                 "connected": True,
-                "message": ("Reference videos you upload are analyzed locally into a caption and "
-                            "pacing proposal you can review. Instagram references are not connected."),
+                "message": ("Reference videos you upload are analyzed locally into a style "
+                            "proposal you can review. Instagram references are not connected."),
             },
             "routes": [dict(route) for route in REFERENCE_ROUTES],
             "traits": {

@@ -11,6 +11,18 @@ not production readiness: production startup is refused until LAUNCH-03 adds the
 mail adapters. See [api/README.md](api/README.md) for configuration, routes, operator commands and
 the checks.
 
+## Project editor
+
+Build the browser player from the installed Cooked renderer before starting the hosted service:
+
+```sh
+python3 -c 'import sys; sys.path.insert(0, "plugins/ai-editor/skills/style-edit/scripts"); import preview; preview.build_bundle()'
+```
+
+Open a saved project at `/work/<project>` to resume in Setup, Cut, or Edit. Existing `/work/<project>/editor` links open the same workspace. Use the side panel to inspect overlay properties, seek to a timestamped note, compare drafts, or export the approved edit. Notes are stored in the browser.
+
+The editor uses the revision's archived render plan and authenticated media for live playback. Overlay moves, size and timing changes stay in the current browser session until **Render changes** queues a revision. The resulting revision goes through stills review, edit approval and master render. Older drafts without a plan archive, or installations without the browser bundle, play the rendered MP4.
+
 ## Initial cut and private review (Story 3.1)
 
 Start the web service as in [api/README.md](api/README.md). The project must already have
@@ -27,10 +39,17 @@ or use `--once` to process at most one attempt.
 | --- | --- |
 | Runtime | Unix with the hosted Python environment, `faster-whisper`, `ffmpeg` with `libx264` and AAC, and `ffprobe` on `PATH`. |
 | `KEMBAR_CUT_WHISPER_DIR` | Absolute path to a provisioned, preferably read-only multilingual CTranslate2 Whisper model directory (`config.json`, `model.bin`, `tokenizer.json`, `vocabulary.txt`). Use the checked cooked. model pin where possible. No model is downloaded during an edit. |
-| `KEMBAR_CUT_EDITORIAL_PROVIDER` | `openai`, explicitly selected. |
-| `KEMBAR_CUT_EDITORIAL_MODEL` | An approved Chat Completions model supporting JSON mode. Select a pinned model revision; the worker also records the model reported in the response. |
-| `KEMBAR_CUT_OPENAI_API_KEY` | Supply through the worker's secret store/environment, not the browser, repository, or web process. |
-| `KEMBAR_CUT_ALLOW_TRANSCRIPT_EGRESS` | `yes` **only** after operator approval of provider credentials, applicable account data controls, permissions and consent for transcript processing. Only the initial cut's compact transcript and candidate evidence are sent to `api.openai.com`, not footage or later correction requests. `store: false` is requested; it does not establish the provider's retention terms. |
+| `KEMBAR_CUT_EDITORIAL_PROVIDER` | `openai`, explicitly selected, **or `local`** for the deterministic local provider (below). |
+| `KEMBAR_CUT_EDITORIAL_MODEL` | An approved Chat Completions model supporting JSON mode. Select a pinned model revision; the worker also records the model reported in the response. OpenAI only. |
+| `KEMBAR_CUT_OPENAI_API_KEY` | Supply through the worker's secret store/environment, not the browser, repository, or web process. OpenAI only. |
+| `KEMBAR_CUT_ALLOW_TRANSCRIPT_EGRESS` | `yes` **only** after operator approval of provider credentials, applicable account data controls, permissions and consent for transcript processing. Only the initial cut's compact transcript and candidate evidence are sent to `api.openai.com`, not footage or later correction requests. `store: false` is requested; it does not establish the provider's retention terms. OpenAI only. |
+
+The `local` provider (`KEMBAR_CUT_EDITORIAL_PROVIDER=local`) needs no credentials and sends
+nothing anywhere: it applies only the conservative, code-decidable parts of the editorial rules
+to the candidate evidence (cut the broken earlier attempt of a restart, cut a trailing fragment,
+cut meta talk and alternate hooks; fillers are left to the timeline settings). It is weaker than
+a language-model editor — expect to correct more by hand — but corrections need no provider in
+either mode. Provenance records `editorial_provider: local` and `local-heuristic-1`.
 
 Without a usable provider the worker refuses to produce an initial draft. Corrections reuse the
 parent's transcript and editorial plan; they require the same local ASR model and no provider
@@ -143,6 +162,27 @@ domain, real-worker/FFmpeg, HTTP and source checks. `python3 -m hosted.edit_work
 worker against the same state directory; its default renderer needs the installed cooked. renderer,
 while the tests inject an FFmpeg renderer that produces a real playable 9:16 artifact.
 
+## Visual prep before stills
+
+The default path selects visuals locally. The worker checks known, spoken brands with
+Cooked's logo-pack and groups verified brands mentioned in the same sentence. It can build
+word-timed motion from frames of the approved cut for notes and progress beats, using the
+installed Cooked motion toolchain. A missing tool or failed clip check leaves the template in
+place. Motion is applied to overlay layouts and follows the style's motion settings.
+
+To offer model-assisted selection on the project page, set
+`KEMBAR_EDIT_ALLOW_TRANSCRIPT_EGRESS=yes`, `KEMBAR_EDIT_VISUAL_BASE_URL` (the provider's HTTPS API
+base, including its version path), and `KEMBAR_EDIT_VISUAL_MODEL` (a Chat Completions model
+with JSON mode) on both the web and edit worker processes. Set `KEMBAR_EDIT_VISUAL_API_KEY`
+or `KEMBAR_EDIT_VISUAL_API_KEY_FILE` in the edit worker's environment only. The checkbox shows
+the transcript recipient and starts unchecked. Each consent applies to that cut and endpoint.
+The request sends transcript excerpts and sets `store` to false. The provider proposes word indices for logos,
+notes and spoken percentages. The worker grounds them in the transcript, checks its output
+against a closed schema and falls back to local selection on provider errors. Arbitrary page
+URLs and executable motion compositions from the model are outside the supported routes.
+The selected recipe is recorded when stills are ready. Revisions reuse it without sending
+the transcript to the model again. Stills approval and render checks apply to either route.
+
 ## Revising the preview through conversation (Story 4.2)
 
 A creator can describe one change in plain English or Indonesian from the edit panel. **Nothing is
@@ -210,6 +250,33 @@ reload, failed-refresh, concurrent-revision, recut/regenerate and mobile-layout 
 ASR/interpreter decisions and an FFmpeg preview renderer; it verifies the real browser/HTTP/database
 journey, not speech recognition accuracy or the production Remotion renderer.
 
+## Final master and timeline export
+
+An approved current edit can have one master job. Start the local background worker with
+`python3 -m hosted.master_worker` using the same state and environment as the web process.
+A new preview keeps its render inputs so its master uses the exact approved plan and cut.
+Older previews whose plan archives were removed are repackaged from the approved MP4 with
+stream copy. Both routes publish an account-private MP4. Downloads support byte ranges.
+
+The account-wide allowance is checked when a job starts and again at publication. Only
+successful publication records one consumption. Replays and downloads reuse the existing
+master. Stale or failed jobs can be requested again with a current approval.
+
+The timeline export contains a cut-only CMX3600 EDL and, where an archived plan provides
+styled captions, an SRT. Relink the EDL to the original take. The MP4 carries all rendered
+effects and overlays. The hosted path currently renders 9:16 video locally.
+
+## Interactive review
+
+Select transcript words to cut or restore several ranges in a single draft. The selection uses
+source-word indices tied to the visible revision. A cut that lands in speech keeps the previous
+draft available. The cut timeline shows retained source segments in playback order.
+
+The styled preview timeline shows captions, zooms and overlay timing from the rendered plan.
+It is available for previews published by a worker with the timeline migration. Compare
+earlier cut and edit drafts side by side with the current draft. Ordinary overlay cards support
+width and vertical position changes through a new preview with stills and render checks.
+
 ## Reusable learning after approval (Story 5.1)
 
 Exact usable edit approval enqueues one durable local analysis in the approval transaction. Duplicate
@@ -249,13 +316,17 @@ Content under an existing version is immutable. Unapproved registrations never a
 head. Old unnamed development fixtures resolve existing pins but learning returns `catalog_unavailable`
 until a real name is registered; names are never invented from IDs.
 
-This story has **no preference-save command, consent ledger or future preference consumption**. The
-future `require_proposal(connection, (account, program, project), proposal_id, current_version=...)`
-guard checks nonempty proposals, exact current approval, latest generation, source evidence and the
-reviewed approved head inside the caller's transaction. It returns no reusable authorization token.
-Analysis runs outside write transactions; publication/retry serialize with correction and deletion.
-Deleted projects cascade their learning history and reject late workers. Named styles and master
-usage remain unchanged. Production remains blocked by the existing configuration.
+The creator can select verified candidates and save them to their account, a named style, or the
+current project. The save validates the current proposal, exact approved edit, and current style
+version in the same transaction. Starting a fresh styled preview snapshots the applicable rules.
+Project rules win over style rules, and style rules win over account rules. A successful preview
+increments the applied count. Revisions keep the parent's snapshot. Forgetting a preference affects
+future starts. Deleting a project also deletes that project's preferences.
+
+Run `python3 -m hosted.learning_worker serve` for proposal generation. Set
+`KEMBAR_EDIT_INTERPRETER_PROVIDER=local` on the web process to enable the example revision commands
+without an external interpreter. Viewed and saved styles, and master usage, keep their original
+records.
 
 Verification: `python3 -m unittest -v hosted.test_learning hosted.test_edits hosted.test_persistence
 hosted.test_api hosted.test_web hosted.test_named_styles`; the registered Chromium edit smoke also
@@ -515,15 +586,17 @@ which media could not be opened or validated, without exposing the source identi
 Complete requires a complete listing and all selected traits measured on all target clips. A measured finding that no
 captions were detected counts; missing OCR, unreadable media, and absent measurements do not.
 The API never publishes source IDs, paths, filenames, bytes, raw OCR/transcripts, the brief, or
-provider errors. Public output is measured caption placement, size, line/word count and case, or
-cuts per minute when selected. These draft suggestions never authorize copying footage, audio,
+provider errors. The public status shows only the measured caption projection (placement, size,
+line/word count and case) and cuts per minute; the full measured style stays private to the draft.
+These draft suggestions never authorize copying footage, audio,
 voice, identity or branding.
 
 - The injected `InstagramProvider` lists normalized records with an opaque string `id`,
   `media_type` of `VIDEO` or `REEL` for eligible media, and a publication `timestamp` in Unix
   seconds. The adapter must list enough candidates to cover the latest dated videos, not already
-  choose by engagement. The worker picks up to 12 distinct dated videos newest first, omitting
-  photos, carousels and undated entries. The provider opens media for an ID from that listing
+  choose by engagement. When the provider supplies reach (`view_count`/`like_count`), the worker
+  uses cooked's pick (5 most-viewed + 2 closest to the median + 2 spares); otherwise it falls back
+  to the newest 9 distinct dated videos, omitting photos, carousels and undated entries. The provider opens media for an ID from that listing
   using the same scope and handle. No live provider is selected; a missing or unavailable provider
   fails with safe coverage and suggests the private-reference route where enabled. A listing
   interrupted after yielding candidates can produce partial coverage, never a complete draft.
@@ -539,11 +612,16 @@ voice, identity or branding.
   `None` only for validated, self-contained video (otherwise raises), and optionally a private
   `workspace_root`.
   It stages to a per-job temporary directory, deletes each clip after measurement, and removes
-  the directory on exit. It calls teardown's OCR/look and cut measurement functions without CLI,
-  browser login, editor caches or frame-sheet exports. Caption detection uses OCR without a speech
-  transcript; cuts per minute measure cuts, not speech tempo. This analyzer measures the explicitly
-  selected traits only; it does not interpret or apply the free-text brief. A future creator-facing
-  form must make that distinction clear and confirm the selected traits before submission.
+  the directory on exit. Measurement is always the full quick-mode cooked pipeline: transcribe
+  (Deepgram by default when the operator key and explicit transcript-egress consent are set
+  in the environment or the shared operator key file, otherwise the local pinned Whisper
+  model when provisioned, with no download), visual, look,
+  format check, graphics
+  and sound, plus the Gemini look/kinds passes only when the operator supplied a key, without
+  CLI, browser login, editor caches or frame-sheet exports. The selected traits and the free-text
+  brief no longer limit or direct measurement, and the brief is never interpreted or sent to a
+  tool. Report-page artifacts (`teardown.html`, winners/`ai_tells`, per-video hook rows) are not
+  stored in hosted guidance; only the cleaned measured style blocks are.
 
 **Production gates:** approve and integrate a hosted provider with explicit authorization, timeouts
 and bounded listing/reads; bind trusted HTTP/session and worker dispatch separately; and use
@@ -566,7 +644,9 @@ and an opaque `version`.
 - `correct(principal, draft_id, version=version, captions=..., pacing=...)` accepts one or both
   of `CaptionGuidance` and `PacingGuidance` for already measured traits. Omitted values stay
   unchanged. A change publishes a new, unapproved version and lists the modified traits in
-  `corrected_traits`. These are creator overrides, not new measurements. Coverage is unchanged
+  `corrected_traits`. These are creator overrides, not new measurements, and they also sync into
+  the stored measured style (the caption six fields, and pacing/motion cuts per minute) so a saved
+  style renders the corrected values. Coverage is unchanged
   and the worker does not reopen references or select a new set of videos.
 - `approve(principal, draft_id, version=version)` explicitly approves that result against its
   privately recorded reference set. Repeating approval of the current version is idempotent.

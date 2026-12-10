@@ -1,8 +1,4 @@
-"""Proposal-only, local learning from immutable published correction evidence.
-
-Approval permits this computation, never preference storage or external processing. The closed
-contract deliberately supports only effects that the edit service can prove were applied.
-"""
+"""Local learning and explicit preference saves from verified edit corrections."""
 from __future__ import annotations
 
 import copy
@@ -109,11 +105,16 @@ def validate_evidence(value):
                      and type(op["action"]) is str and type(op["target"]) is str)
             validate_detail(op["detail"])
             _require(op["guidance"] is None or type(op["guidance"]) is dict)
-            expected = resolve_action(SimpleNamespace(action=op["action"]), current, guidance)
-            _require(op == expected)
+            if op["action"] == "overlay_layout":
+                from .editor_timeline import overlay_items
+                _require(op["target"] == "visuals" and op["detail"] == current
+                         and overlay_items(op["guidance"]) and change["model"] == "local-overlay-v1")
+            else:
+                expected = resolve_action(SimpleNamespace(action=op["action"]), current, guidance)
+                _require(op == expected)
+                if op["guidance"] is not None:
+                    guidance = guidance_dict(op["guidance"])
             current = copy.deepcopy(op["detail"])
-            if op["guidance"] is not None:
-                guidance = guidance_dict(op["guidance"])
             seen.add(change["revision"])
             parent = change["revision"]
         _require(current == value["final"])
@@ -198,8 +199,12 @@ class LocalAnalyzer:
         evidence = request["evidence"]
         by_field, exclusions, changes = {}, [], []
         for change in evidence["changes"]:
-            field = FIELDS[change["operation"]["action"]]
-            by_field.setdefault(field, []).append(change)
+            field = FIELDS.get(change["operation"]["action"])
+            if field:
+                by_field.setdefault(field, []).append(change)
+            else:
+                exclusions.append({"reason": "content_specific", "summary": "Overlay placement stays with this video.",
+                                   "evidence": [change["revision"]]})
             changes.append({"revision": change["revision"], "target": change["operation"]["target"],
                             "action": change["operation"]["action"]})
         candidates = []
@@ -265,7 +270,7 @@ def validate_stored_result(request, result):
             _require(type(field) is str and field in set(FIELDS.values()) and field not in seen_settings
                      and _text(candidate["summary"], 400))
             before, after = _value(evidence["baseline"], field), _value(evidence["final"], field)
-            contributing = [x for x in evidence["changes"] if FIELDS[x["operation"]["action"]] == field]
+            contributing = [x for x in evidence["changes"] if FIELDS.get(x["operation"]["action"]) == field]
             _require(contributing and before != after and candidate["before"] == before
                      and candidate["value"] == after
                      and candidate["evidence"] == [x["revision"] for x in contributing])
@@ -313,3 +318,21 @@ class Learning:
         if not _id(analysis_id):
             raise LearningError("not_found")
         return self.store.enqueue(self._scope(principal, project_id), revision, retry_id=analysis_id)
+
+    def preferences(self, principal, project_id):
+        return self.store.preferences(self._scope(principal, project_id))
+
+    def save_preferences(self, principal, project_id, proposal_id, base_version, preference_scope, settings):
+        from .taste import SCOPES, SETTINGS
+        if (not _id(proposal_id) or not _text(base_version, 200) or preference_scope not in SCOPES
+                or type(settings) is not list or not 0 < len(settings) <= len(SETTINGS)
+                or any(type(field) is not str or field not in SETTINGS for field in settings)
+                or len(set(settings)) != len(settings)):
+            raise LearningError("proposal_invalid")
+        return self.store.save_preferences(self._scope(principal, project_id), proposal_id,
+                                           base_version, preference_scope, settings)
+
+    def forget_preference(self, principal, project_id, preference_id):
+        if not _id(preference_id):
+            raise LearningError("not_found")
+        return self.store.forget_preference(self._scope(principal, project_id), preference_id)

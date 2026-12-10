@@ -52,7 +52,7 @@ from ..projects import (
 )
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
-SCHEMA_VERSION = "008_learning_proposals"
+SCHEMA_VERSION = "014_master_renders"
 
 
 def _iso(value):
@@ -737,9 +737,30 @@ class SqliteStyleCatalog:
         from ..style_drafts import DraftGuidance, SavedStyle
         from ..style_analysis import CaptionGuidance, PacingGuidance
         raw = json.loads(row["guidance"])
+        captions = None
+        if isinstance(raw, dict) and isinstance(raw.get("captions"), dict) and raw["captions"]:
+            legacy_six = {"present", "y_pct", "size_pct", "words_per_caption", "lines", "case"}
+            if set(raw["captions"]) <= legacy_six:
+                try:
+                    captions = CaptionGuidance(**raw["captions"])
+                except (TypeError, ValueError):
+                    captions = None
+            if captions is None:
+                try:
+                    from ..style_analysis import caption_projection
+                    captions = caption_projection(raw)
+                except Exception:
+                    captions = None
+        elif isinstance(raw, dict) and "captions" in raw:
+            try:
+                from ..style_analysis import caption_projection
+                captions = caption_projection(raw)
+            except Exception:
+                captions = None
         return SavedStyle(row["style_id"], row["name"], row["version"], DraftGuidance(
-            CaptionGuidance(**raw["captions"]) if "captions" in raw else None,
-            PacingGuidance(**raw["pacing"]) if "pacing" in raw else None))
+            captions,
+            PacingGuidance(**raw["pacing"]) if isinstance(raw, dict) and "pacing" in raw else None,
+            style=dict(raw) if isinstance(raw, dict) else None))
 
     def saved_replay(self, scope, draft_id, version, name):
         with self.db.transaction() as connection:
@@ -864,6 +885,13 @@ class SqliteCuts:
                 (job_id, project["id"], project["account"], project["program"], project["source"],
                  project["style_pin"], parent, canonical, now + self.queue_seconds))
             return job_id, False
+
+    def history(self, scope, *, before=None):
+        with self.db.transaction() as connection:
+            project = self._live(connection, *scope)
+            if project is None:
+                raise CutError("not_found")
+            return _draft_history(connection, "cut_revisions", scope[2], project["cut_revision"], before)
 
     def _edit_work(self, connection, now, project_id):
         # An independent cut adapter has no edit retry policy to apply. A configured edit
@@ -1048,6 +1076,15 @@ class SqliteCuts:
         return True
 
 
+def _draft_history(connection, table, project_id, current, before):
+    rows = connection.execute(
+        f"SELECT id, parent, json_extract(manifest, '$.video_s') AS duration FROM {table} "
+        f"WHERE project_id = ? AND (? IS NULL OR rowid < "
+        f"(SELECT rowid FROM {table} WHERE project_id = ? AND id = ?)) "
+        "ORDER BY rowid DESC LIMIT 20", (project_id, before, project_id, before))
+    return [{**dict(row), "current": row["id"] == current} for row in rows]
+
+
 class _EditLeaseExpired(Exception):
     """Roll back a result if the lease elapses while the publish transaction runs."""
 
@@ -1075,6 +1112,22 @@ class SqliteEdits:
         # Optional for callers that only need edit review; approval dispatches learning when supplied.
         self.learning = learning
         self.cuts.edits = self
+        self._phase_supported = None
+        self._visuals_supported = None
+
+    def _has_phase(self, connection):
+        """True once migration 009 added edit_jobs.phase (older schemas in staged
+        upgrades insert/claim without it and behave as the legacy single phase)."""
+        if self._phase_supported is None:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(edit_jobs)")}
+            self._phase_supported = "phase" in columns
+        return self._phase_supported
+
+    def _has_visuals(self, connection):
+        if self._visuals_supported is None:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(edit_jobs)")}
+            self._visuals_supported = "visual_endpoint" in columns
+        return self._visuals_supported
 
     @staticmethod
     def _live(connection, account, program, project_id):
@@ -1089,7 +1142,7 @@ class SqliteEdits:
             (project_id, revision)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def request(self, scope, cut_revision, resolve_style, check_cut):
+    def request(self, scope, cut_revision, resolve_style, check_cut, visual_endpoint=None):
         with self.db.transaction() as connection:
             project = self._live(connection, *scope)
             if project is None:
@@ -1099,14 +1152,27 @@ class SqliteEdits:
             if project["style_pin"] is None:
                 raise EditError("style_not_selected")
             pin = json.loads(project["style_pin"])
-            snapshot = resolve_style(scope, _Pin(pin["style_id"], pin["version"], pin.get("instructions")))
+            exact_pin = _Pin(pin["style_id"], pin["version"], pin.get("instructions"))
+            snapshot = resolve_style(scope, exact_pin)
+            taste_snapshot = None
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'taste_preferences'").fetchone():
+                from ..taste import applicable, apply
+                effective, applied = apply(snapshot.guidance, applicable(connection, scope, snapshot.style_id))
+                if applied:
+                    taste_snapshot = {"base_digest": snapshot.guidance_digest, "rules": applied}
+                    snapshot = snapshot_style(exact_pin, effective)
             now = self.clock()
             self._expire(connection, now)
             working = connection.execute(
                 "SELECT * FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
                 (project["id"],)).fetchone()
+            has_visuals = self._has_visuals(connection)
+            if visual_endpoint and not has_visuals:
+                raise EditError("visual_prep_unavailable")
             if working is not None:
-                if (working["cut_revision"] == cut_revision
+                if (dict(working).get("visual_endpoint") == visual_endpoint
+                        and bool(dict(working).get("visual_consent")) == bool(visual_endpoint)
+                        and working["cut_revision"] == cut_revision
                         and working["style_pin"] == project["style_pin"]
                         and working["guidance_digest"] == snapshot.guidance_digest
                         and working["instructions_digest"] == snapshot.instructions_digest
@@ -1127,14 +1193,27 @@ class SqliteEdits:
             if manifest is None:
                 raise EditError("cut_unavailable")
             job_id = secrets.token_hex(16)
+            columns = ("id, project_id, account, program, cut_revision, style_pin, "
+                       "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state")
+            values = [job_id, project["id"], project["account"], project["program"], cut_revision,
+                      project["style_pin"], snapshot.guidance_digest, snapshot.instructions_digest,
+                      json.dumps(snapshot.guidance, sort_keys=True), json.dumps(manifest, sort_keys=True),
+                      now + self.queue_seconds]
+            placeholders = ["?"] * len(values) + ["'queued'"]
+            if self._has_phase(connection):
+                columns += ", phase"
+                values.append("stills")
+                placeholders.append("?")
+            if visual_endpoint:
+                columns += ", visual_consent, visual_endpoint"
+                values.extend([1, visual_endpoint])
+                placeholders.extend(["?", "?"])
+            if taste_snapshot:
+                columns += ", taste_snapshot"
+                values.append(json.dumps(taste_snapshot, sort_keys=True))
+                placeholders.append("?")
             connection.execute(
-                "INSERT INTO edit_jobs (id, project_id, account, program, cut_revision, style_pin, "
-                "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')",
-                (job_id, project["id"], project["account"], project["program"], cut_revision,
-                 project["style_pin"], snapshot.guidance_digest, snapshot.instructions_digest,
-                 json.dumps(snapshot.guidance, sort_keys=True), json.dumps(manifest, sort_keys=True),
-                 now + self.queue_seconds))
+                f"INSERT INTO edit_jobs ({columns}) VALUES ({', '.join(placeholders)})", values)
             return job_id, False
 
     def revise_context(self, scope, revision):
@@ -1168,7 +1247,7 @@ class SqliteEdits:
         with self.db.transaction() as connection:
             project, parent = self._require_current(connection, scope, revision, allow_edit_work=True)
             parent_job = connection.execute(
-                "SELECT guidance, cut_manifest, applied_operations FROM edit_jobs WHERE project_id = ? "
+                "SELECT * FROM edit_jobs WHERE project_id = ? "
                 "AND state = 'completed' ORDER BY rowid DESC LIMIT 1", (project["id"],)).fetchone()
             if parent_job is None:
                 raise EditError("stale_revision")
@@ -1201,19 +1280,29 @@ class SqliteEdits:
                                       json.loads(guidance_text))
             parent_detail = parent.get("detail") or detail_from_manifest(parent, parent_guidance)
             job_id = secrets.token_hex(16)
+            columns = ("id, project_id, account, program, cut_revision, style_pin, "
+                       "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state, "
+                       "parent, target, request, request_digest, operation, decision_digest, model, "
+                       "prompt_sha256, detail, applied_operations")
+            values = [job_id, project["id"], project["account"], project["program"], project["cut_revision"],
+                      project["style_pin"], snapshot.guidance_digest, snapshot.instructions_digest,
+                      guidance_text, parent_job["cut_manifest"], now + self.queue_seconds, revision,
+                      operation["target"], text.strip(), request_digest,
+                      json.dumps(operation, sort_keys=True), decision.digest, model, prompt_sha256,
+                      json.dumps(parent_detail, sort_keys=True),
+                      json.dumps(applied_operations, sort_keys=True)]
+            placeholders = ["?"] * 11 + ["'queued'"] + ["?"] * (len(values) - 11)
+            if self._has_phase(connection):
+                columns += ", phase"
+                values.append("stills")
+                placeholders.append("?")
+            if self._has_visuals(connection):
+                columns += ", visual_recipe"
+                values.append(parent_job["visual_recipe"])
+                placeholders.append("?")
             connection.execute(
-                "INSERT INTO edit_jobs (id, project_id, account, program, cut_revision, style_pin, "
-                "guidance_digest, instructions_digest, guidance, cut_manifest, queued_until, state, "
-                "parent, target, request, request_digest, operation, decision_digest, model, "
-                "prompt_sha256, detail, applied_operations) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (job_id, project["id"], project["account"], project["program"], project["cut_revision"],
-                 project["style_pin"], snapshot.guidance_digest, snapshot.instructions_digest,
-                 guidance_text, parent_job["cut_manifest"], now + self.queue_seconds, revision,
-                 operation["target"], text.strip(), request_digest,
-                 json.dumps(operation, sort_keys=True), decision.digest, model, prompt_sha256,
-                 json.dumps(parent_detail, sort_keys=True),
-                 json.dumps(applied_operations, sort_keys=True)))
+                f"INSERT INTO edit_jobs ({columns}) "
+                f"VALUES ({', '.join(placeholders)})", values)
             connection.execute(
                 "INSERT INTO edit_revision_turns (id, project_id, account, parent, request, kind, "
                 "message, model, decision_digest, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1332,8 +1421,12 @@ class SqliteEdits:
             if project is None:
                 raise EditError("not_found")
             self.cuts._expire(connection, now, project_id=project["id"])
+            columns = ("id, state, error, expires, attempt, queued_until, "
+                       "cut_revision, style_pin, parent")
+            if self._has_phase(connection):
+                columns += ", phase, stills_artifact"
             latest = connection.execute(
-                "SELECT state, error, expires, attempt, queued_until FROM edit_jobs "
+                f"SELECT {columns} FROM edit_jobs "
                 "WHERE project_id = ? ORDER BY rowid DESC LIMIT 1",
                 (project["id"],)).fetchone()
             job = dict(latest) if latest else None
@@ -1364,6 +1457,33 @@ class SqliteEdits:
             return (manifest, job, project["stage"], can_start, can_revise,
                     project["cut_revision"], project["style_pin"], turns, approval, blocker,
                     bool(cut_busy))
+
+    def history(self, scope, *, before=None):
+        with self.db.transaction() as connection:
+            project = self._live(connection, *scope)
+            if project is None:
+                raise EditError("not_found")
+            return _draft_history(connection, "edit_revisions", scope[2], project["edit_revision"], before)
+
+    def editor_timeline(self, scope, revision):
+        with self.db.transaction() as connection:
+            if self._live(connection, *scope) is None:
+                raise EditError("not_found")
+            row = connection.execute(
+                "SELECT edit.editor_timeline, json_extract(cut.manifest, '$.timeline') AS cut_spans "
+                "FROM edit_revisions AS edit LEFT JOIN cut_revisions AS cut "
+                "ON cut.project_id = edit.project_id AND cut.id = edit.cut_revision "
+                "WHERE edit.project_id = ? AND edit.id = ?",
+                (scope[2], revision)).fetchone()
+            if row is None:
+                raise EditError("not_found")
+            if not row["editor_timeline"]:
+                return None
+            timeline = json.loads(row["editor_timeline"])
+            if row["cut_spans"]:
+                spans = json.loads(row["cut_spans"])
+                timeline["segments"] = [round(end - start, 3) for start, end in spans]
+            return timeline
 
     def revision(self, scope, revision):
         with self.db.transaction() as connection:
@@ -1403,8 +1523,11 @@ class SqliteEdits:
         with self.db.transaction() as connection:
             now = self.clock()
             self._expire(connection, now)
+            queued = ("state = 'queued' AND phase != 'await_stills'" if self._has_phase(connection)
+                      else "state = 'queued'")
             row = connection.execute(
-                "SELECT * FROM edit_jobs WHERE state = 'queued' OR (state = 'running' AND expires <= ?) "
+                f"SELECT * FROM edit_jobs WHERE ({queued}) "
+                "OR (state = 'running' AND expires <= ?) "
                 "ORDER BY rowid LIMIT 1", (now,)).fetchone()
             if row is None:
                 return None
@@ -1454,7 +1577,86 @@ class SqliteEdits:
                  STAGE_STYLING, job["project_id"]))
             return True
 
-    def publish(self, job, manifest):
+    def mark_stills_ready(self, job, artifact, visual_recipe=None):
+        """Park a claimed stills-phase job for the creator's approval.
+
+        The attempt counter resets: the render phase is a fresh claim with its
+        own retry budget, and the approval window gets a full queue window.
+        """
+        with self.db.transaction() as connection:
+            if self._current(connection, job) is None:
+                return False
+            now = self.clock()
+            recipe_column = ", visual_recipe = ?" if self._has_visuals(connection) else ""
+            recipe_value = (json.dumps(visual_recipe, sort_keys=True),) if recipe_column else ()
+            cursor = connection.execute(
+                "UPDATE edit_jobs SET state = 'queued', phase = 'await_stills', lease = NULL, "
+                f"expires = NULL, attempt = 0, queued_until = ?, stills_artifact = ?{recipe_column} "
+                "WHERE id = ? AND lease = ? AND state = 'running'",
+                (now + self.queue_seconds, json.dumps(artifact, sort_keys=True),
+                 *recipe_value, job["id"], job["lease"]))
+            return cursor.rowcount == 1
+
+    def _awaiting_stills(self, connection, scope):
+        project = self._live(connection, *scope)
+        if project is None:
+            raise EditError("not_found")
+        now = self.clock()
+        self._expire(connection, now, project_id=project["id"])
+        project = self._live(connection, *scope)
+        job = connection.execute(
+            "SELECT * FROM edit_jobs WHERE project_id = ? AND phase = 'await_stills' AND state = 'queued' "
+            "ORDER BY rowid DESC LIMIT 1", (project["id"],)).fetchone()
+        return project, job
+
+    def _fail_awaiting(self, connection, job, error):
+        connection.execute(
+            "UPDATE edit_jobs SET state = 'failed', error = ?, lease = NULL, expires = NULL WHERE id = ?",
+            (error, job["id"]))
+        connection.execute(
+            "UPDATE projects SET stage = CASE WHEN ? IS NOT NULL THEN ? ELSE ? END "
+            "WHERE id = ? AND stage = ? AND NOT EXISTS "
+            "(SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running'))",
+            (job["parent"], STAGE_EDIT_REVIEW, STAGE_CUT_REVIEW, job["project_id"],
+             STAGE_STYLING, job["project_id"]))
+
+    def approve_stills(self, scope, cut_revision):
+        with self.db.transaction() as connection:
+            project, job = self._awaiting_stills(connection, scope)
+            if job is None:
+                raise EditError("stills_not_ready")
+            if job["cut_revision"] != project["cut_revision"] or job["style_pin"] != project["style_pin"]:
+                self._fail_awaiting(connection, job, "stale_revision")
+                raise EditError("stale_revision")
+            now = self.clock()
+            connection.execute(
+                "UPDATE edit_jobs SET phase = 'render', queued_until = ?, error = NULL WHERE id = ?",
+                (now + self.queue_seconds, job["id"]))
+            return job["id"]
+
+    def reject_stills(self, scope, cut_revision):
+        with self.db.transaction() as connection:
+            project, job = self._awaiting_stills(connection, scope)
+            if job is None:
+                raise EditError("stills_not_ready")
+            if job["cut_revision"] != project["cut_revision"] or job["style_pin"] != project["style_pin"]:
+                self._fail_awaiting(connection, job, "stale_revision")
+                raise EditError("stale_revision")
+            self._fail_awaiting(connection, job, "stills_rejected")
+            return job["id"]
+
+    def stills_job(self, scope):
+        """The latest job that produced stills (awaiting approval or rendering), or None."""
+        with self.db.transaction() as connection:
+            project = self._live(connection, *scope)
+            if project is None:
+                return None
+            row = connection.execute(
+                "SELECT * FROM edit_jobs WHERE project_id = ? AND stills_artifact IS NOT NULL "
+                "ORDER BY rowid DESC LIMIT 1", (project["id"],)).fetchone()
+            return dict(row) if row else None
+
+    def publish(self, job, manifest, editor_timeline=None):
         encoded = json.dumps(manifest, allow_nan=False)
         try:
             with self.db.transaction() as connection:
@@ -1472,12 +1674,21 @@ class SqliteEdits:
                      job["decision_digest"], job["model"], job["prompt_sha256"],
                      json.dumps(detail, sort_keys=True) if detail is not None else None,
                      job["applied_operations"], job["request"]))
+                if editor_timeline is not None:
+                    connection.execute(
+                        "UPDATE edit_revisions SET editor_timeline = ? WHERE id = ?",
+                        (json.dumps(editor_timeline, allow_nan=False), revision))
                 connection.execute(
                     "UPDATE projects SET edit_revision = ?, stage = ? WHERE id = ?",
                     (revision, STAGE_EDIT_REVIEW, project["id"]))
                 connection.execute(
                     "UPDATE edit_jobs SET state = 'completed', lease = NULL, expires = NULL WHERE id = ?",
                     (job["id"],))
+                if job.get("taste_snapshot"):
+                    rules = json.loads(job["taste_snapshot"])["rules"]
+                    connection.executemany(
+                        "UPDATE taste_preferences SET applied = applied + 1 WHERE id = ? AND value = ?",
+                        [(rule["id"], rule["value"]) for rule in rules])
                 if job["expires"] <= self.clock():
                     raise _EditLeaseExpired()
         except _EditLeaseExpired:
@@ -1490,7 +1701,7 @@ class _LearningLeaseExpired(Exception):
 
 
 class SqliteLearning:
-    """Approval-bound durable generations. No preference or allowance writes exist here."""
+    """Approval-bound learning generations and explicit preference persistence."""
     def __init__(self, edits, catalog, *, clock=time, lease_seconds=60, max_attempts=2,
                  queue_seconds=3600):
         if not 0 < lease_seconds <= 60 or not 1 <= max_attempts <= 3 or not 0 < queue_seconds <= 3600:
@@ -1577,10 +1788,18 @@ class SqliteLearning:
         ancestry.reverse()
         root, initial, first_job = ancestry[0]
         pin = json.loads(first_job["style_pin"])
-        if (pin["style_id"] != style["style_id"] or pin["version"] != style["version"]
-                or first_job["guidance_digest"] != style["guidance_digest"]
-                or canonical({"style_id": pin["style_id"], "version": pin["version"],
-                              "guidance": json.loads(first_job["guidance"])}) != style["guidance_digest"]):
+        if pin["style_id"] != style["style_id"] or pin["version"] != style["version"]:
+            raise LearningError("invalid_evidence")
+        expected_guidance = json.loads(style["guidance"])
+        if first_job.get("taste_snapshot"):
+            from ..taste import apply
+            taste = json.loads(first_job["taste_snapshot"])
+            if taste["base_digest"] != style["guidance_digest"]:
+                raise LearningError("invalid_evidence")
+            expected_guidance, _ = apply(expected_guidance, taste["rules"])
+        expected = snapshot_style(_Pin(pin["style_id"], pin["version"], pin.get("instructions")),
+                                  expected_guidance)
+        if first_job["guidance_digest"] != expected.guidance_digest:
             raise LearningError("invalid_evidence")
         baseline = detail_from_manifest(initial, json.loads(first_job["guidance"]))
         changes, applied = [], []
@@ -1616,7 +1835,7 @@ class SqliteLearning:
                     "manifest_digests": {row["id"]: canonical(manifest) for row, manifest, _ in ancestry},
                     "instructions_excluded": bool(pin.get("instructions")),
                     "style": {"id": style["style_id"], "name": style["name"], "base_version": style["version"],
-                              "guidance_digest": style["guidance_digest"]}}
+                              "guidance_digest": expected.guidance_digest}}
         return validate_evidence(evidence)
 
     def enqueue(self, scope, revision, *, retry_id=None):
@@ -1701,6 +1920,8 @@ class SqliteLearning:
                 code = "catalog_unavailable" if getattr(error, "code", None) == "catalog_unavailable" else "invalid_result"
                 connection.execute("UPDATE learning_jobs SET state = 'failed', error = ? WHERE id = ?", (code, row["id"]))
                 row = connection.execute("SELECT * FROM learning_jobs WHERE id = ?", (row["id"],)).fetchone()
+        saved = bool(result and connection.execute(
+            "SELECT 1 FROM taste_preferences WHERE proposal_id = ? LIMIT 1", (proposal["id"],)).fetchone())
         return {"analysis_id": row["id"], "proposal_id": proposal["id"] if result else None,
                 "generation": row["generation"], "revision": row["revision"], "cut_revision": row["cut_revision"],
                 "approval_id": row["approval_id"], "state": row["state"], "error": row["error"],
@@ -1711,7 +1932,7 @@ class SqliteLearning:
                 "conflict": conflict, "result": result,
                 "can_retry": eligible and row["state"] not in ("queued", "running", "superseded"),
                 "reviewable": bool(result and result["candidates"] and not conflict and style and style["name"]),
-                "saved": False}
+                "saved": saved}
 
     @staticmethod
     def _request(row):
@@ -1885,6 +2106,51 @@ class SqliteLearning:
         if current_version != style["current_version"] or row["base_version"] != current_version:
             raise LearningError("style_conflict")
         return result
+
+    def preferences(self, scope):
+        from ..learning import LearningError
+        with self.db.transaction() as connection:
+            if self.edits._live(connection, *scope) is None:
+                raise LearningError("not_found")
+            rows = connection.execute(
+                "SELECT t.id, t.scope, t.setting, t.value, t.applied, s.name AS style_name "
+                "FROM taste_preferences t LEFT JOIN named_styles s ON t.scope = 'style' "
+                "AND t.account = s.account AND t.program = s.program AND t.context = s.style_id "
+                "WHERE t.account = ? AND t.program = ? AND (t.scope != 'project' OR t.context = ?) "
+                "ORDER BY t.scope, t.setting, t.context", scope)
+            return {"preferences": [{**dict(row), "value": json.loads(row["value"])} for row in rows]}
+
+    def save_preferences(self, scope, proposal_id, base_version, preference_scope, settings):
+        from ..learning import LearningError
+        with self.db.transaction() as connection:
+            result = self.require_proposal(connection, scope, proposal_id, current_version=base_version)
+            candidates = {item["setting"]: item["value"] for item in result["candidates"]}
+            if any(field not in candidates for field in settings):
+                raise LearningError("proposal_invalid")
+            context = {"account": "", "style": result["binding"]["style_id"], "project": scope[2]}[preference_scope]
+            connection.executemany(
+                "INSERT INTO taste_preferences (id, account, program, scope, context, project_id, "
+                "setting, value, proposal_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (account, program, scope, context, setting) DO UPDATE SET "
+                "id = CASE WHEN taste_preferences.value = excluded.value THEN taste_preferences.id ELSE excluded.id END, "
+                "value = excluded.value, proposal_id = excluded.proposal_id, "
+                "applied = CASE WHEN taste_preferences.value = excluded.value THEN taste_preferences.applied ELSE 0 END",
+                [(secrets.token_hex(16), *scope[:2], preference_scope, context,
+                  scope[2] if preference_scope == "project" else None,
+                  field, json.dumps(candidates[field], allow_nan=False), proposal_id) for field in settings])
+        return self.preferences(scope)
+
+    def forget_preference(self, scope, preference_id):
+        from ..learning import LearningError
+        with self.db.transaction() as connection:
+            if self.edits._live(connection, *scope) is None:
+                raise LearningError("not_found")
+            cursor = connection.execute(
+                "DELETE FROM taste_preferences WHERE id = ? AND account = ? AND program = ? "
+                "AND (scope != 'project' OR context = ?)", (preference_id, *scope))
+            if cursor.rowcount != 1:
+                raise LearningError("not_found")
+        return self.preferences(scope)
 
     def proposal_valid(self, scope, proposal_id, *, current_version, connection):
         from ..learning import LearningError

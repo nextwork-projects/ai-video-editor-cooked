@@ -17,6 +17,7 @@ import re
 import secrets
 import tempfile
 from dataclasses import asdict, dataclass, is_dataclass
+from math import isfinite
 from pathlib import Path
 
 from .uploads import CHUNK_BYTES, MAX_BYTES, edit_objects
@@ -85,12 +86,18 @@ MESSAGES = {
     "style_foreign": "Select a named style saved by your own account before styling.",
     "style_unavailable": "The saved style catalog is unavailable. Reload saved styles and select the named style again.",
     "playback_expired": "This playback link expired. Refresh the preview to continue.",
+    "overlay_bounds": "Choose a width and vertical position within the overlay guides.",
+    "overlay_time": "Keep the overlay within the video and give it at least 1.2 seconds.",
+    "overlay_overlap": "Choose a time that does not overlap another editable overlay.",
+    "stills_rejected": "The stills were rejected. Start styling again to review new stills.",
+    "stills_not_ready": "No stills are waiting for approval.",
     "queue_expired": "No worker picked up this styling request in time. Submit it again.",
     "lease_expired": "The styling attempt expired and is being retried.",
     "processing_failed": "The styled preview could not be rendered or verified. No new preview was published.",
     "attempts_exhausted": "Styling did not finish. Try again.",
     "needs_clarification": "The interpreter needs one more detail before it can change the preview.",
     "unsupported_revision": "That change is not available for this preview.",
+    "visual_prep_unavailable": "Model-assisted visual selection is unavailable. Start styling with local visuals.",
     "revision_egress_not_consented": "Your request was not sent anywhere: interpretation needs your consent.",
     "interpretation_unavailable": "Request interpretation is not configured here. Nothing was changed.",
     "provider_decision_invalid": "The interpretation could not be validated. Nothing was changed.",
@@ -292,40 +299,164 @@ def guidance_for_operations(guidance, operations):
     return out
 
 
+_GUIDANCE_DICT_BLOCKS = frozenset((
+    "face", "graphics", "motion", "pace", "zoom", "camera", "grade", "layout", "sound", "look", "hook"))
+_GUIDANCE_ALLOWED = frozenset((
+    "captions", "pacing", "face", "graphics", "motion", "pace", "zoom", "camera", "grade", "layout",
+    "sound", "look", "transitions", "hook", "format", "aspect", "videos", "style", "card_kinds", "taste"))
+_CAPTION_SIX = ("present", "y_pct", "size_pct", "words_per_caption", "lines", "case")
+
+
+def _guidance_value(value, depth=0):
+    if depth > 12:
+        raise EditError("style_unavailable")
+    if value is None or type(value) is bool:
+        return value
+    if type(value) is int:
+        return value
+    if type(value) is float:
+        if not isfinite(value):
+            raise EditError("style_unavailable")
+        return value
+    if type(value) is str:
+        if len(value) > 500:
+            raise EditError("style_unavailable")
+        return value
+    if type(value) in (list, tuple):
+        if len(value) > 1000:
+            raise EditError("style_unavailable")
+        return [_guidance_value(item, depth + 1) for item in value]
+    if type(value) is dict:
+        out = {}
+        for key, item in value.items():
+            if type(key) is not str:
+                raise EditError("style_unavailable")
+            out[key] = _guidance_value(item, depth + 1)
+        return out
+    raise EditError("style_unavailable")
+
+
+def _guidance_block(key, value):
+    if is_dataclass(value) and not isinstance(value, type):
+        value = asdict(value)
+    if key in _GUIDANCE_DICT_BLOCKS:
+        if type(value) is not dict:
+            raise EditError("style_unavailable")
+        return _guidance_value(value)
+    if key in ("transitions", "card_kinds"):
+        if type(value) not in (list, tuple):
+            raise EditError("style_unavailable")
+        return _guidance_value(list(value))
+    if key in ("aspect", "format"):
+        if type(value) is not str or len(value) > 500:
+            raise EditError("style_unavailable")
+        return value
+    if key == "taste":
+        if (type(value) is not dict or set(value) - {"visuals.zooms", "music", "sound"}
+                or any((type(item) is not int or item != 0) if field == "visuals.zooms"
+                       else item not in ("on", "off") for field, item in value.items())):
+            raise EditError("style_unavailable")
+        return dict(value)
+    if key == "videos":
+        if type(value) is not int or value < 0:
+            raise EditError("style_unavailable")
+        return value
+    raise EditError("style_unavailable")
+
+
+def _clean_captions(captions, base=None):
+    """Return cleaned rich captions, or None when an empty block must be omitted."""
+    if is_dataclass(captions) and not isinstance(captions, type):
+        captions = asdict(captions)
+    if type(captions) is not dict:
+        raise EditError("style_unavailable")
+    if captions == {}:
+        return None
+    if any(type(key) is not str for key in captions):
+        raise EditError("style_unavailable")
+    if type(captions.get("present")) is not bool:
+        raise EditError("style_unavailable")
+    if captions["present"] is False:
+        if any(captions.get(key) is not None for key in _CAPTION_SIX[1:]):
+            raise EditError("style_unavailable")
+        return {"present": False}
+    six = {key: captions[key] for key in _CAPTION_SIX if key in captions and captions[key] is not None}
+    if set(six) != set(_CAPTION_SIX):
+        raise EditError("style_unavailable")
+    if (not _number(six.get("y_pct"), 0, 100) or not _number(six.get("size_pct"), 0, 100)
+            or six["size_pct"] == 0 or type(six.get("words_per_caption")) is not int
+            or six["words_per_caption"] < 1 or type(six.get("lines")) is not int
+            or six["lines"] < 1 or six.get("case") not in ("upper", "lower", "sentence")):
+        raise EditError("style_unavailable")
+    out = {}
+    if isinstance(base, dict):
+        out.update(base)
+    for key, item in captions.items():
+        if key not in _CAPTION_SIX:
+            out[key] = _guidance_value(item, 1)
+    out.update(six)
+    return out
+
+
+def _clean_pacing(pacing):
+    if is_dataclass(pacing) and not isinstance(pacing, type):
+        pacing = asdict(pacing)
+    if (type(pacing) is not dict or set(pacing) != {"cuts_per_min"}
+            or not _number(pacing["cuts_per_min"], 0, 10 ** 9)):
+        raise EditError("style_unavailable")
+    return {"cuts_per_min": pacing["cuts_per_min"]}
+
+
+def _guidance_style_blocks(style):
+    if is_dataclass(style) and not isinstance(style, type):
+        style = asdict(style)
+    if type(style) is not dict:
+        raise EditError("style_unavailable")
+    out = {}
+    for key, value in style.items():
+        if type(key) is not str or key not in _GUIDANCE_ALLOWED or key == "style":
+            raise EditError("style_unavailable")
+        if key == "captions":
+            if value is None:
+                continue
+            clean = _clean_captions(value)
+            if clean is not None:
+                out["captions"] = clean
+        elif key == "pacing":
+            if value is None:
+                continue
+            out["pacing"] = _clean_pacing(value)
+        else:
+            out[key] = _guidance_block(key, value)
+    return out
+
+
 def guidance_dict(value):
     """Canonical, content-addressed style guidance from a DraftGuidance or an equivalent mapping."""
     if is_dataclass(value) and not isinstance(value, type):
         value = asdict(value)
-    if type(value) is not dict or set(value) - {"captions", "pacing"}:
+    if type(value) is not dict or set(value) - _GUIDANCE_ALLOWED:
         raise EditError("style_unavailable")
-    captions, pacing = value.get("captions"), value.get("pacing")
     out = {}
-    if captions is not None:
-        if is_dataclass(captions) and not isinstance(captions, type):
-            captions = asdict(captions)
-        if type(captions) is not dict or set(captions) - {
-                "present", "y_pct", "size_pct", "words_per_caption", "lines", "case"}:
-            raise EditError("style_unavailable")
-        if type(captions.get("present")) is not bool:
-            raise EditError("style_unavailable")
-        allowed = {"present", "y_pct", "size_pct", "words_per_caption", "lines", "case"}
-        clean = {key: item for key, item in captions.items() if key in allowed and item is not None}
-        if clean.get("present"):
-            if (not _number(clean.get("y_pct"), 0, 100) or not _number(clean.get("size_pct"), 0, 100)
-                    or clean["size_pct"] == 0 or type(clean.get("words_per_caption")) is not int
-                    or clean["words_per_caption"] < 1 or type(clean.get("lines")) is not int
-                    or clean["lines"] < 1 or clean.get("case") not in ("upper", "lower", "sentence")):
-                raise EditError("style_unavailable")
-        elif len(clean) != 1:
-            raise EditError("style_unavailable")
-        out["captions"] = clean
-    if pacing is not None:
-        if is_dataclass(pacing) and not isinstance(pacing, type):
-            pacing = asdict(pacing)
-        if (type(pacing) is not dict or set(pacing) != {"cuts_per_min"}
-                or not _number(pacing["cuts_per_min"], 0, 10 ** 9)):
-            raise EditError("style_unavailable")
-        out["pacing"] = pacing
+    if "style" in value and value.get("style") is not None:
+        out.update(_guidance_style_blocks(value["style"]))
+    for key, item in value.items():
+        if key == "style":
+            continue
+        if key == "captions":
+            if item is None:
+                continue
+            clean = _clean_captions(item, base=out.get("captions"))
+            if clean is None:
+                out.pop("captions", None)
+            else:
+                out["captions"] = clean
+        elif key == "pacing":
+            if item is None:
+                continue
+            out["pacing"] = _clean_pacing(item)
+        else:
+            out[key] = _guidance_block(key, item)
     return out
 
 
@@ -531,13 +662,21 @@ class Edits:
         project = self.projects.open(principal, project_id)
         return project.account, project.program, project.id
 
-    def request(self, principal, project_id, revision):
+    def request(self, principal, project_id, revision, visual_consent=False, visual_endpoint=None):
         scope = self._scope(principal, project_id)
         if not self.admission.evaluate(principal).allowed:
             raise EditError("edit_not_allowed")
         if not isinstance(revision, str) or not ID.fullmatch(revision):
             raise EditError("stale_revision")
-        return self.store.request(scope, revision, self._styles.resolve, self._cut_media)
+        provider = self._visual_prep_endpoint() if visual_consent is True else None
+        if visual_consent is True and (not provider or (visual_endpoint is not None and visual_endpoint != provider)):
+            raise EditError("visual_prep_unavailable")
+        return self.store.request(scope, revision, self._styles.resolve, self._cut_media, provider)
+
+    @staticmethod
+    def _visual_prep_endpoint():
+        from .visual_prep import configured_endpoint
+        return configured_endpoint(os.environ)
 
     def revise(self, principal, project_id, revision, text, consent=False):
         """Interpret one consented casual request, then queue it against the visible preview.
@@ -595,10 +734,26 @@ class Edits:
                 stale_reason = "style"
             elif manifest["cut_revision"] != current_cut or blocker == "stale_revision":
                 stale_reason = "cut"
+        phase = (job or {}).get("phase") or "render"
+        stills = None
+        can_approve_stills = False
+        if job and job.get("stills_artifact") and job.get("id"):
+            current = (job.get("cut_revision") == current_cut
+                       and job.get("style_pin") == current_style_pin)
+            stills = {"job_id": job["id"], "current": bool(current),
+                      "sheet_grant": self._playback_grant(scope, job["id"])}
+            can_approve_stills = (phase == "await_stills" and job.get("state") == "queued"
+                                  and current and not cut_busy)
+        visual_endpoint = self._visual_prep_endpoint()
         return {
             "stage": stage,
+            "cut_revision": current_cut,
             "can_start": can_start,
+            "visual_prep_available": visual_endpoint is not None,
+            "visual_endpoint": visual_endpoint,
             "can_revise": can_revise,
+            "can_approve_stills": can_approve_stills,
+            "stills": stills,
             "can_approve": manifest is not None and blocker is None and approval is None,
             "approval_usable": approval is not None and blocker is None,
             "approval_blocker": blocker,
@@ -609,7 +764,8 @@ class Edits:
             "interpreter": {"available": self._interpreter is not None,
                             "name": self._interpreter.name if self._interpreter is not None else None},
             "conversation": turns,
-            "state": job["state"] if job else "idle",
+            "state": ("stills_ready" if phase == "await_stills" and job["state"] == "queued"
+                      else job["state"]) if job else "idle",
             "error": MESSAGES.get(job["error"]) if job and job["state"] == "failed" and job["error"] in MESSAGES else None,
             "review": None if manifest is None else {
                 "id": manifest["id"],
@@ -646,6 +802,92 @@ class Edits:
     def approve(self, principal, project_id, revision):
         return self.store.approve(self._scope(principal, project_id), self._exact_revision(revision))
 
+    def approve_stills(self, principal, project_id, cut_revision):
+        return self.store.approve_stills(self._scope(principal, project_id),
+                                         self._exact_revision(cut_revision))
+
+    def reject_stills(self, principal, project_id, cut_revision):
+        return self.store.reject_stills(self._scope(principal, project_id),
+                                        self._exact_revision(cut_revision))
+
+    def _store_object(self, source_path):
+        key, digest, size = secrets.token_hex(32), hashlib.sha256(), 0
+        try:
+            with self.videos.create(key) as target, Path(source_path).open("rb") as source:
+                while chunk := source.read(CHUNK_BYTES):
+                    size += len(chunk)
+                    if size > MAX_BYTES:
+                        raise EditError("processing_failed")
+                    digest.update(chunk)
+                    target.write(chunk)
+                target.flush()
+                os.fsync(target.fileno())
+            self.videos.finalize(key)
+            directory = os.open(self.videos.finalized_path(key).parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except BaseException:
+            self.videos.remove(key)
+            raise
+        return {"key": key, "sha256": digest.hexdigest(), "bytes": size}
+
+    def store_stills(self, job, archive_path, sheet_path, visual_recipe=None):
+        """Park a stills-phase job: archive the plan workspace, keep the job lease fence."""
+        if not self.store.work_input(job):
+            return False
+        stored, keys = {}, []
+        try:
+            for label, source_path in (("archive", archive_path), ("sheet", sheet_path)):
+                entry = self._store_object(source_path)
+                keys.append(entry["key"])
+                stored[label] = entry
+            if not self.store.mark_stills_ready(job, stored, visual_recipe):
+                for key in keys:
+                    self.videos.remove(key)
+                return False
+            return True
+        except Exception:
+            for key in keys:
+                self.videos.remove(key)
+            raise
+
+    def _stills_artifact(self, scope, job_id):
+        job = self.store.stills_job(scope)
+        if job is None or job["id"] != job_id or not job.get("stills_artifact"):
+            raise EditError("not_found")
+        try:
+            return json.loads(job["stills_artifact"])
+        except (TypeError, ValueError):
+            raise EditError("not_found") from None
+
+    def stills_sheet(self, principal, project_id, job_id, grant):
+        scope = self._scope(principal, project_id)
+        match = re.fullmatch(r"([0-9]{1,14})\.([a-f0-9]{64})", grant or "")
+        if (not match or not hmac.compare_digest(match[2], self._signature(scope, job_id, int(match[1])))):
+            raise EditError("not_found")
+        if int(match[1]) <= self.store.clock():
+            raise EditError("playback_expired")
+        artifact = self._stills_artifact(scope, job_id)["sheet"]
+        try:
+            stream = self.videos.finalized_path(artifact["key"]).open("rb")
+        except OSError:
+            raise EditError("not_found") from None
+        if os.fstat(stream.fileno()).st_size != artifact["bytes"]:
+            stream.close()
+            raise EditError("not_found")
+        return stream, artifact["bytes"]
+
+    def stills_archive_path(self, job):
+        """Finalized plan-archive path for a stills-approved job (worker-internal)."""
+        scope = (job["account"], job["program"], job["project_id"])
+        artifact = self._stills_artifact(scope, job["id"])["archive"]
+        path = self.videos.finalized_path(artifact["key"])
+        if not path.is_file() or path.stat().st_size != artifact["bytes"]:
+            raise EditError("not_found")
+        return path
+
     def _prerequisite(self, principal, project_id, revision, action):
         approval = self.store.prerequisite(self._scope(principal, project_id), self._exact_revision(revision))
         return {"eligible": True, "prerequisite_only": True, "dispatched": False,
@@ -665,6 +907,80 @@ class Edits:
     def _playback_grant(self, scope, revision):
         expires = int(self.store.clock()) + PLAYBACK_SECONDS
         return f"{expires}.{self._signature(scope, revision, expires)}"
+
+    def history(self, principal, project_id, *, before=None):
+        scope = self._scope(principal, project_id)
+        return {"drafts": [{**row, "playback": self._playback_grant(scope, row["id"])}
+                           for row in self.store.history(scope, before=before)]}
+
+    def timeline(self, principal, project_id, revision):
+        from .editor_timeline import MIN_OVERLAY_SECONDS
+        scope = self._scope(principal, project_id)
+        if not isinstance(revision, str) or not ID.fullmatch(revision):
+            raise EditError("not_found")
+        timeline = self.store.editor_timeline(scope, revision)
+        if timeline:
+            timeline = {**timeline, "duration": round(timeline["duration"], 3),
+                        "minimum_overlay_seconds": MIN_OVERLAY_SECONDS}
+        return {"timeline": timeline}
+
+    def overlay(self, principal, project_id, revision, index, width, top, *, timing=None):
+        item = {"index": index, "width": width, "top": top}
+        if timing is not None:
+            item.update(start=timing[0], end=timing[1])
+        return self.overlays(principal, project_id, revision, [item], single=True)
+
+    def overlays(self, principal, project_id, revision, items, *, single=False):
+        from types import SimpleNamespace
+        from .editor_timeline import overlay_change, valid_overlay_timing
+        scope = self._scope(principal, project_id)
+        if not self.admission.evaluate(principal).allowed:
+            raise EditError("edit_not_allowed")
+        if not isinstance(revision, str) or not ID.fullmatch(revision):
+            raise EditError("stale_revision")
+        fields = {"index", "width", "top"}
+        if (not isinstance(items, list) or not 1 <= len(items) <= 50 or
+                any(type(item) is not dict or set(item) not in (fields, fields | {"start", "end"}) or
+                    type(item["index"]) is not int for item in items) or
+                len({item["index"] for item in items}) != len(items)):
+            raise EditError("overlay_bounds")
+        context = self.store.revise_context(scope, revision)
+        timeline = self.store.editor_timeline(scope, revision)
+        entries = {card["index"]: card for card in timeline["lanes"]["cards"] if card["box"]} if timeline else {}
+        changes = []
+        for item in sorted(items, key=lambda item: item["index"]):
+            card = entries.get(item["index"], {})
+            change = overlay_change(card, item["width"], item["top"])
+            if change is None:
+                raise EditError("overlay_bounds")
+            same_box = all(abs(a - b) < 0.002 for a, b in zip(card["box"], change["box"]))
+            if same_box:
+                change["box"] = card["box"]
+            if "start" in item and (item["start"], item["end"]) != (card["start"], card["end"]):
+                start, end = item["start"], item["end"]
+                if not valid_overlay_timing(start, end) or end > round(timeline["duration"], 3):
+                    raise EditError("overlay_time")
+                start, end = round(start, 3), round(end, 3)
+                if not valid_overlay_timing(start, end):
+                    raise EditError("overlay_time")
+                if (start, end) != (card["start"], card["end"]):
+                    change.update(start=start, end=end)
+                    entries[card["index"]] = {**card, "start": start, "end": end}
+            if not same_box or "start" in change:
+                changes.append(change)
+        if not changes:
+            raise EditError("no_change")
+        for change in changes:
+            if "start" in change and any(
+                    other["index"] != change["index"] and other["start"] < change["end"]
+                    and change["start"] < other["end"] for other in entries.values()):
+                raise EditError("overlay_overlap")
+        guidance = changes[0] if single else {"items": changes}
+        operation = {"target": "visuals", "action": "overlay_layout",
+                     "detail": context["detail"], "guidance": guidance}
+        decision = SimpleNamespace(digest=canonical(guidance))
+        return self.store.revise(scope, revision, "Adjust overlay", decision, operation,
+                                 "local-overlay-v1", canonical("overlay-v1"))
 
     def playback_manifest(self, principal, project_id, revision, grant):
         scope = self._scope(principal, project_id)
@@ -689,11 +1005,17 @@ class Edits:
             raise EditError("not_found")
         return stream, manifest["artifact"]["bytes"]
 
-    def publish(self, job, data, video):
+    def publish(self, job, data, video, *, plan_path=None):
         """Stream a complete, validated artifact into the private edit root, then publish atomically."""
         if not self.store.work_input(job):
             return False
         try:
+            editor_timeline = None
+            if plan_path is not None:
+                from .editor_timeline import timeline_from_plan
+                if data["plan_sha256"] != file_digest(plan_path):
+                    raise EditError("processing_failed")
+                editor_timeline = timeline_from_plan(json.loads(Path(plan_path).read_text()))
             validate_manifest(job, data)
             cut_path = self._cut_media((job["account"], job["program"], job["project_id"]),
                                        job["cut_revision"])
@@ -727,7 +1049,11 @@ class Edits:
             self.videos.remove(key)
             raise
         manifest = {**data, "id": revision, "artifact": {**data["artifact"], "key": key}}
-        if not self.store.publish(job, manifest):
+        try:
+            if not self.store.publish(job, manifest, editor_timeline):
+                self.videos.remove(key)
+                return False
+        except Exception:
             self.videos.remove(key)
-            return False
+            raise
         return True

@@ -1,156 +1,258 @@
-<a class="back-link" href="/work">Saved work</a>
-
-<header class="page-head">
-  <div>
-    <h1 id="project-title">Project</h1>
-    <p class="lede" id="project-summary">Loading this project…</p>
+<header class="workspace-header">
+  <a class="workspace-brand" href="/work" aria-label="kembar home" data-i18n-label="brand.home">
+    <img src="/brand/mark.svg" alt="" width="28" height="28">
+  </a>
+  <a class="workspace-back" href="/work" data-i18n="nav.work">Saved work</a>
+  <h1 id="project-title" data-i18n="proj.title">Project</h1>
+  <button type="button" id="theme-toggle" class="workspace-theme" data-i18n="workspace.theme">Theme</button>
+  <nav class="workspace-modes" aria-label="Editing stage" data-i18n-label="workspace.stage">
+    <button type="button" data-workspace-mode="setup" aria-controls="workspace-setup" aria-pressed="false" data-i18n="workspace.setup">Setup</button>
+    <button type="button" data-workspace-mode="cut" aria-controls="workspace-cut" aria-pressed="false" data-i18n="workspace.cut">Cut</button>
+    <button type="button" data-workspace-mode="edit" aria-controls="workspace-edit" aria-pressed="false" data-i18n="workspace.edit">Edit</button>
+  </nav>
+  <div class="workspace-tools" id="workspace-tools" hidden role="group" aria-label="Project tools" data-i18n-label="workspace.tools">
+    <button type="button" data-workspace-tool="properties" aria-controls="workspace-context" aria-expanded="false" data-i18n="proj.studio.properties">Properties</button>
+    <button type="button" data-workspace-tool="notes" aria-controls="workspace-context" aria-expanded="false" data-i18n="workspace.notes">Notes</button>
+    <button type="button" data-workspace-tool="drafts" aria-controls="workspace-context" aria-expanded="false" data-i18n="workspace.drafts">Drafts</button>
+    <button type="button" data-workspace-tool="details" aria-controls="workspace-context" aria-expanded="false" data-i18n="workspace.details">Details</button>
   </div>
+  <button type="button" class="workspace-export secondary" data-workspace-tool="export" aria-controls="workspace-context" aria-expanded="false" disabled data-i18n="workspace.export">Export</button>
 </header>
 
-<div id="project-status" class="status" role="status" aria-live="polite">Loading this project…</div>
-
-<section id="project-body" class="panel" hidden aria-labelledby="project-title">
-  <dl class="facts">
-    <div><dt>Started</dt><dd id="project-started">—</dd></div>
-    <div><dt>Stage</dt><dd id="project-stage">—</dd></div>
-    <div><dt>Footage</dt><dd id="project-source">—</dd></div>
-    <div><dt>Style</dt><dd id="project-style">-</dd></div>
-  </dl>
-</section>
-
-<section id="setup-panel" class="panel" hidden aria-labelledby="setup-title">
-  <h2 id="setup-title">Project setup</h2>
-  <p class="meta">Attach one source video and pin a style to start.</p>
-  <form id="source-form">
-    <div class="field">
-      <label for="source-file">Footage file</label>
-      <input id="source-file" type="file" accept="video/*" required>
+<div id="project-status" class="status workspace-notice" role="status" aria-live="polite" data-i18n="proj.loading">Loading this project…</div>
+<div class="workspace-grid" id="workspace" hidden>
+  <div class="workspace-main">
+    <div id="workspace-setup" data-workspace-view="setup" hidden>
+      <section id="setup-panel" class="panel" hidden aria-labelledby="setup-title">
+        <h2 id="setup-title" data-i18n="proj.setup.title">Project setup</h2>
+        <p class="meta" data-i18n="proj.setup.meta">Attach one source video and pin a style to start.</p>
+        <form id="source-form">
+          <div class="field">
+            <label for="source-file" data-i18n="proj.setup.file">Footage file</label>
+            <input id="source-file" type="file" accept="video/*" required>
+          </div>
+          <button id="source-upload" type="submit" data-i18n="proj.setup.upload">Upload footage</button>
+          <progress id="source-progress" max="100" value="0" hidden></progress>
+          <p id="source-status" class="status" role="status" aria-live="polite"></p>
+        </form>
+        <form id="style-form">
+          <div class="field">
+            <label for="style-choice" data-i18n="proj.setup.style">Style</label>
+            <select id="style-choice" required></select>
+            <a href="/references" data-i18n="workspace.references">Manage styles</a>
+          </div>
+          <div class="field">
+            <label for="style-instructions" data-i18n="proj.setup.instructions">Instructions for this video (optional)</label>
+            <textarea id="style-instructions" maxlength="4000" rows="2"></textarea>
+          </div>
+          <button id="style-pin" type="submit" data-i18n="proj.setup.pin">Pin style</button>
+          <p id="style-status" class="status" role="status" aria-live="polite"></p>
+        </form>
+      </section>
     </div>
-    <button id="source-upload" type="submit">Upload footage</button>
-    <progress id="source-progress" max="100" value="0" hidden></progress>
-    <p id="source-status" class="status" role="status" aria-live="polite"></p>
-  </form>
-  <form id="style-form">
-    <div class="field">
-      <label for="style-choice">Style</label>
-      <select id="style-choice" required></select>
-    </div>
-    <div class="field">
-      <label for="style-instructions">Instructions for this video (optional)</label>
-      <textarea id="style-instructions" maxlength="4000" rows="2"></textarea>
-    </div>
-    <button id="style-pin" type="submit">Pin style</button>
-    <p id="style-status" class="status" role="status" aria-live="polite"></p>
-  </form>
-</section>
-
-<section id="cut-panel" class="panel" hidden aria-labelledby="cut-title">
-  <h2 id="cut-title">Initial cut</h2>
-  <p>Review a draft before styling. A new draft does not approve the cut.</p>
-  <p id="cut-status" class="status" role="status" aria-live="polite"></p>
-  <button id="cut-start" type="button" hidden>Generate cut</button>
-  <div id="cut-review" hidden>
-    <h3 id="cut-version">Current draft</h3>
-    <p id="cut-replacement" role="status" aria-live="polite" hidden></p>
-    <video id="cut-video" controls preload="metadata" width="360" aria-label="Current draft video"></video>
-    <p id="cut-playback-error" role="status" hidden>Playback is unavailable or the link expired.</p>
-    <button id="cut-refresh-playback" type="button" class="secondary" hidden>Refresh playback</button>
-    <h3>Transcript and removals</h3>
-    <p>Regular text is kept. “Removed” marks cut words; pause notes show time trimmed from gaps.
-      Use the Restore buttons to bring back a removal or a pause.</p>
-    <div id="cut-transcript"></div>
-    <form id="cut-correction">
-      <label for="cut-note">Ask for a correction</label>
-      <p id="cut-note-help">Quote the transcript, like Keep “this line” or Hapus “kalimat ini”.
-        Count repeated quotes from the top of the full transcript, including removed words, and add
-        “occurrence 2” or “kemunculan 2”. Use “Restore removal 2” / “Kembalikan potongan 2” or
-        “Restore pause 2” / “Kembalikan jeda 2” with the displayed number. To adjust pacing, try
-        “leave longer pauses” / “panjangkan jeda” or “tighten pauses” / “persingkat jeda”.</p>
-      <textarea id="cut-note" name="correction" required maxlength="4080" aria-describedby="cut-note-help"></textarea>
-      <button id="cut-send" type="submit">Request correction</button>
-    </form>
-    <p id="cut-approval-status" role="status" aria-live="polite"></p>
-    <button id="cut-approve" type="button" disabled>Approve cut</button>
-  </div>
-</section>
-
-<section id="edit-panel" class="panel" hidden aria-labelledby="edit-title">
-  <h2 id="edit-title">Edit preview</h2>
-  <p class="stage-header" id="edit-stage-header" role="status" aria-live="polite">Edit preview · loading…</p>
-  <p id="edit-status" class="status" role="status" aria-live="polite"></p>
-  <button id="edit-start" type="button" hidden>Start styling</button>
-  <div id="edit-review" hidden>
-    <h3 id="edit-version">Edit preview</h3>
-    <p id="edit-replacement" role="status" aria-live="polite" hidden></p>
-    <div class="preview-grid">
-      <div class="preview-player">
-        <video id="edit-video" controls preload="metadata" playsinline aria-label="Styled edit preview video"></video>
-        <p id="edit-playback-error" role="status" hidden>Playback is unavailable or the link expired.</p>
-        <button id="edit-refresh-playback" type="button" class="secondary" hidden>Refresh playback</button>
-        <div class="edit-approval">
-          <p id="edit-approval-status" role="status" aria-live="polite"></p>
-          <button id="edit-approve" type="button" aria-describedby="edit-approval-status" disabled>Approve edit</button>
+    <div id="workspace-cut" data-workspace-view="cut" hidden>
+      <section id="cut-panel" class="panel" hidden aria-labelledby="cut-title">
+        <h2 id="cut-title" data-i18n="proj.cut.title">Initial cut</h2>
+        <p id="cut-status" class="status" role="status" aria-live="polite"></p>
+        <button id="cut-start" type="button" hidden data-i18n="proj.cut.generate">Generate cut</button>
+        <div id="cut-review" hidden>
+          <div class="workspace-review-bar">
+            <h3 id="cut-version" data-i18n="proj.cut.version">Current draft</h3>
+            <p id="cut-approval-status" role="status" aria-live="polite"></p>
+            <button id="cut-approve" type="button" data-i18n="proj.cut.approve" disabled>Approve cut</button>
+              <button id="cut-continue" type="button" hidden data-i18n="workspace.continue">Continue to edit</button>
+          </div>
+          <p id="cut-replacement" role="status" aria-live="polite" hidden></p>
+          <p id="cut-mirror" class="status" data-kind="blocked" role="status" hidden data-i18n="proj.cut.mirror">Text in this take looks mirrored. Flip the cut to read text correctly.</p>
+          <button id="cut-flip" type="button" class="secondary" hidden data-i18n="proj.cut.flip">Flip this cut</button>
+          <div class="cut-grid">
+            <div class="cut-player">
+              <video id="cut-video" controls playsinline preload="metadata" width="360" aria-label="Current draft video" data-i18n-label="proj.cut.video"></video>
+              <p id="cut-playback-error" role="status" hidden data-i18n="proj.cut.playback">Playback is unavailable or the link expired.</p>
+              <button id="cut-refresh-playback" type="button" class="secondary" hidden data-i18n="proj.cut.refresh">Refresh playback</button>
+            </div>
+            <div class="cut-side">
+              <h3 data-i18n="workspace.transcript">Transcript</h3>
+              <div id="cut-transcript"></div>
+              <div class="actions">
+                <button id="cut-batch" type="button" disabled data-i18n="proj.transcript-apply">Apply selection</button>
+                <button id="cut-unselect" type="button" class="secondary" disabled data-i18n="proj.transcript-clear">Clear selection</button>
+                <span id="cut-selection" role="status"></span>
+              </div>
+            </div>
+          </div>
+          <div id="cut-timeline" class="editor-timeline" hidden></div>
         </div>
+      </section>
+    </div>
+    <div id="workspace-edit" data-workspace-view="edit" hidden>
+      <section id="edit-panel" class="panel" hidden aria-labelledby="edit-title">
+        <h2 id="edit-title" data-i18n="proj.edit.title">Edit preview</h2>
+        <p class="stage-header visually-hidden" id="edit-stage-header" role="status" aria-live="polite" data-i18n="proj.edit.stage">Edit preview · loading…</p>
+        <p id="edit-status" class="status" role="status" aria-live="polite"></p>
+        {{edit-stills}}
+        <div id="edit-visual-option" hidden>
+          <label for="edit-visual-consent" class="check"><input id="edit-visual-consent" type="checkbox"
+            aria-describedby="edit-visual-help">
+            <span data-i18n="proj.visual.consent">Use AI to select visuals</span></label>
+          <p id="edit-visual-help" class="field-note"><span data-i18n="proj.visual.help">Sends transcript excerpts from the approved cut to</span>
+            <strong id="edit-visual-provider"></strong>. <span data-i18n="proj.visual.media">The video and audio stay on this server.</span></p>
+        </div>
+        <button id="edit-start" type="button" hidden data-i18n="proj.edit.start">Start styling</button>
+        <div id="edit-review" hidden>
+          <div class="workspace-review-bar">
+            <h3 id="edit-version" data-i18n="proj.edit.version">Edit preview</h3>
+            {{studio-approval}}
+          </div>
+          {{studio}}
+        </div>
+      </section>
+    </div>
+  </div>
+  <aside class="workspace-context" id="workspace-context" hidden>
+    <div class="workspace-context-close">
+      <button type="button" id="workspace-close" class="secondary" data-i18n="workspace.close">Close panel</button>
+    </div>
+    <div data-context="properties" hidden>
+      {{studio-inspector}}
+    </div>
+    <div data-context="notes" hidden>
+      <section id="notes-panel" class="panel" aria-labelledby="notes-title">
+        <h2 id="notes-title" data-i18n="workspace.notes">Notes</h2>
+        <p class="meta" data-i18n="proj.notes.help">Pin a note at the moment you are watching. Notes stay in this browser.</p>
+        <div class="actions">
+          <button id="note-pin-cut" data-workspace-for="cut" type="button" class="secondary" data-i18n="workspace.addNote">Add note here</button>
+          <button id="note-pin-edit" data-workspace-for="edit" type="button" class="secondary" data-i18n="workspace.addNote">Add note here</button>
+        </div>
+        <ul id="notes-list" class="notes-list"></ul>
+      </section>
+      <div data-workspace-for="cut">
+        <form id="cut-correction">
+          <label for="cut-note" data-i18n="proj.cut.ask">Ask for a correction</label>
+          <details class="workspace-help"><summary data-i18n="workspace.examples">Examples</summary>
+            <p id="cut-note-help" data-i18n="proj.cut.help">Quote the transcript, like Keep “this line” or Hapus “kalimat ini”.
+            Count repeated quotes from the top of the full transcript, including removed words, and add
+            “occurrence 2” or “kemunculan 2”. Use “Restore removal 2” / “Kembalikan potongan 2” or
+            “Restore pause 2” / “Kembalikan jeda 2” with the displayed number. To adjust pacing, try
+            “leave longer pauses” / “panjangkan jeda” or “tighten pauses” / “persingkat jeda”.</p></details>
+          <textarea id="cut-note" name="correction" required maxlength="4080" aria-describedby="cut-note-help"></textarea>
+          <button id="cut-send" type="submit" data-i18n="proj.cut.send">Request correction</button>
+        </form>
       </div>
-      <div class="preview-details">
-        <dl class="facts">
-          <div><dt>Result</dt><dd id="edit-result">—</dd></div>
-          <div><dt>Cut revision</dt><dd id="edit-cut-revision">—</dd></div>
-          <div><dt>Selected style</dt><dd id="edit-style-id">—</dd></div>
-          <div><dt>Style version</dt><dd id="edit-style-version">—</dd></div>
-        </dl>
-        <h3>What this preview applies</h3>
-        <p id="edit-behavior">Captions, visuals and sound come from the selected style and the approved cut.</p>
-        <h3>Provenance</h3>
-        <p id="edit-provenance" class="meta"></p>
-        <p class="meta">This is an edit preview, not an approved master. Approve the exact preview after review;
-          the final render allowance and your saved style are unchanged.</p>
-        <p class="meta">To change the cut, request a correction in Initial cut above. A changed cut needs
-          approval and regenerated styling before you can approve the edit again.</p>
+      <div data-workspace-for="edit">
+        <details id="edit-interpreter" class="meta">
+          <summary data-i18n="proj.interp.summary">How change requests are interpreted</summary>
+          <p id="edit-interpreter-detail" data-i18n="proj.interp.detail">A change request is sent to a configured interpreter only after you
+            consent for that request. The interpreter can ask a question or decline; without consent or a
+            configured service, nothing is sent and the preview is unchanged.</p>
+        </details>
+        <section id="edit-conversation" aria-labelledby="edit-conversation-title">
+          <h3 id="edit-conversation-title" data-i18n="proj.conv.title">Change requests</h3>
+          <ol id="edit-turns" class="turns" hidden></ol>
+          <form id="edit-revision">
+            <label for="edit-note" data-i18n="proj.conv.ask">Ask for a change</label>
+            <p id="edit-note-help" class="field-note" data-i18n="proj.conv.help">Describe one thing to change in plain English or
+              Indonesian, for example “make the captions bigger”, “no zoom”, “add music” or
+              “matikan efek suara”. Only that aspect changes in the next preview.</p>
+            <textarea id="edit-note" name="revision" required maxlength="200"
+                      aria-describedby="edit-note-help edit-clarification"></textarea>
+            <label for="edit-consent" class="check"><input id="edit-consent" name="consent" type="checkbox">
+              <span data-i18n="proj.conv.consent">Send my words to the configured interpreter for this request</span></label>
+            <p id="edit-clarification" class="status" role="status" aria-live="polite" hidden></p>
+            <button id="edit-send" type="submit" disabled data-i18n="proj.conv.send">Request change</button>
+          </form>
+        </section>
       </div>
     </div>
-    <section id="learning-panel" aria-labelledby="learning-title" hidden>
-      <h3 id="learning-title" tabindex="-1">Learning from this edit</h3>
-      <p id="learning-status" class="status" role="status" aria-live="polite"></p>
-      <dl id="learning-identity" class="facts"></dl>
-      <p id="learning-conflict" role="status" aria-live="polite" hidden></p>
-      <div id="learning-details" hidden>
-        <h4>Applied changes</h4>
-        <ul id="learning-changes"></ul>
-        <h4>Reusable candidates</h4>
-        <ul id="learning-candidates"></ul>
-        <h4>Kept with this video</h4>
-        <ul id="learning-exclusions"></ul>
+    <section data-context="drafts" hidden aria-labelledby="workspace-drafts-title">
+      <h2 id="workspace-drafts-title" data-i18n="workspace.drafts">Drafts</h2>
+      <div data-workspace-for="cut">
+        <details id="cut-history" class="editor-history">
+          <summary data-i18n="proj.history.compare">Compare drafts</summary>
+        </details>
       </div>
-      <p class="meta">These suggestions come from verified changes to this edit. Your saved style
-        and final render allowance are unchanged. Saving preferences is not available here.</p>
-      <div class="actions">
-        <button id="learning-retry" type="button" class="secondary" disabled>Retry learning</button>
-        <button id="learning-refresh" type="button" class="secondary" hidden>Refresh learning</button>
-        <button id="learning-continue" type="button" class="secondary">Continue without saving</button>
+      <div data-workspace-for="edit">
+        <details id="edit-history" class="editor-history">
+          <summary data-i18n="proj.history.compare">Compare drafts</summary>
+        </details>
       </div>
     </section>
-    <details id="edit-interpreter" class="meta">
-      <summary>How change requests are interpreted</summary>
-      <p id="edit-interpreter-detail">A change request is sent to a configured interpreter only after you
-        consent for that request. The interpreter can ask a question or decline; without consent or a
-        configured service, nothing is sent and the preview is unchanged.</p>
-    </details>
-    <section id="edit-conversation" aria-labelledby="edit-conversation-title">
-      <h3 id="edit-conversation-title">Change requests</h3>
-      <ol id="edit-turns" class="turns" hidden></ol>
-      <form id="edit-revision">
-        <label for="edit-note">Ask for a change</label>
-        <p id="edit-note-help" class="field-note">Describe one thing to change in plain English or
-          Indonesian, for example “make the captions bigger”, “no zoom”, “add music” or
-          “matikan efek suara”. Only that aspect changes in the next preview.</p>
-        <textarea id="edit-note" name="revision" required maxlength="200"
-                  aria-describedby="edit-note-help edit-clarification"></textarea>
-        <label for="edit-consent" class="check"><input id="edit-consent" name="consent" type="checkbox">
-          Send my words to the configured interpreter for this request</label>
-        <p id="edit-clarification" class="status" role="status" aria-live="polite" hidden></p>
-        <button id="edit-send" type="submit" disabled>Request change</button>
-      </form>
-    </section>
-  </div>
-</section>
+    <div data-context="export" hidden>
+      <section id="master-panel" class="panel" aria-labelledby="master-title">
+        <h2 id="master-title" data-i18n="proj.master.title">Final master</h2>
+        <p id="master-status" class="status" role="status" aria-live="polite"></p>
+        <p id="master-info" class="meta" hidden></p>
+        <button id="master-start" type="button" hidden disabled data-i18n="proj.master.start">Render master</button>
+        <button id="master-refresh" type="button" class="secondary" hidden data-i18n="proj.master.refresh">Refresh master status</button>
+        <ul id="master-ready"></ul>
+      </section>
+    </div>
+    <div data-context="details" hidden>
+      <div class="lang-seg" role="group" aria-label="Language" data-i18n-label="lang.group">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="id" aria-pressed="false">ID</button>
+      </div>
+      <section id="project-body" class="workspace-context-section" hidden aria-labelledby="project-title">
+        <dl class="facts">
+          <div><dt data-i18n="proj.fact.started">Started</dt><dd id="project-started">—</dd></div>
+          <div><dt data-i18n="proj.fact.stage">Stage</dt><dd id="project-stage">—</dd></div>
+          <div><dt data-i18n="proj.fact.footage">Footage</dt><dd id="project-source">—</dd></div>
+          <div><dt data-i18n="proj.fact.style">Style</dt><dd id="project-style">-</dd></div>
+        </dl>
+      </section>
+      <div data-workspace-for="edit">
+        <details class="preview-details editor-history">
+          <summary data-i18n="proj.edit.details">Preview details</summary>
+            <dl class="facts">
+              <div><dt data-i18n="proj.edit.fact.result">Result</dt><dd id="edit-result">—</dd></div>
+              <div><dt data-i18n="proj.edit.fact.cutrev">Cut revision</dt><dd id="edit-cut-revision">—</dd></div>
+              <div><dt data-i18n="proj.edit.fact.style">Selected style</dt><dd id="edit-style-id">—</dd></div>
+              <div><dt data-i18n="proj.edit.fact.stylever">Style version</dt><dd id="edit-style-version">—</dd></div>
+            </dl>
+            <h3 data-i18n="proj.edit.applies.title">What this preview applies</h3>
+            <p id="edit-behavior" data-i18n="proj.edit.applies.body">Captions, visuals and sound come from the selected style and the approved cut.</p>
+            <h3 data-i18n="proj.edit.provenance">Provenance</h3>
+            <p id="edit-provenance" class="meta"></p>
+            <p class="meta" data-i18n="proj.edit.meta1">This is an edit preview, not an approved master. Approve the exact preview after review;
+              the final render allowance and your saved style are unchanged.</p>
+            <p class="meta" data-i18n="proj.edit.meta2">To change the cut, request a correction in Cut. A changed cut needs
+              approval and regenerated styling before you can approve the edit again.</p>
+        </details>
+        <section id="learning-panel" aria-labelledby="learning-title" hidden>
+          <h3 id="learning-title" tabindex="-1" data-i18n="proj.learn.title">Learning from this edit</h3>
+          <p id="learning-status" class="status" role="status" aria-live="polite"></p>
+          <dl id="learning-identity" class="facts"></dl>
+          <p id="learning-conflict" role="status" aria-live="polite" hidden></p>
+          <div id="learning-details" hidden>
+            <h4 data-i18n="proj.learn.applied">Applied changes</h4>
+            <ul id="learning-changes"></ul>
+            <h4 data-i18n="proj.learn.candidates">Reusable candidates</h4>
+            <ul id="learning-candidates"></ul>
+            <form id="learning-save" hidden>
+              <label for="learning-preference-scope" data-i18n="proj.taste.scope">Apply to</label>
+              <select id="learning-preference-scope">
+                <option value="style" data-i18n="proj.taste.style">This style</option>
+                <option value="account" data-i18n="proj.taste.account">All my projects</option>
+                <option value="project" data-i18n="proj.taste.project">This project</option>
+              </select>
+              <button type="submit" data-i18n="proj.taste.save">Save selected preferences</button>
+            </form>
+            <h4 data-i18n="proj.learn.kept">Kept with this video</h4>
+            <ul id="learning-exclusions"></ul>
+          </div>
+          <p class="meta" data-i18n="proj.learn.meta">Choose which preferences to use the next time you start styling.</p>
+          <div class="actions">
+            <button id="learning-retry" type="button" class="secondary" disabled data-i18n="proj.learn.retry">Retry learning</button>
+            <button id="learning-refresh" type="button" class="secondary" hidden data-i18n="proj.learn.refresh">Refresh learning</button>
+            <button id="learning-continue" type="button" class="secondary" data-i18n="proj.learn.continue">Continue without saving</button>
+          </div>
+        </section>
+      </div>
+      <section id="taste-panel" class="panel" aria-labelledby="taste-title">
+        <h2 id="taste-title" data-i18n="proj.taste.title">Saved editing preferences</h2>
+        <p id="taste-status" class="status" role="status" aria-live="polite"></p>
+        <ul id="taste-list"></ul>
+      </section>
+    </div>
+  </aside>
+</div>

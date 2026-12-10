@@ -162,3 +162,29 @@ def interpretation_http():
         raise SystemExit(1) from None
     finally:
         connection.close()
+
+
+class LocalInterpreter:
+    """Recognise exact local commands with the same closed decision contract."""
+
+    name = "local"
+    commands = {
+        "caption_size_up": ("make the captions bigger", "bigger captions", "perbesar caption"),
+        "captions_hide": ("hide captions", "sembunyikan caption"),
+        "caption_words_down": ("fewer words per caption", "kurangi kata per caption"),
+        "zoom_off": ("no zoom", "matikan zoom"),
+        "cards_more": ("more cards", "tambah kartu"),
+        "cards_fewer": ("fewer cards", "kurangi kartu"),
+        "music_on": ("add music", "tambah musik"),
+        "music_off": ("no music", "matikan musik"),
+        "sfx_off": ("no sound effects", "matikan efek suara"),
+        "sfx_on": ("add sound effects", "nyalakan efek suara"),
+    }
+    prompt_sha256 = canonical(commands)
+
+    def decide(self, text, facts, timeout):
+        command = " ".join(text.casefold().split()).rstrip(".!")
+        for action, examples in self.commands.items():
+            if command in examples:
+                return {"action": action}, "local-exact-v1"
+        return {"clarify": "Use one supported phrase, such as ‘make the captions bigger’ or ‘no zoom’."}, "local-exact-v1"

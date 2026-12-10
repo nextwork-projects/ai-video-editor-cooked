@@ -1,21 +1,20 @@
 <header class="page-head">
   <div>
-    <h1>Saved work</h1>
-    <p class="lede">The projects you keep, and the allowance for this early access.</p>
+    <h1 data-i18n="work.title">Saved work</h1>
   </div>
 </header>
 
-<div id="work-status" class="status" role="status" aria-live="polite">Checking your access…</div>
+<div id="work-status" class="status" role="status" aria-live="polite" data-i18n="work.checking">Checking your access…</div>
 <div id="work-body" hidden></div>
 
 <dialog id="delete-dialog" aria-labelledby="delete-heading">
   <form method="dialog" class="dialog-form">
-    <h2 id="delete-heading">Delete this project?</h2>
+    <h2 id="delete-heading" data-i18n="work.delete.title">Delete this project?</h2>
     <p id="delete-subject" class="meta"></p>
     <p id="delete-consequence"></p>
     <div class="dialog-actions">
-      <button class="secondary" value="cancel" type="submit">Cancel</button>
-      <button class="danger" value="confirm" type="submit" id="delete-confirm">Delete project</button>
+      <button class="secondary" value="cancel" type="submit" data-i18n="work.delete.cancel">Cancel</button>
+      <button class="danger" value="confirm" type="submit" id="delete-confirm" data-i18n="work.delete.confirm">Delete project</button>
     </div>
     <p id="delete-status" class="status" role="status" aria-live="polite"></p>
   </form>

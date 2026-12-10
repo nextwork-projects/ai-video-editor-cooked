@@ -671,6 +671,34 @@ class EditsTests(unittest.TestCase):
         self.assertEqual(len(self.parts.style_catalog._entries), 1)
         self.assertEqual(self.parts.store.snapshot(self.owner.account)["masters_consumed"], 0)
 
+    def test_overlay_batch_uses_final_positions_and_replays_in_any_order(self):
+        from .editor_timeline import timeline_from_plan
+        from .edit_worker import apply_operation
+
+        cut, _ = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(cut)
+        plan = {"durationInFrames": 300, "fps": 30, "captions": {"chunks": []},
+                "cards": [{"start": 0, "end": 2, "box": [20, 15, 60, 20], "trigger_word": "first"},
+                          {"start": 2, "end": 4, "box": [20, 15, 60, 20], "trigger_word": "second"}]}
+        with self.parts.database.transaction() as connection:
+            connection.execute("UPDATE edit_revisions SET editor_timeline=? WHERE id=?",
+                               (json.dumps(timeline_from_plan(plan)), preview))
+        first = {"index": 0, "width": 60, "top": 16, "start": 2, "end": 4}
+        second = {"index": 1, "width": 50, "top": 18, "start": 0, "end": 2}
+        with self.assertRaises(EditError) as error:
+            self.edits.overlays(self.owner, self.project.id, preview, [first])
+        self.assertEqual(error.exception.code, "overlay_overlap")
+        self.assertIsNone(self.store.claim())
+        job_id, replay = self.edits.overlays(self.owner, self.project.id, preview, [first, second])
+        self.assertFalse(replay)
+        self.assertEqual(self.edits.overlays(self.owner, self.project.id, preview, [second, first]),
+                         (job_id, True))
+        job = self.store.claim()
+        apply_operation(plan, json.loads(job["operation"]), self.directory, [])
+        self.assertEqual([(card["start"], card["end"], card["box"][1]) for card in plan["cards"]],
+                         [(2, 4, 16), (0, 2, 18)])
+
     def test_supported_revision_replays_fences_and_publishes_a_parent_link(self):
         revision, _ = self.seed_cut()
         self.register_style()
@@ -755,6 +783,68 @@ class EditsTests(unittest.TestCase):
             self.edits.revise(self.owner, self.project.id, empty, "more cards", True)
         self.assertEqual(caught.exception.code, "no_change")
         self.assertIsNone(self.store.claim())
+
+    def test_stills_approval_gates_the_render_phase(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        job_id, replayed = self.edits.request(self.owner, self.project.id, revision)
+        self.assertFalse(replayed)
+        job = self.store.claim()
+        self.assertEqual(job["id"], job_id)
+        self.assertEqual(job["phase"], "stills")
+        self.assertTrue(self.store.mark_stills_ready(
+            job, {"archive": {"key": "a" * 64, "bytes": 1, "sha256": "b" * 64},
+                  "sheet": {"key": "c" * 64, "bytes": 1, "sha256": "d" * 64}}))
+        self.assertIsNone(self.store.claim())  # awaiting approval is not claimable
+        status = self.edits.status(self.owner, self.project.id)
+        self.assertEqual(status["state"], "stills_ready")
+        self.assertTrue(status["can_approve_stills"])
+        self.assertEqual(status["stills"]["job_id"], job_id)
+        self.assertEqual(self.edits.approve_stills(self.owner, self.project.id, revision), job_id)
+        job = self.store.claim()
+        self.assertEqual(job["id"], job_id)
+        self.assertEqual(job["phase"], "render")
+        self.assertEqual(job["attempt"], 1)  # stills phase did not spend a retry
+
+    def test_visual_consent_is_opt_in_and_part_of_active_job_identity(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        env = {"KEMBAR_EDIT_ALLOW_TRANSCRIPT_EGRESS": "no", "KEMBAR_EDIT_VISUAL_MODEL": "mock-model",
+               "KEMBAR_EDIT_VISUAL_BASE_URL": "https://visuals.example/v1"}
+        with patch.dict(os.environ, env):
+            with self.assertRaises(EditError) as caught:
+                self.edits.request(self.owner, self.project.id, revision, True)
+            self.assertEqual(caught.exception.code, "visual_prep_unavailable")
+        env["KEMBAR_EDIT_ALLOW_TRANSCRIPT_EGRESS"] = "yes"
+        with patch.dict(os.environ, env):
+            job_id, _ = self.edits.request(self.owner, self.project.id, revision, True)
+            self.assertEqual(self.edits.request(self.owner, self.project.id, revision, True), (job_id, True))
+            with self.assertRaises(EditError) as caught:
+                self.start(revision)
+            self.assertEqual(caught.exception.code, "edit_in_progress")
+        job = self.store.claim()
+        self.assertEqual(job["visual_consent"], 1)
+        self.assertEqual(job["visual_endpoint"], "https://visuals.example/v1")
+        recipe = [{"kind": "anim", "type": "notes", "word": "then", "nth": 1}]
+        self.assertTrue(self.store.mark_stills_ready(job, {}, recipe))
+        self.edits.approve_stills(self.owner, self.project.id, revision)
+        self.assertEqual(json.loads(self.store.claim()["visual_recipe"]), recipe)
+
+    def test_stills_rejection_fails_the_job_for_a_fresh_start(self):
+        revision, _ = self.seed_cut()
+        self.register_style()
+        job_id, _ = self.edits.request(self.owner, self.project.id, revision)
+        job = self.store.claim()
+        self.assertTrue(self.store.mark_stills_ready(
+            job, {"archive": {"key": "a" * 64, "bytes": 1, "sha256": "b" * 64},
+                  "sheet": {"key": "c" * 64, "bytes": 1, "sha256": "d" * 64}}))
+        self.assertEqual(self.edits.reject_stills(self.owner, self.project.id, revision), job_id)
+        status = self.edits.status(self.owner, self.project.id)
+        self.assertEqual(status["state"], "failed")
+        self.assertTrue(status["can_start"])
+        with self.assertRaises(EditError) as caught:
+            self.edits.approve_stills(self.owner, self.project.id, revision)
+        self.assertEqual(caught.exception.code, "stills_not_ready")
 
     def test_every_supported_action_publishes_its_named_detail(self):
         revision, _ = self.seed_cut()

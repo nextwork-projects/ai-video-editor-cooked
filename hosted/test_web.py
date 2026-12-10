@@ -36,8 +36,8 @@ class SourceInventoryTests(unittest.TestCase):
                            "learning-exclusions", "learning-changes", "learning-retry", "learning-continue"):
             self.assertIn(f'id="{identifier}"', page)
         self.assertRegex(page, r'id="learning-status"[^>]*role="status"[^>]*aria-live="polite"')
-        self.assertIn("Saving preferences is not available here", page)
-        self.assertNotIn('id="learning-save"', page)
+        self.assertIn('id="learning-save"', page)
+        self.assertIn('id="taste-list"', page)
         for label in ("Learning from this edit", "Retry learning", "Continue without saving"):
             self.assertIn(label, page)
         self.assertIn('id="learning-conflict"', page)
@@ -79,9 +79,13 @@ class SourceInventoryTests(unittest.TestCase):
                 self.assertIn('<html lang="en">', text)
                 self.assertEqual(text.count("<h1"), 1, page)
                 self.assertIn('href="/brand/favicon.svg"', text)
-                self.assertIn('src="/brand/lockup-dark.svg"', text)
-                self.assertIn('alt="kembar"', text)
-                self.assertEqual(text.count('id="sign-out"'), 1 if signed_in else 0)
+                if page in ("project", "editor"):
+                    self.assertIn('src="/brand/mark.svg"', text)
+                    self.assertIn('aria-label="kembar home"', text)
+                else:
+                    self.assertIn('src="/brand/lockup-light.svg"', text)
+                    self.assertIn('alt="kembar"', text)
+                self.assertEqual(text.count('id="sign-out"'), 1 if signed_in and page not in ("project", "editor") else 0)
 
     def test_form_controls_are_labelled_and_announced(self):
         for name in ("access.html", "work.html", "project.html", "references.html"):
@@ -105,10 +109,13 @@ class SourceInventoryTests(unittest.TestCase):
     def test_reference_page_connects_local_analysis_and_keeps_instagram_honest(self):
         page = (ROOT / "pages" / "references.html").read_text(encoding="utf-8")
         script = (STATIC / "app.js").read_text(encoding="utf-8")
-        self.assertIn("Instagram references are not connected", page)
-        self.assertIn("stored privately on this server", page)
+        self.assertIn("Your files are private", page)
+        self.assertIn('type="file" accept="video/*" multiple', page)
+        self.assertLess(page.index('id="saved-styles"'), page.index('id="reference-grid"'))
         self.assertNotIn("Nothing is uploaded", page + script)
-        for identifier in ("reference-captions", "reference-pacing", "reference-analyze",
+        self.assertNotIn('id="reference-captions"', page)
+        self.assertNotIn('id="reference-pacing"', page)
+        for identifier in ("reference-analyze",
                            "reference-progress", "draft-status", "draft-review", "draft-captions",
                            "draft-pacing", "draft-coverage", "draft-approve", "style-name",
                            "draft-save", "draft-saved"):
@@ -139,7 +146,7 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertIn("Restore pause 2", page)
         script = (STATIC / "app.js").read_text(encoding="utf-8").split("function startCutReview", 1)[1]
         script = script.split("/*", 1)[0]
-        for snippet in ("[Removed: ", '"Restore pause " + token.pause', "document.createTextNode(token.text",
+        for snippet in ("[Removed: ", '"Restore pause "', "document.createTextNode(token.text",
                         '"data-cut-restore": ""', 'submit("approve", { revision: visibleRevision })',
                         "submittedCorrection.text === note.value", '"This draft replaces "',
                         '"Previous draft"', '"This draft is not approved."',
@@ -147,6 +154,15 @@ class SourceInventoryTests(unittest.TestCase):
                         'result.state === "no_change"', "node.textContent !== message"):
             self.assertIn(snippet, script)
         self.assertNotIn("innerHTML", script)
+
+    def test_project_and_editor_share_a_single_workspace(self):
+        for name in ("project", "editor"):
+            page = render(name, signed_in=True)
+            for identifier in ("workspace", "workspace-context", "setup-panel", "cut-panel", "edit-panel",
+                               "edit-live", "edit-timeline", "edit-overlay", "cut-history", "edit-history",
+                               "notes-panel", "master-panel", "edit-conversation", "learning-panel"):
+                self.assertEqual(page.count(f'id="{identifier}"'), 1, identifier)
+            self.assertNotIn('id="rail-toggle"', page)
 
     def test_edit_preview_has_stage_header_labelled_player_and_no_autoplay(self):
         page = render("project", signed_in=True)
@@ -160,14 +176,14 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertIn('playsinline', video)
         self.assertIn('aria-label="Styled edit preview video"', page)
         self.assertRegex(page, r'<p[^>]*id="edit-status"[^>]*role="status"[^>]*aria-live="polite"')
-        self.assertRegex(page, r'<button[^>]*id="edit-start"[^>]*type="button"[^>]*hidden>Start styling')
+        self.assertRegex(page, r'<button[^>]*id="edit-start"[^>]*type="button"[^>]*\bhidden\b[^>]*>Start styling')
         self.assertIn("Cut revision", page)
         self.assertIn("Style version", page)
         self.assertIn("edit preview, not an approved master", page.lower())
         self.assertIn("final render allowance and your saved style are unchanged", page.lower())
         script = (STATIC / "app.js").read_text(encoding="utf-8")
-        self.assertIn("function startEditReview(endpoint)", script)
-        self.assertIn('startEditReview("/api/work/" + encodeURIComponent(projectId) + "/edit")', script)
+        self.assertIn("function startEditReview(endpoint, openProperties)", script)
+        self.assertIn('startEditReview("/api/work/" + encodeURIComponent(projectId) + "/edit",', script)
         flow = script.split("function startEditReview", 1)[1]
         for snippet in ("request !== generation", "setTimeout(() => refresh(), 2000)",
                         '"Previous preview"', '"Last confirmed preview"', '"Edit preview"',
@@ -198,7 +214,7 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertRegex(page,
             r'<p[^>]*id="edit-clarification"[^>]*role="status"[^>]*aria-live="polite"[^>]*hidden')
         self.assertIn("matikan efek suara", page)
-        self.assertIn("<summary>How change requests are interpreted</summary>", page)
+        self.assertIn(">How change requests are interpreted</summary>", page)
         script = (STATIC / "app.js").read_text(encoding="utf-8")
         flow = script.split("function startEditReview", 1)[1]
         for snippet in ('endpoint + "/revise"', "revision: visibleRevision", "text: typed",
@@ -250,3 +266,84 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertIn("XMLHttpRequest", script)
         self.assertIn("/api/styles", script)
         self.assertIn("startSetup", script)
+
+
+def _js_map_keys(name, script):
+    match = re.search(r"const " + name + r" = \{(.*?)\n\};", script, re.S)
+    if not match:
+        return set()
+    return set(re.findall(r'"((?:[^"\\]|\\.)*)"\s*:', match.group(1)))
+
+
+class IndonesianCoverageTests(unittest.TestCase):
+    """When the creator picks Indonesian, no displayed copy may fall back to English."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.script = (STATIC / "app.js").read_text(encoding="utf-8")
+
+    def test_reported_admission_guidance_has_indonesian(self):
+        # The blocked-access sentence a creator sees on Saved work.
+        self.assertIn("Early access is not recorded for this account yet, so hosted editing cannot "
+                      "start; the terms are still being settled.", self.script)
+        self.assertIn("Akses awal belum tercatat untuk akun ini", self.script)
+        self.assertIn("Alamat akun ini tidak ada di daftar tunggu", self.script)
+        # Restore labels are sent to the cut parser, which accepts both languages.
+        self.assertIn('"Restore pause ": "Kembalikan jeda "', self.script)
+        self.assertIn('"Restore removal ": "Kembalikan potongan "', self.script)
+
+    def test_every_server_message_catalog_has_indonesian(self):
+        from .admission import GUIDANCE as admission_guidance
+        from .api.app import DRAFT_ERRORS, REFERENCE_ERRORS, STYLE_ERRORS, UPLOAD_ERRORS
+        from .cuts import MESSAGES as cut_messages
+        from .edits import MESSAGES as edit_messages, REVISION_GUIDANCE_BY_CODE, STYLE_GUIDANCE
+        from .entitlements import GUIDANCE as entitlement_guidance, NO_PROJECT_ALLOWED
+        from .learning import MESSAGES as learning_messages
+
+        catalogs = [admission_guidance, entitlement_guidance, cut_messages, edit_messages,
+                    REVISION_GUIDANCE_BY_CODE, STYLE_GUIDANCE, learning_messages]
+        sentences = {sentence for catalog in catalogs for sentence in catalog.values()}
+        sentences.add(NO_PROJECT_ALLOWED)
+        for errors in (UPLOAD_ERRORS, STYLE_ERRORS, DRAFT_ERRORS, REFERENCE_ERRORS):
+            sentences.update(message for _status, message in errors.values())
+        for sentence in sorted(sentences):
+            self.assertIn(sentence, self.script, f"no Indonesian entry for server copy: {sentence!r}")
+
+    def test_every_static_key_has_indonesian(self):
+        translated = _js_map_keys("ID_TEXT", self.script)
+        for page in PAGE_TITLES:
+            rendered = render(page, signed_in=True)
+            for key in re.findall(r'data-i18n(?:-ph|-label|-title)?="([^"]+)"', rendered):
+                self.assertIn(key, translated, f"{page}: {key}")
+
+    def test_every_dynamic_string_has_indonesian(self):
+        dynamic = _js_map_keys("ID_DYN", self.script)
+        server = _js_map_keys("SERVER_ID", self.script)
+        covered = dynamic | server
+        for literal in re.findall(r'\bt\("((?:[^"\\]|\\.)*)"\)', self.script):
+            self.assertIn(literal, covered, f"t() string without Indonesian: {literal!r}")
+        # Sentence-shaped literals outside the maps (ternary t() arguments, fragments)
+        # must be covered too; bi() lines carry their Indonesian branch inline.
+        scrubbed = self.script
+        for name in ("ID_TEXT", "ID_DYN", "SERVER_ID"):
+            scrubbed = re.sub(r"const " + name + r" = \{.*?\n\};", "", scrubbed, flags=re.S)
+        scrubbed = re.sub(r"const SERVER_PATTERNS = \[.*?\n\];", "", scrubbed, flags=re.S)
+        in_bi_continuation = False
+        for line in scrubbed.splitlines():
+            if "bi(" in line:
+                in_bi_continuation = True
+                continue
+            if in_bi_continuation:
+                if line.strip().startswith(('"', "`", "+", ")")):
+                    continue
+                in_bi_continuation = False
+            for literal in re.findall(r'"([^"\n]{2,})"', line):
+                trimmed = literal.strip()
+                if " " not in trimmed or not trimmed[:1].isupper():
+                    continue
+                if not any(token.isalpha() and len(token) >= 2 for token in trimmed.split()):
+                    continue
+                if literal in covered or any(key.startswith(literal) or literal.startswith(key)
+                                              for key in covered):
+                    continue
+                self.fail(f"displayed string without Indonesian: {literal!r}")

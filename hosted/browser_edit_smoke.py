@@ -11,6 +11,7 @@ import json
 from .test_edits import FixtureInterpreter, GUIDANCE, ffmpeg_renderer
 from .learning import LearningError, LocalAnalyzer
 from .learning_worker import Worker as LearningWorker
+from .master_worker import Worker as MasterWorker
 
 
 BROWSER = CUT_BROWSER.split('await send("Network.enable");', 1)[0] + r'''
@@ -24,6 +25,7 @@ const learningCandidates = id("learning-candidates"), learningExclusions = id("l
 const learningDetails = id("learning-details");
 await send("Network.enable");
 await send("Network.setCookie", {url: origin, name: "kembar_session", value: cookie, httpOnly: true});
+await send("Emulation.setDeviceMetricsOverride", {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
 await send("Page.navigate", {url: `${origin}/work/${project}`});
 await waitFor(`${editApprove} && !${editApprove}.disabled && ${editVideo}.readyState >= 2`);
 const first = await evaluate(`${editResult}.textContent`);
@@ -32,7 +34,37 @@ if (first.length !== 32 || !(await evaluate(`${id("edit-stage-header")}.textCont
   && ${id("edit-style-version")}.textContent === "1"`))) {
   throw Error("Full displayed edit and style identity is missing");
 }
+const mode = name => `document.querySelector('[data-workspace-mode="${name}"]')`;
+const tool = name => `document.querySelector('[data-workspace-tool="${name}"]')`;
+const path = await evaluate("location.pathname");
+await evaluate(`${mode("cut")}.click()`);
+await waitFor(`!document.querySelector("#workspace-cut").hidden && ${video}.readyState >= 2`);
+await evaluate(`${tool("notes")}.click(); ${video}.currentTime = 0.5;`);
+await waitFor(`!${id("note-pin-cut")}.disabled && ${video}.currentTime === 0.5`);
+await evaluate(`${id("note-pin-cut")}.click();
+  const field = document.querySelector("#notes-list .note-text");
+  field.value = "Bring back this phrase";
+  field.dispatchEvent(new Event("input", {bubbles: true}));`);
+await evaluate(`${mode("edit")}.click(); document.querySelector("#notes-list .note-time").click()`);
+await waitFor(`document.querySelector("#workspace").dataset.mode === "cut" && ${video}.currentTime === 0.5`);
+await evaluate(`${mode("edit")}.click()`);
+if ((await evaluate("location.pathname")) !== path) throw Error("Switching stages left the workspace");
+await send("Page.navigate", {url: `${origin}${path}/editor`});
+await waitFor(`document.body.dataset.page === "editor" && ${editVideo}?.readyState >= 2
+  && ${id("edit-timeline")}.querySelectorAll(".timeline-segment").length > 0`);
+if (!(await evaluate(`(() => {
+  const canvas = document.querySelector(".studio-stage").getBoundingClientRect();
+  const timeline = ${id("edit-timeline")}.getBoundingClientRect();
+  const clips = [...document.querySelectorAll('[data-lane="video"] .timeline-segment')];
+  return Math.abs(canvas.width - timeline.width) < 2 && clips.length > 1 &&
+    clips.every(clip => clip.getBoundingClientRect().bottom <= innerHeight);
+})()`))) throw Error("Cut segments and canvas do not fit the desktop workspace");
+await evaluate(`${tool("notes")}.click()`);
+if (!(await evaluate(`document.querySelector("#notes-list .note-text")?.value === "Bring back this phrase"`))) {
+  throw Error("Notes are not shared between workspace URLs");
+}
 
+// The rest of the approval and export flow runs through the same workspace.
 // Failed refresh must disable a previously enabled approval, retaining an unsent request.
 const unsent = "Keep this unsent change request";
 await evaluate(`${editNote}.value = ${JSON.stringify(unsent)}`);
@@ -52,7 +84,7 @@ await waitFor(`document.activeElement === ${editApprove} && !${editApprove}.disa
 await send("Input.dispatchKeyEvent", {type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
 await send("Input.dispatchKeyEvent", {type: "char", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13});
 await send("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
-await waitFor(`${editApproval}.textContent.startsWith("Approved edit") && ${editApprove}.disabled`);
+await waitFor(`${editApproval}.textContent === "This draft is approved." && ${editApprove}.disabled`);
 await waitFor(`${learning}.dataset.state === "queued" || ${learning}.dataset.state === "ready"`);
 await waitFor(`${learning}.dataset.state === "ready" && ${learningStatus}.textContent.includes("No reusable preference")`);
 if (!(await evaluate(`${learningCandidates}.textContent.includes("No reusable changes") && !${learningDetails}.hidden`))) {
@@ -63,7 +95,7 @@ const replay = await evaluate(`api(${JSON.stringify(editEndpoint + "/approve")},
 if (saved.approval.id !== replay.approval.id) throw Error("Approval replay changed identity");
 await evaluate('document.documentElement.dataset.editBeforeReload = "yes"');
 await send("Page.reload");
-await waitFor(`!document.documentElement?.dataset.editBeforeReload && ${editApproval}?.textContent.startsWith("Approved edit")
+await waitFor(`!document.documentElement?.dataset.editBeforeReload && ${editApproval}?.textContent === "This draft is approved."
   && ${editResult}.textContent === ${JSON.stringify(first)} && ${editVideo}.readyState >= 2`);
 await waitFor(`${learning}.dataset.state === "ready" && ${learningStatus}.textContent.includes("No reusable preference")`);
 await evaluate(`${editNote}.value = ${JSON.stringify(unsent)}`);
@@ -75,13 +107,17 @@ await waitFor(`api(${JSON.stringify(editEndpoint)}).then(s => s.review.id !== ${
 await evaluate('window.dispatchEvent(new Event("focus"))');
 await waitFor(`${editResult}.textContent !== ${JSON.stringify(first)} && !${editApprove}.disabled`);
 const second = await evaluate(`${editResult}.textContent`);
+await waitFor(`${id("edit-timeline")}.querySelectorAll(".timeline-segment").length > 0`);
+await evaluate(`${tool("drafts")}.click()`);
+await waitFor(`${id("edit-history")}.querySelectorAll("video[src]").length === 2`);
+await evaluate(`${tool("drafts")}.click()`);
 // A second same-page publication races the visible unapproved revision: clicking cannot approve the child.
 await evaluate(`api(${JSON.stringify(editEndpoint + "/revise")}, {method: "POST",
   body: {revision: ${JSON.stringify(second)}, text: "bigger captions", consent: true}})`);
 await waitFor(`api(${JSON.stringify(editEndpoint)}).then(s => s.review.id !== ${JSON.stringify(second)})`);
 await evaluate(`${editApprove}.click()`);
 await waitFor(`${editResult}.textContent !== ${JSON.stringify(second)} && !${editApprove}.disabled
-  && ${editApproval}.textContent.startsWith("This edit is not approved")`);
+  && ${editApproval}.textContent.startsWith("Review this draft")`);
 if (!(await evaluate(`${editNote}.value === ${JSON.stringify(unsent)}`))) throw Error("Stale recovery lost note");
 const beforeScopedChange = await evaluate(`${editResult}.textContent`);
 await evaluate(`api(${JSON.stringify(editEndpoint + "/revise")}, {method: "POST", body: {
@@ -90,7 +126,7 @@ await waitFor(`api(${JSON.stringify(editEndpoint)}).then(s => s.review.id !== ${
 await evaluate('window.dispatchEvent(new Event("focus"))');
 await waitFor(`${editResult}.textContent !== ${JSON.stringify(beforeScopedChange)} && !${editApprove}.disabled`);
 await evaluate(`${editApprove}.click()`);
-await waitFor(`${editApproval}.textContent.startsWith("Approved edit")`);
+await waitFor(`${editApproval}.textContent === "This draft is approved."`);
 await waitFor(`${learning}.dataset.state === "ready" && ${learningCandidates}.textContent.includes("caption size")
   && ${learningExclusions}.textContent.includes("limits its scope")`);
 const proposal = await evaluate(`${learning}.dataset.proposal`);
@@ -118,7 +154,7 @@ await waitFor(`${learning}.dataset.proposal === ${JSON.stringify(proposal)} && !
 await evaluate(`${learningRetry}.click()`);
 await waitFor(`${learning}.dataset.state === "queued" && ${learningRetry}.disabled`);
 await waitFor(`${learning}.dataset.state === "failed" && !${learningRetry}.disabled`);
-await evaluate(`${learningRetry}.focus()`);
+await evaluate(`${tool("details")}.click(); ${learningRetry}.focus()`);
 await send("Input.dispatchKeyEvent", {type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
 await send("Input.dispatchKeyEvent", {type: "char", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13});
 await send("Input.dispatchKeyEvent", {type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13});
@@ -160,6 +196,7 @@ await waitFor(`${learningStatus}?.textContent.startsWith("Continued without savi
 await evaluate(`${editNote}.value = ${JSON.stringify(unsent)}`);
 
 // The actual cross-panel recut -> approve cut -> regenerate style journey.
+await evaluate(`${mode("cut")}.click()`);
 await waitFor(`!${id("cut-send")}.disabled`);
 await evaluate(`Array.from(${transcript}.querySelectorAll("button")).find(b => b.textContent === "Restore removal 1").click()`);
 await waitFor(`${editApproval}.textContent.includes("cut request") && ${editApprove}.disabled`);
@@ -167,13 +204,23 @@ await waitFor(`${id("edit-stage-header")}.textContent.includes("Stale edit previ
 if (!(await evaluate(`${editNote}.value === ${JSON.stringify(unsent)}`))) throw Error("Recut lost unsent note");
 await evaluate(`${approve}.click()`);
 await waitFor(`!${id("edit-start")}.hidden && !${id("edit-start")}.disabled`);
+await evaluate(`${id("cut-continue")}.click()`);
+await waitFor(`!document.querySelector("#workspace-edit").hidden`);
 const beforeRegeneration = await evaluate(`${editResult}.textContent`);
 await evaluate(`${id("edit-start")}.click()`);
 await waitFor(`${editResult}.textContent !== ${JSON.stringify(beforeRegeneration)} && !${editApprove}.disabled
   && ${editVideo}.readyState >= 2`);
 await evaluate(`${editApprove}.click()`);
-await waitFor(`${editApproval}.textContent.startsWith("Approved edit")`);
+await waitFor(`${editApproval}.textContent === "This draft is approved."`);
 
+const masterStart = id("master-start"), masterReady = id("master-ready");
+await evaluate(`${tool("export")}.click()`);
+await waitFor(`!${masterStart}.hidden && !${masterStart}.disabled`);
+await evaluate(`${masterStart}.click()`);
+await waitFor(`${masterReady}.querySelectorAll("a").length === 2 && ${masterStart}.hidden`);
+const masterFiles = await evaluate(`Promise.all([... ${masterReady}.querySelectorAll("a")].map(
+  async link => (await fetch(link.href, {method: "HEAD"})).status))`);
+if (masterFiles.some(status => status !== 200)) throw Error("Master files are not downloadable");
 await send("Emulation.setDeviceMetricsOverride", {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
 if (!(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth + 1
   && ${editApprove}.getBoundingClientRect().width <= window.innerWidth`))) throw Error("Mobile overflow");
@@ -221,12 +268,14 @@ def prepare(parts, principal, project, root):
             return super().analyze(request)
 
     learning = LearningWorker(parts.learning, FixtureLearning())
+    master = MasterWorker(parts.masters)
 
     class Workers:
         ticks = 0
         def run_once(self):
             cuts.run_once()
             edits.run_once()
+            master.run_once()
             self.ticks += 1
             if self.ticks % 4 == 0:
                 learning.run_once()

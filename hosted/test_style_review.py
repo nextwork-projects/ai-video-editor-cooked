@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from hosted.access import new_access
 from hosted.admission import DEVELOPMENT, PAYMENT, STAGING, GrantEvent, new_admission
-from hosted.style_analysis import AnalysisReport, CaptionGuidance, PacingGuidance, TeardownAnalysis
+from hosted.style_analysis import TEARDOWN, AnalysisReport, CaptionGuidance, PacingGuidance, TeardownAnalysis
 from hosted.style_drafts import (STYLE_REFERENCE, DraftScope, InMemoryStyleDrafts, ReferenceObject,
                                  StyleDrafts, StyleDraftWorker)
 
@@ -71,14 +71,32 @@ class StyleReviewTests(TestCase):
             self.assertNotIn(private, encoded)
 
     def test_typed_correction_changes_real_adapter_result_without_new_selection_or_approval(self):
+        from hosted.test_style_drafts import DraftTests
+
         pending = self.submit(("pacing",))
         adapter = TeardownAnalysis(validate_media=Mock(return_value=None), max_bytes=5)
-        visual = Mock()
-        visual.measure_video.return_value = {"duration_s": 30, "cuts": [2.0, 4.0]}
-        with patch("hosted.style_analysis.import_module", return_value=visual):
+        tools = DraftTests.load_tools()
+        look = tools[f"{TEARDOWN}.look"]
+        visual = tools[f"{TEARDOWN}.visual"]
+        look_row = {
+            "captions": {"present": True, "y_pct": 70, "x_pct": 50, "size_pct": 4,
+                         "words_per_caption": 3, "lines": 1, "case": "sentence", "stack_pct": 0},
+            "face": {"present_pct": 80, "x_pct": 50, "y_pct": 30, "height_pct": 25, "framing": "close"},
+            "graphics": {"share_pct": 0, "per_min": 0, "hold_s": None, "ease_in_s": None, "palette": []},
+        }
+        visual_row = {"width": 720, "height": 1280, "duration_s": 30, "cuts": [2.0, 4.0],
+                      "cut_kinds": ["hard", "hard"], "median_shot_s": 15.0, "cuts_per_10s": 0.67,
+                      "zooms": [], "camera": {"pan_per_min": 0.0, "shake_pct": 0}}
+        with patch("hosted.style_analysis.import_module", side_effect=tools.__getitem__), \
+                patch.object(look, "ocr_engine", return_value=("vision", Mock())), \
+                patch.object(look, "face_detector", return_value=None), \
+                patch.object(look, "measure_video", return_value=look_row), \
+                patch.object(visual, "measure_video", return_value=visual_row) as visual_measure:
             self.assertTrue(self.worker(adapter).run(pending.draft_id))
         first = self.api.status(self.owner, pending.draft_id)
-        self.assertEqual(first.outcome, "partial")
+        # Full quick-mode measurement completes on both clips even though only pacing was
+        # requested (traits no longer limit measurement); coverage still gates pacing only.
+        self.assertEqual(first.outcome, "complete")
         self.assert_proposal(first, approved=False)
         self.assertEqual(first.draft.pacing, PacingGuidance(4))
         self.assertEqual(first.coverage.pacing_analyzed, 2)
@@ -111,7 +129,7 @@ class StyleReviewTests(TestCase):
         self.assertEqual(self.worker().pending_ids(), ())
         self.instagram.list_media.assert_called_once_with(self.scope, _HANDLE)
         self.assertEqual(self.instagram.open_media.call_count, 2)
-        self.assertEqual(visual.measure_video.call_count, 2)
+        self.assertEqual(visual_measure.call_count, 2)
 
     def test_private_reference_binding_is_exact_ordered_and_never_returned(self):
         ids = ("upload-secret-a", "upload-secret-c", "upload-secret-b")
@@ -246,7 +264,7 @@ class StyleReviewTests(TestCase):
 
         with ThreadPoolExecutor(2) as pool:
             results = tuple(pool.map(correct, (7, 9)))
-        self.assertCountEqual([result.reason for result in results], ["incomplete_coverage", "stale_version"])
+        self.assertCountEqual([result.reason for result in results], [None, "stale_version"])
         current = self.api.status(self.owner, first.draft_id)
         self.assertIn(current, results)
         self.assert_proposal(current, approved=False)

@@ -106,6 +106,58 @@ class LearningTests(unittest.TestCase):
         for check in (self.h.edits.learning_prerequisite, self.h.edits.master_prerequisite):
             self.assertTrue(check(self.owner, self.project.id, self.preview)["prerequisite_only"])
 
+    def test_saved_candidate_reaches_next_preview_and_forget_stops_application(self):
+        self.change("bigger captions", "caption_size_up")
+        state = self.ready()
+        proposal = state["proposal_id"]
+        save = self.learning.save_preferences
+        settings = ["captions.size_pct"]
+        with self.assertRaises(LearningError):
+            save(self.owner, self.project.id, proposal, "1", "account", ["music"])
+        with self.assertRaises((ProjectError, LearningError)):
+            save(self.other, self.project.id, proposal, "1", "account", settings)
+        rule, = save(self.owner, self.project.id, proposal, "1", "account", settings)["preferences"]
+        self.assertEqual((rule["value"], rule["applied"]), (9, 0))
+        self.assertEqual(save(self.owner, self.project.id, proposal, "1", "account", settings)["preferences"], [rule])
+        self.assertTrue(self.learning.status(self.owner, self.project.id)["saved"])
+        rules = save(self.owner, self.project.id, proposal, "1", "project", settings)["preferences"]
+        self.assertEqual([r["scope"] for r in rules], ["account", "project"])
+
+        second_id = "1" * 32
+        second_cut = "c" * 32
+        with self.parts.database.transaction() as connection:
+            connection.execute(
+                "INSERT INTO projects (id, account, program, command, created_at, stage, style_pin, cut_revision) "
+                "SELECT ?, account, program, 'next-taste-project', created_at, 'cut_review', style_pin, ? "
+                "FROM projects WHERE id = ?", (second_id, second_cut, self.project.id))
+            manifest = self.parts.cuts.store.revision(self.scope, "a" * 32)
+            connection.execute(
+                "INSERT INTO cut_revisions (id, project_id, manifest) VALUES (?, ?, ?)",
+                (second_cut, second_id, json.dumps({**manifest, "id": second_cut})))
+            connection.execute(
+                "INSERT INTO cut_approvals (id, project_id, revision, approved_at) VALUES (?, ?, ?, ?)",
+                ("2" * 32, second_id, second_cut, "1970-01-01T00:00:00Z"))
+        second = self.parts.projects.open(self.owner, second_id)
+        self.h.project = second
+        self.h.start("c" * 32)
+        job = self.h.store.claim()
+        self.assertEqual(json.loads(job["guidance"])["captions"]["size_pct"], 9)
+        snapshot = json.loads(job["taste_snapshot"])
+        self.assertEqual([rule["scope"] for rule in snapshot["rules"]], ["account"])
+        data = edit_fixtures.synthetic_manifest(job, cut_sha=hashlib.sha256(b"cut-bytes").hexdigest(), cut_bytes=9)
+        data.update(id="e" * 32, artifact={**data["artifact"], "key": "d" * 64})
+        self.assertTrue(self.h.store.publish(job, data))
+        self.assertEqual(self.learning.preferences(self.owner, second.id)["preferences"][0]["applied"], 1)
+        self.h.edits.approve(self.owner, second.id, data["id"])
+        self.assertTrue(Worker(self.learning).run_once())
+        self.assertEqual(self.learning.status(self.owner, second.id)["state"], "ready")
+        remaining = self.learning.forget_preference(self.owner, second.id, rule["id"])
+        self.assertEqual(remaining, {"preferences": []})
+        with self.parts.database.transaction() as connection:
+            connection.execute("UPDATE projects SET stage = 'cut_review' WHERE id = ?", (second.id,))
+        self.h.start(second_cut)
+        self.assertEqual(json.loads(self.h.store.claim()["guidance"])["captions"]["size_pct"], 6.0)
+
     def test_original_scope_in_old_null_revision_and_cumulative_evidence(self):
         first = self.change("make captions bigger only for this video", "caption_size_up")
         with self.parts.database.transaction() as connection:

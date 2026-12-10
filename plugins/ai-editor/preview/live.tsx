@@ -27,6 +27,7 @@ class Live extends EventTarget {
   pend: number | null = null;   // a seek or mute asked for before the Player is up
   mute = false;
   draw?: (p: Plan, rate: number) => void;
+  dispose?: () => void;
   comp: React.FC<Record<string, unknown>> = StyleEdit as unknown as React.FC<Record<string, unknown>>;
   constructor(plan: Plan) { super(); this.plan = plan; }
   fire(t: string) { this.dispatchEvent(new Event(t)); }
@@ -120,9 +121,20 @@ function mount(el: HTMLElement, plan: Plan, comp?: React.FC<Record<string, unkno
   const live = new Live(plan);
   if (comp) live.comp = comp;
   live.setPlan(plan);
-  el.addEventListener("click", () => live.fire("click"));
-  createRoot(el).render(<View live={live} />);
+  const click = () => live.fire("click");
+  el.addEventListener("click", click);
+  const root = createRoot(el);
+  root.render(<View live={live} />);
+  live.dispose = () => {
+    el.removeEventListener("click", click);
+    root.unmount();
+    live.p = null;
+    live.draw = undefined;
+  };
   return live;
 }
 
-(window as unknown as { CookedLive: { mount: typeof mount; mountScene: typeof mountScene } }).CookedLive = { mount, mountScene };
+const player = { mount, mountScene };
+const browser = window as unknown as { CookedLive: typeof player; KembarPlayer: typeof player };
+browser.CookedLive = player;
+browser.KembarPlayer = player;

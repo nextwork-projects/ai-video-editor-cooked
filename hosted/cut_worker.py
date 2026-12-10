@@ -150,6 +150,103 @@ class OpenAIEditorial:
             raise CutError("provider_decision_invalid") from None
 
 
+def _norm_words(text):
+    return re.findall(r"[0-9a-zà-ÿ']+", text.lower())
+
+
+def _transcript_words(transcript):
+    """Flat normalized words plus each phrase's start time, from transcript.txt lines."""
+    words, starts = [], []
+    for line in transcript.splitlines():
+        matched = re.match(r"^(?:\(\+\d+\.\d+s\)\s*)?\[(\d+\.\d+)-\d+\.\d+\]\s*(.*)$", line.strip())
+        if not matched:
+            continue
+        body = re.sub(r"\s*\[[^\]]*of speech not transcribed\]", "", matched.group(2))
+        for word in _norm_words(body):
+            words.append(word)
+            starts.append(float(matched.group(1)))
+    return words, starts
+
+
+class LocalEditorial:
+    """Deterministic local editorial provider: no egress, no credentials.
+
+    Parses the candidate evidence retakes.py already computed and applies only
+    the conservative rules from EDITORIAL_PROMPT that code can decide safely:
+    cut the broken earlier attempt of a restart, cut a trailing fragment that
+    goes nowhere, cut meta talk and alternate hooks, and cut fillers (the
+    listed soft-filler candidates plus standalone hard um/uh tokens, which
+    upstream always cuts). Anything ambiguous is kept.
+    """
+
+    name = "local"
+    prompt_hash = hashlib.sha256(b"kembar local editorial heuristic v1").hexdigest()
+
+    @classmethod
+    def from_env(cls):
+        if os.environ.get("KEMBAR_CUT_EDITORIAL_PROVIDER") != "local":
+            return None
+        return cls()
+
+    def decide(self, transcript, candidates, timeout):
+        words, starts = _transcript_words(transcript)
+        spans, taken = [], []
+
+        def located(quote, at, after=-1):
+            wanted = _norm_words(quote)
+            if not wanted:
+                return None
+            hits = [i for i in range(len(words) - len(wanted) + 1)
+                    if words[i:i + len(wanted)] == wanted and i > after]
+            if not hits:
+                return None
+            best = min(hits, key=lambda i: abs(starts[i] - at))
+            return best, best + len(wanted) - 1, hits.index(best) + 1
+
+        def offer(quote, kind, at, after=-1):
+            found = located(quote, at, after)
+            if not found:
+                return
+            first, last, occurrence = found
+            if any(first <= b and a <= last for a, b in taken):
+                return
+            taken.append((first, last))
+            spans.append({"text": quote, "kind": kind, "occurrence": occurrence})
+
+        for line in candidates.splitlines():
+            line = line.strip()
+            alt = re.match(r'^- hook \d+: (\d+\.\d+)s "(.*)"$', line)
+            if alt:
+                offer(alt.group(2), "alt_hook", float(alt.group(1)))
+                continue
+            matched = re.match(r'^- (\d+\.\d+)s `(retake|false_start|meta|filler)` "(.*?)"(?: -> said again: "(.*)")?$', line)
+            if not matched:
+                continue
+            at, kind, text, second = float(matched.group(1)), matched.group(2), matched.group(3), matched.group(4)
+            if kind == "meta":
+                offer(text, "meta", at)
+            elif kind == "filler":
+                offer(text, "filler", at)
+            elif second:
+                here, again = len(_norm_words(text)), len(_norm_words(second))
+                if again >= max(2, int(here * 0.8)):
+                    offer(text, kind, at)
+                else:
+                    first = located(text, at)
+                    offer(second, "false_start", at, after=first[1] if first else -1)
+            else:
+                offer(text, "false_start", at)
+        # Hard fillers are not listed individually in candidates.md (only
+        # counted, "always cut"): offer each standalone um/uh token.
+        for word, at in zip(words, starts):
+            if word in ("um", "uh", "erm", "ehm", "umm", "uhh"):
+                offer(word, "filler", at)
+        covered = sum(last - first + 1 for first, last in taken)
+        if words and covered >= len(words):
+            return {"spans": []}, "local-heuristic-1"
+        return {"spans": spans}, "local-heuristic-1"
+
+
 def editorial_http():
     """Trusted one-shot transport, called only by OpenAIEditorial over private pipes."""
     private = json.load(sys.stdin)
@@ -273,14 +370,33 @@ class Engine:
         source_sha = file_digest(source)
         asr_model_sha = tree_digest(self.model_dir, MODEL_FILES)
         raw_path = directory / "words.raw.json"
+        parent_mirror = ((parent or {}).get("provenance") or {}).get("mirror") or {}
+        parent_flipped = bool(parent_mirror.get("flipped", False))
+        flip_applied = parent_flipped
         if parent:
             if parent["provenance"]["asr_model_sha256"] != asr_model_sha:
                 raise CutError("processing_failed")
             words = parent["raw"]
-            plan, pause, keeps, restored = corrected_plan(parent, json.loads(job["correction"]))
+            change = json.loads(job["correction"])
+            plan, pause, keeps, restored = corrected_plan(parent, change)
+            if isinstance(change, dict) and change.get("flip") is not None:
+                flip_applied = bool(change["flip"])
             editor, model, prompt = (parent["provenance"][k]
                                      for k in ("editorial_provider", "editorial_model", "prompt_sha256"))
         else:
+            # Mirror probe (upstream mirror.py): detection only, never auto-flips.
+            mirror = {"suspected": False, "flipped": False}
+            try:
+                script("mirror.py", source, directory)
+                got = load(directory / "mirror.json")
+                mirror["suspected"] = bool(got.get("mirrored"))
+                for key, out_key in (("plain", "plain"), ("flipped", "flipped_score")):
+                    if isinstance(got.get(key), (int, float)):
+                        mirror[out_key] = float(got[key])
+                if got.get("why"):
+                    mirror["why"] = str(got["why"])[:200]
+            except Exception:  # noqa: BLE001 - probe is advisory, never blocks the cut
+                mirror["why"] = "probe unavailable"
             transcribe(source, raw_path)
             words = [word for word in load(raw_path) if word["type"] == "word"]
             if not words:
@@ -292,7 +408,12 @@ class Engine:
                                               (directory / "candidates.md").read_text(encoding="utf-8"),
                                               remaining())
             plan, pause, keeps, restored = editorial_plan(decision, words), None, [], []
-            editor, prompt = provider.name, PROMPT_HASH
+            editor, prompt = provider.name, getattr(provider, "prompt_hash", PROMPT_HASH)
+        if parent:
+            mirror = {"suspected": bool(parent_mirror.get("suspected", False)), "flipped": flip_applied}
+            for key in ("plain", "flipped_score", "why"):
+                if key in parent_mirror:
+                    mirror[key] = parent_mirror[key]
         dump(raw_path, words)
         dump(directory / "plan.json", plan)
         command(sys.executable, "-c", RESOLVE, SCRIPTS, directory)
@@ -308,13 +429,15 @@ class Engine:
         else:
             script("build_timeline.py", *args)
         report = load(directory / "report.json")
-        if report["splices_in_speech"] or abs(report["duration"] - source_s) > 0.001:
-            raise CutError("processing_failed")  # No human splice listener in a background job.
+        if report["splices_in_speech"]:
+            raise CutError("unsafe_batch" if parent and "batch" in change else "processing_failed")
+        if abs(report["duration"] - source_s) > 0.001:
+            raise CutError("processing_failed")
         timeline = [[s["start"], s["end"]] for s in load(directory / "decisions.json")]
-        if parent and timeline == parent["timeline"]:
+        if parent and timeline == parent["timeline"] and flip_applied == parent_flipped:
             raise CutError("no_change")
         script("render.py", source, directory, "--no-hw", "--crf", settings["crf"],
-               "--max", settings["max_short_side"])
+               "--max", settings["max_short_side"], *(("--flip",) if flip_applied else ()))
         video, heard = directory / "cut.mp4", directory / "cut.transcript.json"
         artifact = {"sha256": file_digest(video), "bytes": video.stat().st_size}
         transcribe(video, heard)
@@ -344,6 +467,7 @@ class Engine:
                                 "faster-whisper", "ctranslate2", "av", "onnxruntime", "tokenizers",
                                 "huggingface-hub", "numpy"))),
             "editorial_provider": editor, "editorial_model": model, "prompt_sha256": prompt,
+            "mirror": mirror,
             "settings": {**settings, "resolved_pause": report["max_pause_s"]},
         }
         return {"binding": binding(job), "source_sha256": source_sha, "source_s": source_s, "source_fps": report["fps"],
@@ -412,7 +536,7 @@ def main(argv=None):
     try:
         provider = OpenAIEditorial.from_env()
     except CutError:
-        provider = None
+        provider = LocalEditorial.from_env()
     model_dir = os.environ.get("KEMBAR_CUT_WHISPER_DIR", "")
     model_ready = (model_dir and Path(model_dir).is_absolute()
                    and all((Path(model_dir) / name).is_file() for name in MODEL_FILES))

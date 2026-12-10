@@ -1,22 +1,22 @@
 <section class="panel narrow" aria-labelledby="access-title">
-  <h1 id="access-title">Your next edit starts here.</h1>
-  <p class="lede">Sign in with the email address you joined the early-access list with. We send a one-time link; no password is needed.</p>
+  <h1 id="access-title" data-i18n="acc.title">Your next edit starts here.</h1>
+  <p class="lede" data-i18n="acc.lede">Sign in with the email address you joined the early-access list with. We send a one-time link; no password is needed.</p>
 
   <form id="request-form" novalidate>
     <div class="field">
-      <label for="email">Email address</label>
+      <label for="email" data-i18n="acc.email.label">Email address</label>
       <input id="email" name="email" type="email" inputmode="email" autocomplete="email"
              spellcheck="false" required aria-describedby="email-note">
-      <p class="field-note" id="email-note">Use the same address you registered with.</p>
+      <p class="field-note" id="email-note" data-i18n="acc.email.note">Use the same address you registered with.</p>
     </div>
-    <button class="primary" type="submit" id="request-button">Send sign-in link</button>
+    <button class="primary" type="submit" id="request-button" data-i18n="acc.send">Send sign-in link</button>
   </form>
 
   <div id="access-status" class="status" role="status" aria-live="polite"></div>
 
   <section id="link-state" class="panel inset" hidden aria-labelledby="link-title">
-    <h2 id="link-title">Opening your link</h2>
-    <p id="link-message">Checking this sign-in link…</p>
-    <button class="secondary" type="button" id="link-retry" hidden>Use the form again</button>
+    <h2 id="link-title" data-i18n="acc.link.title">Opening your link</h2>
+    <p id="link-message" data-i18n="acc.link.checking">Checking this sign-in link…</p>
+    <button class="secondary" type="button" id="link-retry" hidden data-i18n="acc.link.retry">Use the form again</button>
   </section>
 </section>

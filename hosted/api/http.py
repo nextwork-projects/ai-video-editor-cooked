@@ -27,10 +27,11 @@ import json
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from ..config import Config, ConfigError
 from ..private_references import MAX_REFERENCE_BYTES
+from ..style_analysis import CaptionGuidance, PacingGuidance
 from ..uploads import MAX_BYTES
 from ..web import PAGES, asset, render
 from .app import Application, ApiError, BRAND_ASSETS, Composition, SESSION_COOKIE
@@ -41,32 +42,47 @@ MIME = {
     ".css": "text/css; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
     ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
 }
 CSP = ("default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; "
-       "img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-ASSET_NAMES = ("app.css", "app.js")
+       "img-src 'self' data:; media-src 'self'; font-src 'self'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
+ASSET_NAMES = ("app.css", "app.js", "fonts/archivo-latin.woff2")
 PROJECT_ROUTE = re.compile(r"^/work/([0-9a-f]{32})$")
+EDITOR_ROUTE = re.compile(r"^/work/([0-9a-f]{32})/editor$")
 DELETE_PREVIEW = re.compile(r"^/api/work/([0-9a-f]{32})/delete-preview$")
 DELETE_PROJECT = re.compile(r"^/api/work/([0-9a-f]{32})/delete$")
 CUT_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/cut$")
-CUT_REQUEST = re.compile(r"^/api/work/([0-9a-f]{32})/cut/(start|corrections|approve|styling-eligibility)$")
+CUT_REQUEST = re.compile(r"^/api/work/([0-9a-f]{32})/cut/(start|corrections|batch|approve|styling-eligibility)$")
 CUT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/cut/([0-9a-f]{32})/(video|captions)$")
 CUT_BODY_FIELDS = {"start": set(), "corrections": {"revision", "text"},
-                   "approve": {"revision"}, "styling-eligibility": {"revision"}}
+                   "approve": {"revision"}, "styling-eligibility": {"revision"},
+                   "batch": {"revision", "selection"}}
+DRAFT_HISTORY = re.compile(r"^/api/work/([0-9a-f]{32})/(cut|edit)/history$")
+EDIT_TIMELINE = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/timeline$")
+EDIT_COMPOSITION = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/composition$")
+EDIT_COMPOSITION_MEDIA = re.compile(EDIT_COMPOSITION.pattern[:-1] + r"/media/([^?]+)$")
+PLAYER_BUNDLE = re.compile(r"^/assets/editor-player/(live\.js|chunks/[\w-]+\.js)$")
+PLAYER_FONT = re.compile(r"^/assets/editor-fonts/(s/[a-z0-9]+/v[0-9]+/[\w-]+\.(woff2|woff|ttf|otf))$")
+EDIT_OVERLAY = re.compile(r"^/api/work/([0-9a-f]{32})/edit/overlay$")
+MASTER = re.compile(r"^/api/work/([0-9a-f]{32})/master$")
+MASTER_DOWNLOAD = re.compile(r"^/api/work/([0-9a-f]{32})/master/([0-9a-f]{32})/(video|export)$")
 EDIT_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/edit$")
 EDIT_START = re.compile(r"^/api/work/([0-9a-f]{32})/edit/start$")
 EDIT_REVISE = re.compile(r"^/api/work/([0-9a-f]{32})/edit/revise$")
-EDIT_APPROVAL = re.compile(r"^/api/work/([0-9a-f]{32})/edit/(approve|learning-prerequisite|master-prerequisite)$")
+EDIT_APPROVAL = re.compile(r"^/api/work/([0-9a-f]{32})/edit/(approve|learning-prerequisite|master-prerequisite|stills-approve|stills-reject)$")
+STILLS_SHEET = re.compile(r"^/api/work/([0-9a-f]{32})/edit/stills/sheet$")
 EDIT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/video$")
 EDIT_BODY_FIELDS = {"start": {"revision"}, "revise": {"revision", "text", "consent"}}
 LEARNING_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/learning$")
 LEARNING_COMMAND = re.compile(r"^/api/work/([0-9a-f]{32})/learning/(request|retry)$")
+TASTE = re.compile(r"^/api/work/([0-9a-f]{32})/learning/preferences(?:/(save|forget))?$")
 SOURCE_UPLOAD = re.compile(r"^/api/work/([0-9a-f]{32})/source$")
 STYLE_PIN = re.compile(r"^/api/work/([0-9a-f]{32})/style$")
 STYLE_BODY_FIELDS = {"style_id", "version", "instructions"}
 STYLE_DRAFTS = re.compile(r"^/api/styles/drafts$")
 STYLE_DRAFT = re.compile(r"^/api/styles/drafts/([0-9a-f]{32})$")
-STYLE_DRAFT_COMMAND = re.compile(r"^/api/styles/drafts/([0-9a-f]{32})/(approve|save)$")
+STYLE_DRAFT_COMMAND = re.compile(r"^/api/styles/drafts/([0-9a-f]{32})/(approve|save|correct|cancel)$")
 STYLE_DRAFT_FIELDS = {"traits", "instructions", "reference_ids"}
 
 
@@ -238,10 +254,12 @@ class Handler(BaseHTTPRequestHandler):
         return (scheme.lower() == "bearer"
                 and hmac.compare_digest(presented.strip().encode("utf-8"), token.encode("utf-8")))
 
-    def _cut_video(self, stream, size):
+    def _cut_video(self, stream, size, download_name=None, content_type="video/mp4"):
         with stream:
             start, end, status = 0, size - 1, 200
             headers = {"Accept-Ranges": "bytes", "Cross-Origin-Resource-Policy": "same-origin"}
+            if download_name:
+                headers["Content-Disposition"] = f'attachment; filename="{download_name}"'
             if (value := self.headers.get("Range")) is not None:
                 match = re.fullmatch(r"bytes=([0-9]{0,19})-([0-9]{0,19})", value)
                 if match:
@@ -256,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
                 status = 206
                 headers["Content-Range"] = f"bytes {start}-{end}/{size}"
             remaining = end - start + 1
-            self._send(status, content_type="video/mp4", headers=headers, length=remaining)
+            self._send(status, content_type=content_type, headers=headers, length=remaining)
             if self.command == "HEAD":
                 return
             stream.seek(start)
@@ -271,7 +289,8 @@ class Handler(BaseHTTPRequestHandler):
     # --------------------------------------------------------------------- GET
     def do_HEAD(self):
         path = urlsplit(self.path).path
-        if CUT_MEDIA.fullmatch(path) or EDIT_MEDIA.fullmatch(path):
+        if (CUT_MEDIA.fullmatch(path) or EDIT_MEDIA.fullmatch(path) or MASTER_DOWNLOAD.fullmatch(path)
+                or EDIT_COMPOSITION_MEDIA.fullmatch(path)):
             self.do_GET()
         else:
             self._error(Refused(404, "not_found"))
@@ -297,6 +316,31 @@ class Handler(BaseHTTPRequestHandler):
                     self._redirect("/access")
                     return
                 self._html("project")
+                return
+            if match := EDITOR_ROUTE.fullmatch(path):
+                principal = self._principal()
+                if principal is None:
+                    self._redirect("/access")
+                    return
+                self.app.open_project(principal, match[1])
+                self._html("editor")
+                return
+            if match := PLAYER_BUNDLE.fullmatch(path):
+                from ..editor_preview import player_bundle
+                try:
+                    body = player_bundle(match[1])
+                except OSError:
+                    raise Refused(404, "not_found") from None
+                self._send(200, body, content_type=MIME[".js"])
+                return
+            if match := PLAYER_FONT.fullmatch(path):
+                self._require_principal()
+                from ..editor_preview import player_font
+                try:
+                    body = player_font(match[1])
+                except FileNotFoundError:
+                    raise Refused(404, "not_found") from None
+                self._send(200, body, content_type="font/" + match[2])
                 return
             if path.startswith("/assets/"):
                 name = path[len("/assets/"):]
@@ -345,19 +389,75 @@ class Handler(BaseHTTPRequestHandler):
             if match := EDIT_STATUS.fullmatch(path):
                 self._json(200, self.app.edit(self._require_principal(), match[1], "status"))
                 return
+            if (match := TASTE.fullmatch(path)) and match[2] is None:
+                self._json(200, self.app.learning(self._require_principal(), match[1], "preferences"))
+                return
             if match := LEARNING_STATUS.fullmatch(path):
                 self._json(200, self.app.learning(self._require_principal(), match[1], "status"))
+                return
+            if match := STILLS_SHEET.fullmatch(path):
+                principal = self._require_principal()
+                try:
+                    query = parse_qs(urlsplit(self.path).query, max_num_fields=8)
+                except ValueError:
+                    raise Refused(404, "not_found") from None
+                job_ids, grants = query.get("job", []), query.get("playback", [])
+                if len(job_ids) != 1 or len(grants) != 1 or not re.fullmatch(r"[0-9a-f]{32}", job_ids[0]):
+                    raise Refused(404, "not_found")
+                stream, size = self.app.stills_sheet(principal, match[1], job_ids[0], grants[0])
+                with stream:
+                    self._send(200, stream.read(), content_type="image/png",
+                               headers={"Cross-Origin-Resource-Policy": "same-origin"})
+                return
+            if match := DRAFT_HISTORY.fullmatch(path):
+                principal = self._require_principal()
+                try:
+                    before = parse_qs(urlsplit(self.path).query, max_num_fields=8).get("before", [])
+                except ValueError:
+                    raise Refused(400, "invalid_request") from None
+                if len(before) > 1 or (before and not re.fullmatch(r"[0-9a-f]{32}", before[0])):
+                    raise Refused(400, "invalid_request")
+                command = self.app.cut if match[2] == "cut" else self.app.edit
+                self._json(200, command(principal, match[1], "history", before=before[0] if before else None))
+                return
+            if match := EDIT_TIMELINE.fullmatch(path):
+                self._json(200, self.app.edit(self._require_principal(), match[1], "timeline", revision=match[2]))
+                return
+            if match := EDIT_COMPOSITION.fullmatch(path):
+                self._json(200, self.app.edit(self._require_principal(), match[1], "composition",
+                                              revision=match[2]))
+                return
+            if match := EDIT_COMPOSITION_MEDIA.fullmatch(path):
+                stream, size, kind = self.app.edit(self._require_principal(), match[1], "composition",
+                                                  revision=match[2], asset_name=unquote(match[3]))
+                self._cut_video(stream, size, content_type=kind)
+                return
+            if match := MASTER.fullmatch(path):
+                self._json(200, self.app.master(self._require_principal(), match[1], "status"))
+                return
+            if match := MASTER_DOWNLOAD.fullmatch(path):
+                principal = self._require_principal()
+                if match[3] == "export":
+                    data = self.app.master(principal, match[1], "export", job_id=match[2])
+                    self._send(200, data, content_type="application/zip",
+                               headers={"Content-Disposition": f'attachment; filename="kembar-edit-{match[2][:8]}.zip"'})
+                else:
+                    media = self.app.master(principal, match[1], "download", job_id=match[2])
+                    self._cut_video(*media, download_name=f"kembar-master-{match[2][:8]}.mp4")
                 return
             if match := EDIT_MEDIA.fullmatch(path):
                 principal = self._require_principal()
                 try:
-                    grant = parse_qs(urlsplit(self.path).query, max_num_fields=8).get("playback", [])
+                    query = parse_qs(urlsplit(self.path).query, max_num_fields=8)
                 except ValueError:
                     raise Refused(404, "not_found") from None
-                if len(grant) != 1:
+                grant = query.get("playback", [])
+                download = query.get("download", [])
+                if len(grant) != 1 or len(download) > 1 or (download and download != ["1"]):
                     raise Refused(404, "not_found")
                 media = self.app.edit(principal, match[1], "video", revision=match[2], playback=grant[0])
-                self._cut_video(*media)
+                name = f"kembar-edit-{match[2][:8]}.mp4" if download else None
+                self._cut_video(*media, download_name=name)
                 return
             if match := CUT_MEDIA.fullmatch(path):
                 principal = self._require_principal()
@@ -450,6 +550,44 @@ class Handler(BaseHTTPRequestHandler):
             if match := STYLE_DRAFT_COMMAND.fullmatch(path):
                 principal = self._require_principal()
                 action = match[2]
+                if action == "cancel":
+                    if payload != {}:
+                        raise Refused(400, "invalid_request",
+                                      "Send an empty request to cancel the analysis.")
+                    self._json(200, self.app.cancel_style_draft(principal, match[1]))
+                    return
+                if action == "correct":
+                    if (not {"version"} <= set(payload) <= {"version", "captions", "pacing"}
+                            or type(payload["version"]) is not str
+                            or not any(payload.get(name) is not None for name in ("captions", "pacing"))):
+                        raise Refused(400, "invalid_request",
+                                      "Send the exact proposal version and adjusted caption or pacing settings.")
+                    captions = pacing = None
+                    if payload.get("captions") is not None:
+                        cap = payload["captions"]
+                        if type(cap) is not dict or set(cap) != {"present", "y_pct", "size_pct",
+                                                                 "words_per_caption", "lines", "case"}:
+                            raise Refused(400, "invalid_request",
+                                          "Provide adjusted caption or pacing settings.")
+                        try:
+                            captions = CaptionGuidance(cap["present"], cap["y_pct"], cap["size_pct"],
+                                                       cap["words_per_caption"], cap["lines"], cap["case"])
+                        except (ValueError, TypeError):
+                            raise Refused(400, "invalid_request",
+                                          "Provide adjusted caption or pacing settings.") from None
+                    if payload.get("pacing") is not None:
+                        pac = payload["pacing"]
+                        if type(pac) is not dict or set(pac) != {"cuts_per_min"}:
+                            raise Refused(400, "invalid_request",
+                                          "Provide adjusted caption or pacing settings.")
+                        try:
+                            pacing = PacingGuidance(pac["cuts_per_min"])
+                        except (ValueError, TypeError):
+                            raise Refused(400, "invalid_request",
+                                          "Provide adjusted caption or pacing settings.") from None
+                    self._json(200, self.app.correct_style_draft(
+                        principal, match[1], version=payload["version"], captions=captions, pacing=pacing))
+                    return
                 fields = {"version"} if action == "approve" else {"version", "name"}
                 if (set(payload) != fields
                         or any(type(payload[name]) is not str for name in fields)):
@@ -468,17 +606,52 @@ class Handler(BaseHTTPRequestHandler):
                 if set(payload) != CUT_BODY_FIELDS[action]:
                     raise Refused(400, "invalid_request", "Send only the fields for this cut request.")
                 answer = self.app.cut(principal, project, action,
-                                      revision=payload.get("revision"), text=payload.get("text"))
+                                      revision=payload.get("revision"), text=payload.get("text"),
+                                      selection=payload.get("selection"))
                 status = 202 if "outcome" in answer and answer["outcome"] == "queued" else 200
                 self._json(status, answer)
                 return
+            if match := EDIT_OVERLAY.fullmatch(path):
+                principal = self._require_principal()
+                if set(payload) == {"revision", "changes"}:
+                    answer = self.app.edit(principal, match[1], "overlay_batch", **payload)
+                    self._json(202 if answer["outcome"] == "queued" else 200, answer)
+                    return
+                fields = {"revision", "index", "width", "top"}
+                if set(payload) not in (fields, fields | {"start", "end"}):
+                    raise Refused(400, "invalid_request", "Send the overlay size and position with both times or neither.")
+                timing = (payload.pop("start"), payload.pop("end")) if "start" in payload else None
+                answer = self.app.edit(principal, match[1], "overlay", timing=timing, **payload)
+                self._json(202 if answer["outcome"] == "queued" else 200, answer)
+                return
+            if match := MASTER.fullmatch(path):
+                principal = self._require_principal()
+                if set(payload) != {"revision"}:
+                    raise Refused(400, "invalid_request", "Send only the approved edit revision.")
+                result = self.app.master(principal, match[1], "start", revision=payload["revision"])
+                self._json(200 if result["replayed"] else 202, result)
+                return
             if match := EDIT_START.fullmatch(path):
                 principal = self._require_principal()
-                if set(payload) != EDIT_BODY_FIELDS["start"]:
-                    raise Refused(400, "invalid_request", "Send only the cut revision for this styling request.")
-                answer = self.app.edit(principal, match[1], "start", revision=payload.get("revision"))
+                visual_consent = payload.get("visual_consent", False)
+                visual_endpoint = payload.get("visual_endpoint")
+                if (set(payload) - {"visual_consent", "visual_endpoint"} != EDIT_BODY_FIELDS["start"]
+                        or type(visual_consent) is not bool
+                        or (visual_consent and (not isinstance(visual_endpoint, str) or not visual_endpoint))
+                        or (not visual_consent and "visual_endpoint" in payload)):
+                    raise Refused(400, "invalid_request", "Send the cut revision and an optional visual consent choice.")
+                answer = self.app.edit(principal, match[1], "start", revision=payload.get("revision"),
+                                       consent=visual_consent, visual_endpoint=visual_endpoint)
                 status = 202 if answer["outcome"] == "queued" else 200
                 self._json(status, answer)
+                return
+            if (match := TASTE.fullmatch(path)) and match[2] is not None:
+                principal = self._require_principal()
+                fields = ({"proposal_id", "base_version", "preference_scope", "settings"}
+                          if match[2] == "save" else {"preference_id"})
+                if set(payload) != fields:
+                    raise Refused(400, "invalid_request", "Send only the fields for this preference request.")
+                self._json(200, self.app.learning(principal, match[1], match[2], **payload))
                 return
             if match := LEARNING_COMMAND.fullmatch(path):
                 principal = self._require_principal()

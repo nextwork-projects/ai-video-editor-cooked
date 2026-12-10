@@ -58,7 +58,7 @@ class DraftTests(TestCase):
         for secret in (*LEAK.split(), *extra, self.owner.account, self.owner.address):
             self.assertNotIn(secret, payload)
 
-    def test_latest_twelve_only_and_pending_before_worker(self):
+    def test_latest_nine_only_and_pending_before_worker(self):
         older = [video(f"post-{i}", 100 + i, views=10000 - i) for i in range(15)]
         rows = [older[i] for i in (5, 2, 12, 14, 0, 4, 11, 7, 1, 10, 3, 13, 6, 8, 9)]
         rows += [video("post-14", 95), video("undated-id", None), video("undated-id", "112"),
@@ -84,7 +84,7 @@ class DraftTests(TestCase):
         worker = self.worker(analyzer, instagram=instagram)
         pending = self.submit()
         self.assertEqual(pending.outcome, "pending")
-        self.assertEqual(pending.coverage, Coverage(12, captions_analyzed=0))
+        self.assertEqual(pending.coverage, Coverage(9, captions_analyzed=0))
         self.assertEqual(self.api.status(self.owner, pending.draft_id), pending)
         self.assertEqual(worker.pending_ids(), (pending.draft_id,))
         self.assertEqual(instagram.mock_calls, [])
@@ -95,10 +95,10 @@ class DraftTests(TestCase):
         instagram.list_media.assert_called_once_with(self.scope, "sample.creator")
         self.assertEqual([call.args for call in instagram.open_media.call_args_list],
                          [(self.scope, "sample.creator", id_) for id_ in
-                          ["extra-reel", *[f"post-{i}" for i in range(14, 3, -1)]]])
+                          ["extra-reel", *[f"post-{i}" for i in range(14, 6, -1)]]])
         status = self.api.status(self.owner, pending.draft_id)
         self.assertEqual(status.outcome, "complete")
-        self.assertEqual(status.coverage, Coverage(12, 12, 12, 12))
+        self.assertEqual(status.coverage, Coverage(9, 9, 9, 9))
         self.assertEqual(status.draft.captions.case, "upper")
         self.assertIsNone(status.draft.pacing)
         self.assertEqual(set(status.to_dict()["draft"]), {"captions"})
@@ -178,46 +178,47 @@ class DraftTests(TestCase):
         one_video.list_media.return_value = [video("one", 200)]
         analyzer = Mock()
         analyzer.analyze.side_effect = RuntimeError(LEAK)
-        for instagram, selected, reason in ((None, 0, "source_unavailable"),
-                                             (listing_error, 0, "source_unavailable"),
-                                             (no_videos, 0, "no_dated_videos"),
-                                             (one_video, 1, "no_measurements")):
+        for instagram, reason, coverage in ((None, "source_unavailable", Coverage(9, 0, 0, 0)),
+                                            (listing_error, "source_unavailable", Coverage(9, 0, 0, 0)),
+                                            (no_videos, "no_dated_videos", Coverage(9, 0, 0, 0)),
+                                            (one_video, "no_measurements", Coverage(1, 1, 0, 0))):
             with self.subTest(reason=reason):
                 pending = self.submit()
                 self.assertTrue(self.worker(analyzer, instagram=instagram).run(pending.draft_id))
                 status = self.api.status(self.owner, pending.draft_id)
                 self.assertEqual(status.outcome, "failed")
-                self.assertEqual(status.coverage, Coverage(12, selected, 0, 0))
+                self.assertEqual(status.coverage, coverage)
                 self.assertEqual(status.reason, reason)
                 self.assertIsNone(status.draft)
                 self.assertIn("reference", status.guidance.lower())
                 self.assert_no_leak(status)
         self.assertEqual(analyzer.analyze.call_count, 1)
 
-    def test_complete_clip_count_is_partial_when_a_requested_trait_is_unmeasured(self):
+    def test_complete_clip_count_is_complete_when_a_requested_trait_is_unmeasured(self):
         instagram, analyzer = Mock(), Mock()
-        instagram.list_media.return_value = [video(f"post-{i}", i + 1) for i in range(12)]
-        analyzer.analyze.return_value = AnalysisReport(pacing=PacingGuidance(4), pacing_indices=tuple(range(12)))
+        instagram.list_media.return_value = [video(f"post-{i}", i + 1) for i in range(9)]
+        analyzer.analyze.return_value = AnalysisReport(pacing=PacingGuidance(4), pacing_indices=tuple(range(9)))
         pending = self.submit(traits=["captions", "pacing"])
         self.assertTrue(self.worker(analyzer, instagram=instagram).run(pending.draft_id))
         status = self.api.status(self.owner, pending.draft_id)
-        self.assertEqual(status.outcome, "partial")
-        self.assertEqual(status.coverage, Coverage(12, 12, 12, 0, 12))
+        # Completion is analyzed == selected; the unmeasured captions trait shows in coverage.
+        self.assertEqual(status.outcome, "complete")
+        self.assertEqual(status.coverage, Coverage(9, 9, 9, 0, 9))
         self.assertEqual(set(status.to_dict()["draft"]), {"pacing"})
 
     def test_interrupted_listing_retains_yielded_clips_but_cannot_claim_complete(self):
         def interrupted():
-            yield from (video(f"post-{i}", i + 1) for i in range(12))
+            yield from (video(f"post-{i}", i + 1) for i in range(9))
             raise RuntimeError(LEAK)
 
         instagram, analyzer = Mock(), Mock()
         instagram.list_media.return_value = interrupted()
-        analyzer.analyze.return_value = AnalysisReport(pacing=PacingGuidance(4), pacing_indices=tuple(range(12)))
+        analyzer.analyze.return_value = AnalysisReport(pacing=PacingGuidance(4), pacing_indices=tuple(range(9)))
         pending = self.submit(traits=["pacing"])
         self.assertTrue(self.worker(analyzer, instagram=instagram).run(pending.draft_id))
         status = self.api.status(self.owner, pending.draft_id)
         self.assertEqual(status.outcome, "partial")
-        self.assertEqual(status.coverage, Coverage(12, 12, 12, pacing_analyzed=12))
+        self.assertEqual(status.coverage, Coverage(9, 9, 9, pacing_analyzed=9))
         self.assertEqual(status.reason, "listing_incomplete")
         self.assert_no_leak(status)
 
@@ -339,19 +340,23 @@ class DraftTests(TestCase):
             return io.BytesIO({"oversized": b"abcde", "unvalidated": b"no", "good": b"abcd"}[id_])
 
         def validate(path):
-            self.assertEqual(path.name, "clip.mp4")
+            self.assertIn(path.name, ("v2.mp4", "v3.mp4"))
             if path.read_bytes() == b"no":
                 return False
             self.assertEqual(path.read_bytes(), b"abcd")
 
         instagram.open_media.side_effect = open_media
+        faces = Mock(name="faces")
+        visual_row = {"width": 720, "height": 1280, "duration_s": 30, "cuts": [2.0, 4.0],
+                      "cut_kinds": ["hard", "hard"], "median_shot_s": 15.0, "cuts_per_10s": 0.67,
+                      "zooms": [], "camera": {"pan_per_min": 0.0, "shake_pct": 0}, "sheets": [LEAK]}
         with TemporaryDirectory() as directory, \
                 patch("hosted.style_analysis.import_module", side_effect=tools.__getitem__), \
                 patch.object(look, "ocr_engine", return_value=("vision", ocr)) as engine, \
+                patch.object(look, "face_detector", return_value=faces) as face_detector, \
                 patch.object(look, "measure_video", return_value=look_row) as caption, \
                 patch.object(look, "merge", wraps=look.merge) as merge, \
-                patch.object(visual, "measure_video", return_value={"duration_s": 30, "cuts": [2.0, 4.0],
-                                                                   "sheets": [LEAK]}) as pacing:
+                patch.object(visual, "measure_video", return_value=visual_row) as pacing:
             root = Path(directory).resolve()
             validator = Mock(side_effect=validate)
             worker = self.worker(TeardownAnalysis(validate_media=validator, max_bytes=4, workspace_root=root),
@@ -362,45 +367,62 @@ class DraftTests(TestCase):
             path = validator.call_args.args[0]
             self.assertEqual(path.parent.parent, root)
             engine.assert_called_once_with()
-            caption.assert_called_once_with(path, [], ocr=ocr, engine="vision")
-            merge.assert_called_once_with([{key: look_row[key] for key in ("captions", "face", "graphics")}], [], {})
-            pacing.assert_called_once_with(path, sheet_dir=None, pacing_only=True)
+            face_detector.assert_called_once_with()
+            caption.assert_called_once_with(path, [], ocr=ocr, faces=faces, engine="vision")
+            self.assertEqual(merge.call_args.args[0], [look_row])
+            self.assertEqual(len(merge.call_args.args[1]), 1)
+            self.assertEqual(merge.call_args.args[1][0]["duration_s"], 30)
+            self.assertIn("pace", merge.call_args.args[2])
+            pacing.assert_called_once()
+            self.assertEqual(pacing.call_args.args[0], path)
+            self.assertEqual(pacing.call_args.args[1].name, "sheets")
+            self.assertEqual(pacing.call_args.kwargs, {})
             self.assertEqual(list(root.iterdir()), [])
         status = self.api.status(self.owner, pending.draft_id)
         self.assertEqual(status.outcome, "partial")
-        self.assertEqual(status.coverage, Coverage(12, 4, 1, 1, 1))
+        self.assertEqual(status.coverage, Coverage(4, 4, 1, 1, 1))
         self.assertEqual(status.references, (ReferenceCoverage(1, False, False, True),
                                             ReferenceCoverage(2, False, False, True),
                                             ReferenceCoverage(3, False, False, True),
                                             ReferenceCoverage(4, True, True)))
         self.assertEqual(status.draft.captions.y_pct, 75)
         self.assertEqual(status.draft.pacing.cuts_per_min, 4)
-        self.assert_no_leak(status, "clip.mp4", "sample.creator")
+        self.assertEqual(status.draft.style["pace"]["cuts_per_10s"], 0.67)
+        self.assert_no_leak(status, "v3.mp4", "sample.creator")
 
     def test_ocr_absent_unknown_and_measured_absence_are_distinct(self):
         tools = self.load_tools()
         look = tools[f"{style_analysis.TEARDOWN}.look"]
+        visual = tools[f"{style_analysis.TEARDOWN}.visual"]
         instagram = Mock()
         instagram.list_media.return_value = [video("one", 200)]
         instagram.open_media.side_effect = lambda *_: io.BytesIO(b"clip")
-        failed_row = {"captions": {"present": None}}
-        absent_row = {"captions": {"present": False}, "face": {"present_pct": None},
-                      "graphics": {"share_pct": 0, "per_min": 0, "hold_s": None, "ease_in_s": None, "palette": []}}
+        face = {"present_pct": None}
+        graphics = {"share_pct": 0, "per_min": 0, "hold_s": None, "ease_in_s": None, "palette": []}
+        unknown_row = {"captions": {"present": None}, "face": face, "graphics": graphics}
+        absent_row = {"captions": {"present": False}, "face": face, "graphics": graphics}
+        visual_row = {"width": 720, "height": 1280, "duration_s": 30, "cuts": [3.0],
+                      "cut_kinds": ["hard"], "median_shot_s": 30.0, "cuts_per_10s": 0.33,
+                      "zooms": [], "camera": {"pan_per_min": 0.0, "shake_pct": 0}}
         adapter = TeardownAnalysis(validate_media=Mock(return_value=None), max_bytes=5)
-        for engine_result, row, expected in (((None, None), absent_row, "failed"),
-                                              (("vision", Mock()), failed_row, "failed"),
-                                              (("vision", Mock()), absent_row, "partial")):
+        # With no OCR engine look.py itself reports present=None; the full pipeline still
+        # measures the clip visually, so the draft completes, but captions stay unmeasured
+        # (None) rather than measured-absent (CaptionGuidance(False)).
+        for engine_result, row, expected_captions, expected_coverage in (
+                ((None, None), unknown_row, None, Coverage(1, 1, 1, 0)),
+                (("vision", Mock()), unknown_row, None, Coverage(1, 1, 1, 0)),
+                (("vision", Mock()), absent_row, CaptionGuidance(False), Coverage(1, 1, 1, 1))):
             with (patch("hosted.style_analysis.import_module", side_effect=tools.__getitem__),
                   patch.object(look, "ocr_engine", return_value=engine_result),
+                  patch.object(look, "face_detector", return_value=None),
+                  patch.object(visual, "measure_video", return_value=visual_row),
                   patch.object(look, "measure_video", return_value=row) as measure):
                 draft = self.submit()
                 self.assertTrue(self.worker(adapter, instagram=instagram).run(draft.draft_id))
                 status = self.api.status(self.owner, draft.draft_id)
-                self.assertEqual(status.outcome, expected)
-                self.assertEqual(measure.call_count, int(engine_result[1] is not None))
-                if expected == "failed":
-                    self.assertEqual(status.coverage, Coverage(12, 1, 0, 0))
-                    self.assertIsNone(status.draft)
-                else:
-                    self.assertEqual(status.coverage, Coverage(12, 1, 1, 1))
-                    self.assertEqual(status.draft.captions, CaptionGuidance(False))
+                self.assertEqual(status.outcome, "complete")
+                self.assertEqual(measure.call_count, 1)
+                self.assertIs(measure.call_args.kwargs["ocr"], engine_result[1])
+                self.assertEqual(status.coverage, expected_coverage)
+                self.assertEqual(status.draft.captions, expected_captions)
+                self.assertEqual(status.draft.pacing, PacingGuidance(2))

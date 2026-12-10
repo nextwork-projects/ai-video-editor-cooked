@@ -68,6 +68,30 @@ await waitFor(`${id("cut-start")} && !${id("cut-start")}.hidden`);
 await evaluate(`${id("cut-start")}.click()`);
 await waitFor(`${transcript}.textContent.includes("[Removed: Wait,]")`);
 await waitFor(`${video}.readyState >= 2`);
+const selection = id("cut-selection");
+await evaluate(`${transcript}.querySelector('[data-word="0"]').click()`);
+await evaluate(`${transcript}.querySelector('[data-word="2"]').dispatchEvent(
+  new MouseEvent("click", {bubbles: true, shiftKey: true}))`);
+await waitFor(`${selection}.textContent.includes("3 to cut") && !${id("cut-batch")}.disabled`);
+await evaluate(`${id("cut-unselect")}.click()`);
+await waitFor(`${id("cut-batch")}.disabled && ${transcript}.querySelectorAll('[aria-pressed="true"]').length === 0`);
+await waitFor(`${id("cut-timeline")}.querySelectorAll(".timeline-segment").length > 1`);
+await send("Page.bringToFront");
+await waitFor(`document.hasFocus() && ${id("cut-timeline")}.dataset.selectable === "true"`);
+const cutTrack = `${id("cut-timeline")}.querySelector(".timeline-track")`;
+const dragBox = await evaluate(`(() => {
+  ${cutTrack}.scrollIntoView({block: "center"});
+  const box = ${cutTrack}.getBoundingClientRect();
+  return {from: box.left + box.width * 0.04, to: box.left + box.width * 0.8, y: box.top + box.height / 2};
+})()`);
+await send("Input.dispatchMouseEvent", {type: "mouseMoved", x: dragBox.from, y: dragBox.y});
+await waitFor(`${id("cut-timeline")}.dataset.selectable === "true"`);
+await send("Input.dispatchMouseEvent", {type: "mousePressed", x: dragBox.from, y: dragBox.y, button: "left", buttons: 1, clickCount: 1});
+await send("Input.dispatchMouseEvent", {type: "mouseMoved", x: dragBox.to, y: dragBox.y, button: "left", buttons: 1});
+await send("Input.dispatchMouseEvent", {type: "mouseReleased", x: dragBox.to, y: dragBox.y, button: "left", clickCount: 1});
+await waitFor(`${transcript}.querySelectorAll('[data-selection-kind="cut"][aria-pressed="true"]').length > 0
+  && !${id("cut-batch")}.disabled`);
+await evaluate(`${id("cut-unselect")}.click()`);
 const firstVersion = await evaluate(`${version}.textContent`);
 await waitFor(`!${approve}.disabled && ${approval}.textContent === "This draft is not approved."`);
 await evaluate(`${video}.textTracks[0].mode = "hidden"`);
@@ -108,6 +132,9 @@ if (!pendingState.disabled || pendingState.src !== first
   throw Error("Approval was not disabled or the prior review was displaced while queuing");
 }
 await waitFor(`!${transcript}.textContent.includes("[Removed: Wait,]")`);
+await evaluate(`${id("cut-history")}.open = true`);
+await waitFor(`${id("cut-history")}.querySelectorAll("video[src]").length === 2`);
+await evaluate(`${id("cut-history")}.open = false`);
 await waitFor(`${video}.readyState >= 2`);
 await evaluate(`${video}.textTracks[0].mode = "hidden"`);
 await waitFor(`${video}.textTracks[0].cues?.length > 0`);

@@ -27,7 +27,8 @@ PLAYBACK_SECONDS = 600
 KINDS = frozenset(("retake", "false_start", "filler", "meta", "alt_hook", "manual"))
 PROVENANCE = frozenset(("engine_commit", "engine_sha256", "runtime", "ffmpeg", "ffprobe", "dependency_lock_sha256",
                         "asr_engine", "asr_model_sha256",
-                        "asr_runtime", "editorial_provider", "editorial_model", "prompt_sha256", "settings"))
+                        "asr_runtime", "editorial_provider", "editorial_model", "prompt_sha256", "settings",
+                        "mirror"))
 JOB_FIELDS = ("id", "project_id", "account", "program", "source", "style_pin", "parent", "attempt", "lease")
 SETTINGS = {"pad": 0.1, "pause": None, "crf": 18, "max_short_side": 1080,
             "video": "libx264", "audio": "aac", "asr_language": "auto"}
@@ -45,6 +46,7 @@ MESSAGES = {
     "edit_in_progress": "Wait for the current styling request to finish before changing the cut.",
     "cut_not_approved": "Approve the current draft before styling.",
     "overlapping_removal": "That restore would also keep audio from a neighboring removal that is still cut.",
+    "unsafe_batch": "A cut would land inside speech. Try selecting a wider phrase that ends at a pause.",
     "unrestorable_span": "That span cannot be restored from this draft.",
     "ambiguous_correction": ('Use one exact quote, e.g. Keep “this line” or Hapus “kalimat ini”. '
                              'For repeated quotes, specify the occurrence. '
@@ -195,6 +197,17 @@ def correction_for(request, parent):
         change = {"restore_pause": selected}
         _refuse_keep([selected], parent, change)
         return change
+    flipped_now = bool(((parent.get("provenance") or {}).get("mirror") or {}).get("flipped", False))
+    flip_words = {
+        "flip": True, "flip this": True, "flip it": True, "flip video": True,
+        "balik": True, "balikkan": True, "balik videonya": True, "cerminkan": True, "mirror": True,
+        "unflip": False, "don't flip": False, "do not flip": False,
+        "jangan dibalik": False, "jangan balik": False, "keep as is": False,
+    }.get(text.casefold().rstrip(".!"))
+    if flip_words is not None:
+        if flip_words == flipped_now:
+            raise CutError("no_change")
+        return {"flip": flip_words}
     pacing = {
         "leave longer pauses": 0.6, "keep longer pauses": 0.6, "panjangkan jeda": 0.6,
         "biarkan jeda lebih panjang": 0.6, "tighten pauses": 0.12, "shorten pauses": 0.12,
@@ -243,6 +256,43 @@ def quote_hits(text, words):
             if _quote(" ".join(w["text"] for w in words[i:i + n])) == normalized]
 
 
+def batch_correction(selection, parent):
+    """Validate exact source-word ordinals from the currently visible draft."""
+    if not parent or type(selection) is not dict or set(selection) != {"cut", "restore"}:
+        raise CutError("ambiguous_correction")
+    size = len(parent["raw"])
+    for indices in selection.values():
+        if (type(indices) is not list or len(indices) > 512
+                or any(type(i) is not int or not 0 <= i < size for i in indices)
+                or len(indices) != len(set(indices))):
+            raise CutError("ambiguous_correction")
+    cuts, restores = set(selection["cut"]), set(selection["restore"])
+    removed = {i for span in parent["plan"] for i in range(span["first"], span["last"] + 1)}
+    if (not (cuts or restores) or cuts & removed or not restores <= removed
+            or len((removed - restores) | cuts) >= size
+            or any("unheard_s" in parent["raw"][i] or not _canonical(parent["raw"][i]["text"])
+                   for i in cuts | restores)):
+        raise CutError("ambiguous_correction")
+    change = {"batch": {"cut": sorted(cuts), "restore": sorted(restores)}}
+    plan, _, keeps, restored = corrected_plan(parent, change)
+    if any(not _canonical(parent["raw"][i]["text"])
+           for span in plan for i in (span["first"], span["last"])):
+        raise CutError("unrestorable_span")
+    protected = [*keeps, *speech_ranges(parent["fitted"], restored, parent["source_s"])]
+    _refuse_keep(protected, {**parent, "plan": plan}, {})
+    return change
+
+
+def _word_runs(indices):
+    runs = []
+    for index in indices:
+        if runs and runs[-1][1] + 1 == index:
+            runs[-1][1] = index
+        else:
+            runs.append([index, index])
+    return runs
+
+
 def corrected_plan(parent, change):
     """Resolve one correction into the next immutable plan, pacing, keeps and restores."""
     plan = list(parent["plan"])
@@ -254,7 +304,24 @@ def corrected_plan(parent, change):
         return {"first": first, "last": last, "kind": kind,
                 "quote": " ".join(w["text"] for w in parent["raw"][first:last + 1])}
 
-    if "pause" in change:
+    if "batch" in change:
+        selected = change["batch"]
+        keep_words = set(selected["restore"])
+        restored.update(keep_words)
+        restored.difference_update(selected["cut"])
+        plan = [span(first, last, item["kind"]) for item in plan
+                for first, last in _word_runs(i for i in range(item["first"], item["last"] + 1)
+                                              if i not in keep_words)]
+        for first, last in _word_runs(selected["cut"]):
+            while first <= last:
+                end = min(last, first + MAX_QUOTE_WORDS - 1)
+                while end > first and len(span(first, end, "manual")["quote"]) > MAX_QUOTE_CHARS:
+                    end -= 1
+                plan.append(span(first, end, "manual"))
+                first = end + 1
+        if any(len(item["quote"]) > MAX_QUOTE_CHARS for item in plan):
+            raise CutError("ambiguous_correction")
+    elif "pause" in change:
         pause = change["pause"]
     elif "restore" in change:
         first, last = change["restore"]
@@ -277,10 +344,11 @@ def corrected_plan(parent, change):
             else:
                 merged.append([start, end])
         keeps = merged
-    else:
+    elif "cut" in change:
         first, last = change["cut"]
         plan.append(span(first, last, "manual"))
         restored.difference_update(range(first, last + 1))
+    # A flip-only change leaves the plan untouched; the worker flips at render.
     return sorted(plan, key=lambda s: s["first"]), pause, keeps, sorted(restored)
 
 
@@ -465,7 +533,7 @@ def validate_manifest(job, parent, data):
                                              and _number(pair[0], 0, source_s)
                                              and _number(pair[1], pair[0], source_s) for pair in keeps)
              and type(restored) is list and all(type(i) is int and 0 <= i < len(raw) for i in restored)
-             and set(provenance) == PROVENANCE
+             and (set(provenance) == PROVENANCE or set(provenance) == PROVENANCE - {"mirror"})
              and set(artifact) == {"bytes", "sha256"} and type(artifact["bytes"]) is int
              and 0 < artifact["bytes"] <= MAX_BYTES and bool(DIGEST.fullmatch(artifact["sha256"])))
     if not valid or data["verification"] != verification_receipt(
@@ -478,11 +546,20 @@ def validate_manifest(job, parent, data):
             or pause not in (None, 0.6, 0.12)
             or resolved not in ((0.15, 0.3) if pause is None else (pause,)) or
             any(not _text(provenance[k], 2000 if k == "asr_runtime" else 200)
-                for k in PROVENANCE - {"settings"}) or
+                for k in PROVENANCE - {"settings", "mirror"}) or
             not re.fullmatch(r"[0-9a-f]{40}", provenance["engine_commit"]) or
             any(not DIGEST.fullmatch(provenance[k]) for k in
                 ("engine_sha256", "asr_model_sha256", "prompt_sha256", "dependency_lock_sha256"))
             or provenance["asr_engine"] != "whisper"):
+        raise CutError("processing_failed")
+    mirror = provenance.get("mirror")
+    if mirror is not None and not (type(mirror) is dict
+                                   and type(mirror.get("suspected")) is bool
+                                   and type(mirror.get("flipped")) is bool
+                                   and set(mirror) <= {"suspected", "flipped", "plain", "flipped_score", "why"}
+                                   and all(_number(mirror[k], 0, 1e9)
+                                           for k in ("plain", "flipped_score") if k in mirror)
+                                   and ("why" not in mirror or _text(mirror["why"], 200))):
         raise CutError("processing_failed")
     previous = -1
     for span in plan:
@@ -504,7 +581,13 @@ def validate_manifest(job, parent, data):
                 or plan != expected or pause != expected_pause or keeps != expected_keeps
                 or restored != expected_restored):
             raise CutError("processing_failed")
-        if timeline == parent["timeline"]:
+        parent_flipped = bool(((parent.get("provenance") or {}).get("mirror") or {}).get("flipped", False))
+        expected_flipped = change.get("flip", parent_flipped) if isinstance(change, dict) else parent_flipped
+        if bool((provenance.get("mirror") or {}).get("flipped", False)) != bool(expected_flipped):
+            raise CutError("processing_failed")
+        if timeline == parent["timeline"] and not (isinstance(change, dict)
+                                                   and change.get("flip") is not None
+                                                   and bool(change["flip"]) != parent_flipped):
             raise CutError("no_change")
     elif (pause is not None or keeps != [] or restored != []
           or any(s["kind"] == "manual" for s in plan)):
@@ -593,12 +676,28 @@ class Cuts:
             raise CutError("ambiguous_correction")
         return self.store.request(scope, revision, lambda parent: correction_for(text, parent), self.source_path)
 
+    def batch(self, principal, project_id, revision, selection):
+        scope = self._scope(principal, project_id)
+        if not self.admission.evaluate(principal).allowed:
+            raise CutError("cut_not_allowed")
+        if not isinstance(revision, str) or not ID.fullmatch(revision):
+            raise CutError("ambiguous_correction")
+        return self.store.request(scope, revision, lambda parent: batch_correction(selection, parent),
+                                  self.source_path)
+
+    def history(self, principal, project_id, *, before=None):
+        scope = self._scope(principal, project_id)
+        return {"drafts": [{**row, "playback": self._playback_grant(scope, row["id"])}
+                           for row in self.store.history(scope, before=before)]}
+
     def status(self, principal, project_id):
         scope = self._scope(principal, project_id)
         manifest, job, stage, ready, edit_busy, approval = self.store.status(scope)
         no_change = bool(job and job["state"] == "failed" and job["error"] == "no_change")
+        mirror = ((manifest or {}).get("provenance") or {}).get("mirror") or {}
         return {
             "stage": stage, "can_start": stage == STAGE_SETUP and ready,
+            "mirror_suspected": bool(mirror.get("suspected")), "flipped": bool(mirror.get("flipped")),
             "can_correct": bool(manifest and stage in ("cut_review", "edit_review") and not edit_busy
                                 and not (job and job["state"] in ("queued", "running"))),
             "edit_in_progress": edit_busy,
@@ -608,6 +707,8 @@ class Cuts:
                 "id": manifest["id"], "duration": manifest["video_s"], "source_duration": manifest["source_s"],
                 # Pre-upgrade manifests have no restoration state; re-project them
                 # so numbered pause selectors stay available without mutating them.
+                "segments": [round(float(end) - float(start), 3)
+                             for start, end in manifest["timeline"]] if "timeline" in manifest else [],
                 "tokens": (manifest["tokens"] if "restored_words" in manifest else
                            projection(manifest["fitted"], manifest["timeline"], manifest["source_s"],
                                       manifest["plan"])),

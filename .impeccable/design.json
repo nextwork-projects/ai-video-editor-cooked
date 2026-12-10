@@ -1,0 +1,416 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T07:39:48+00:00",
+  "title": "Design System: kembar.",
+  "extensions": {
+    "colorMeta": {
+      "paper": {
+        "role": "neutral",
+        "displayName": "Warm Paper",
+        "canonical": "#fafaf9",
+        "tonalRamp": [
+          "#292924",
+          "#47473d",
+          "#666657",
+          "#85856f",
+          "#a2a290",
+          "#bdbdb2",
+          "#d9d9d3",
+          "#f3f3f1"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Studio Ink",
+        "canonical": "#0c0a09",
+        "tonalRamp": [
+          "#2a2522",
+          "#4a403a",
+          "#6b5a52",
+          "#8c7569",
+          "#a7948b",
+          "#c0b5af",
+          "#dbd5d2",
+          "#f3f2f1"
+        ]
+      },
+      "sky": {
+        "role": "primary",
+        "displayName": "Sky Signal",
+        "canonical": "#0593c6",
+        "tonalRamp": [
+          "#0b3342",
+          "#0e5b77",
+          "#0d85b0",
+          "#08b1ed",
+          "#3fc4f3",
+          "#7ed3f1",
+          "#b9e4f4",
+          "#eaf6fb"
+        ]
+      },
+      "pink": {
+        "role": "secondary",
+        "displayName": "Hot Pink",
+        "canonical": "#d83995",
+        "tonalRamp": [
+          "#3a1329",
+          "#671d48",
+          "#982567",
+          "#cb2987",
+          "#d959a3",
+          "#e08fbe",
+          "#ebc1d9",
+          "#f8ecf3"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Reading Grey",
+        "canonical": "#57534e",
+        "tonalRamp": [
+          "#282625",
+          "#45433f",
+          "#635f5a",
+          "#817b74",
+          "#9e9a94",
+          "#bbb8b4",
+          "#d8d6d5",
+          "#f3f2f2"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e7e5e4",
+        "tonalRamp": [
+          "#282625",
+          "#46413f",
+          "#635d59",
+          "#817873",
+          "#9f9793",
+          "#bbb6b4",
+          "#d8d6d4",
+          "#f3f2f2"
+        ]
+      },
+      "alert": {
+        "role": "secondary",
+        "displayName": "Alert Red",
+        "canonical": "#b3261e",
+        "tonalRamp": [
+          "#3d0a06",
+          "#5f110b",
+          "#821811",
+          "#a41f17",
+          "#b3261e",
+          "#cf5a4f",
+          "#e39a92",
+          "#f6e3e0"
+        ]
+      },
+      "alert-soft": {
+        "role": "neutral",
+        "displayName": "Alert Wash",
+        "canonical": "#fdf1f0",
+        "tonalRamp": [
+          "#3d0a06",
+          "#611410",
+          "#87201a",
+          "#ad2d25",
+          "#c85950",
+          "#dd8a82",
+          "#f0c3bd",
+          "#fdf1f0"
+        ]
+      },
+      "alert-line": {
+        "role": "neutral",
+        "displayName": "Alert Line",
+        "canonical": "#ecc9c4",
+        "tonalRamp": [
+          "#3d0a06",
+          "#611410",
+          "#87201a",
+          "#ad2d25",
+          "#c85950",
+          "#dd8a82",
+          "#ecc9c4",
+          "#fdf6f5"
+        ]
+      },
+      "selection": {
+        "role": "secondary",
+        "displayName": "Selection Tint",
+        "canonical": "#f9cfe5",
+        "tonalRamp": [
+          "#3a1329",
+          "#671d48",
+          "#982567",
+          "#cb2987",
+          "#d959a3",
+          "#e08fbe",
+          "#f9cfe5",
+          "#fdf3f8"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The hero statement only: Archivo variable, wdth 110, weight 830."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section openings, max 22ch."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Frame captions and list items."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Reading copy at 62ch; the app's own system sans."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Timecodes, states and measurements, tabular numerals."
+      },
+      "app-page": {
+        "displayName": "App Page Title",
+        "purpose": "Hosted shell h1: Archivo 830, clamp 30-42px."
+      },
+      "app-heading": {
+        "displayName": "App Section",
+        "purpose": "Pipeline and dashboard section headings, 22px Archivo 830."
+      },
+      "app-title": {
+        "displayName": "App Subheading",
+        "purpose": "Panel-level h3 and learning headings, 17px Archivo 830."
+      },
+      "app-figure": {
+        "displayName": "Allowance Figure",
+        "purpose": "The allowance numbers, 32px Archivo 830 tabular."
+      },
+      "app-label": {
+        "displayName": "App Label",
+        "purpose": "Stage strips, facts labels, timecodes, badges: 11px mono uppercase."
+      },
+      "app-copy": {
+        "displayName": "App Copy",
+        "purpose": "Controls, statuses, meta and turn text at 14px."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float-control",
+        "value": "0 2px 12px rgba(0,0,0,0.28)",
+        "purpose": "Controls that float over media only: the pause toggle, the compare grip."
+      },
+      {
+        "name": "hairline",
+        "value": "0 0 0 2px #fafaf9",
+        "purpose": "The paper ring that keeps the playhead readable on the ink fill."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Hover lifts, chip presses, the FAQ plus rotation."
+      },
+      {
+        "name": "linear-playhead",
+        "value": "left 0.08s linear",
+        "purpose": "The timeline playhead follows video time without easing."
+      },
+      {
+        "name": "app-state",
+        "value": "0.15s cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Hover, focus and press feedback on app controls; no page-load choreography."
+      },
+      {
+        "name": "reveal-settle",
+        "value": "0.6s cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Scroll and load settles on the landing; media develops over 0.7s."
+      },
+      {
+        "name": "faq-open",
+        "value": "0.3s cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "The FAQ answer fading in under the rotated plus."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "shelf-stack",
+        "value": "960px"
+      },
+      {
+        "name": "nav-drop",
+        "value": "960px"
+      },
+      {
+        "name": "phone",
+        "value": "720px"
+      },
+      {
+        "name": "app-preview-split",
+        "value": "900px"
+      },
+      {
+        "name": "app-ledger",
+        "value": "720px"
+      }
+    ],
+    "components": [
+      {
+        "name": "App Navigation",
+        "kind": "nav",
+        "description": "The hosted header: ink lockup, quiet nav pills, outline sign out.",
+        "html": "<nav class=\"ds-navbar\"><span class=\"ds-brand\">kembar</span><span class=\"ds-links\"><a class=\"ds-navlink ds-on\" href=\"#\">Saved work</a><a class=\"ds-navlink\" href=\"#\">References</a><button class=\"ds-out\" type=\"button\">Sign out</button></span></nav>",
+        "css": ".ds-navbar{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:10px 24px;background:#fafaf9;border-bottom:1px solid #e7e5e4;color:#0c0a09;font:400 16px/1.55 -apple-system,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif}.ds-brand{font-family:\"Archivo\",\"Helvetica Neue\",Arial,sans-serif;font-weight:830;font-size:22px;letter-spacing:-.03em}.ds-links{display:flex;align-items:center;gap:2px}.ds-navlink{padding:8px 12px;border-radius:999px;color:#57534e;text-decoration:none;font-size:14px;font-weight:600}.ds-navlink:hover,.ds-navlink.ds-on{color:#0c0a09;background:#f3f2ef}.ds-out{margin-left:8px;min-height:36px;padding:6px 14px;border-radius:999px;border:1px solid #d6d3d1;background:transparent;color:#0c0a09;font:600 13px/1 -apple-system,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;cursor:pointer}.ds-out:hover{border-color:#0c0a09;background:#f3f2ef}"
+      },
+      {
+        "name": "Allowance Ledger",
+        "kind": "card",
+        "refersTo": "app-figure",
+        "description": "Two allowance figures on a hairline ledger, not cards.",
+        "html": "<div class=\"ds-ledger\"><div class=\"ds-cell\"><p class=\"ds-k\">Saved projects</p><p class=\"ds-fig\">1 of 1</p><p class=\"ds-note\">One saved project is included.</p></div><div class=\"ds-cell\"><p class=\"ds-k\">Final renders</p><p class=\"ds-fig\">0 of 1</p><p class=\"ds-note\">One successful final render.</p></div></div>",
+        "css": ".ds-ledger{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #0c0a09;border-bottom:1px solid #e7e5e4;color:#0c0a09;font:400 16px/1.55 -apple-system,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif}.ds-cell{padding:16px 24px 18px 0}.ds-cell+.ds-cell{border-left:1px solid #e7e5e4;padding-left:24px}.ds-k{margin:0 0 6px;font:400 11px/1.4 ui-monospace,\"SF Mono\",Menlo,Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;color:#6b655c}.ds-fig{margin:0;font-family:\"Archivo\",\"Helvetica Neue\",Arial,sans-serif;font-weight:830;font-size:32px;line-height:1.1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.ds-note{margin:6px 0 0;color:#57534e;font-size:13px}"
+      },
+      {
+        "name": "Stage Strip",
+        "kind": "custom",
+        "description": "The edit stage header with the one hot-pink marker.",
+        "html": "<p class=\"ds-stage\">Edit preview · Preview ready · result 9f2c1b7a</p>",
+        "css": ".ds-stage{display:flex;align-items:center;gap:8px;margin:0;padding:10px 14px;border:1px solid #e7e5e4;border-radius:6px;background:#f3f2ef;color:#0c0a09;font:400 11px/1.4 ui-monospace,\"SF Mono\",Menlo,Consolas,monospace;letter-spacing:.04em;text-transform:uppercase}.ds-stage::before{content:\"\";width:6px;height:6px;background:#d83995;flex:none}"
+      },
+      {
+        "name": "Ink Media Frame",
+        "kind": "custom",
+        "description": "Video pinned in a black frame with a mono caption.",
+        "html": "<figure class=\"ds-frame\"><div class=\"ds-screen\"><span class=\"ds-tc\">00:12</span></div><figcaption class=\"ds-cap\">Draft 8f3a19c2</figcaption></figure>",
+        "css": ".ds-frame{margin:0;width:180px}.ds-screen{display:grid;place-items:end start;aspect-ratio:9/16;background:#0c0a09;border-radius:10px;padding:10px}.ds-tc{color:#fafaf9;font:400 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.08em}.ds-cap{margin:8px 0 0;color:#6b655c;font:400 11px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase}"
+      },
+      {
+        "name": "Alert Status",
+        "kind": "custom",
+        "refersTo": "app-copy",
+        "description": "The error state: Alert Red on Alert Wash, never pink.",
+        "html": "<p class=\"ds-alert\" role=\"alert\">The footage could not be uploaded. Check your connection and try again.</p>",
+        "css": ".ds-alert{margin:0;max-width:52ch;padding:10px 12px;border:1px solid #ecc9c4;border-radius:6px;background:#fdf1f0;color:#b3261e;font:400 14px/1.5 -apple-system,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif}"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one action, ink on paper, pill.",
+      "html": "<a class=\"ds-btn\" href=\"#\">Request early access</a>",
+      "css": ".ds-btn { display:inline-flex; align-items:center; justify-content:center; height:50px; padding:0 26px; border-radius:999px; background:#0c0a09; color:#fcffff; border:1px solid #0c0a09; font:600 15px/1 -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; text-decoration:none; cursor:pointer; transition: transform .25s cubic-bezier(.16,1,.3,1), background-color .2s; } .ds-btn:hover { background:#000; transform:translateY(-1px); } .ds-btn:active { transform:translateY(0); } .ds-btn:focus-visible { outline:2px solid #0593c6; outline-offset:3px; }"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "The secondary action on the ink panel.",
+      "html": "<a class=\"ds-btn-ghost\" href=\"#\">Read the short answers</a>",
+      "css": ".ds-btn-ghost { display:inline-flex; align-items:center; justify-content:center; height:50px; padding:0 26px; border-radius:999px; background:transparent; color:#fcffff; border:1px solid rgba(252,255,255,.28); font:600 15px/1 -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; text-decoration:none; cursor:pointer; transition: background-color .2s; } .ds-btn-ghost:hover { background:rgba(252,255,255,.07); } .ds-btn-ghost:focus-visible { outline:2px solid #0593c6; outline-offset:3px; }"
+    },
+    {
+      "name": "Edit Chip",
+      "kind": "chip",
+      "refersTo": "chip-edit",
+      "description": "Marks the edited half; the only place pink may sit on its band.",
+      "html": "<span class=\"ds-chip\">The edit</span>",
+      "css": ".ds-chip { display:inline-flex; align-items:center; gap:7px; padding:5px 11px; border-radius:999px; background:#0c0a09; color:#fafaf9; border:1px solid #0c0a09; font:600 12px/1 -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; } .ds-chip::before { content:\"\"; width:6px; height:6px; border-radius:1px; background:currentColor; }"
+    },
+    {
+      "name": "Email Field",
+      "kind": "input",
+      "refersTo": "input-email",
+      "description": "The waitlist field on the ink band.",
+      "html": "<input class=\"ds-input\" type=\"email\" placeholder=\"you@email.com\" aria-label=\"Email address\">",
+      "css": ".ds-input { height:52px; padding:0 18px; border-radius:999px; border:1px solid rgba(252,255,255,.18); background:rgba(252,255,255,.07); color:#fcffff; font:400 15px/1 -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; } .ds-input::placeholder { color:rgba(252,255,255,.55); } .ds-input:focus-visible { outline:2px solid #0593c6; outline-offset:3px; }"
+    },
+    {
+      "name": "Nav Link",
+      "kind": "nav",
+      "refersTo": "nav-link",
+      "description": "Header navigation in quiet pills.",
+      "html": "<a class=\"ds-nav\" href=\"#\">How it works</a>",
+      "css": ".ds-nav { display:inline-block; padding:8px 12px; border-radius:999px; color:#57534e; font:500 14.5px/1.2 -apple-system, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; text-decoration:none; transition: color .2s, background-color .2s; } .ds-nav:hover { color:#0c0a09; background:#efece4; } .ds-nav:focus-visible { outline:2px solid #0593c6; outline-offset:3px; }"
+    },
+    {
+      "name": "Caption Highlight",
+      "kind": "custom",
+      "description": "The caption-style word highlight: the one pink on the hero screen.",
+      "html": "<span class=\"ds-hl\">you</span>",
+      "css": ".ds-hl { background:#d83995; color:#150008; padding:0 .1em .04em; border-radius:.08em; -webkit-box-decoration-break:clone; box-decoration-break:clone; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Studio Wall",
+    "overview": "The landing page is a wall in a working studio: frames pinned at their real size, captions under them, a timeline running along one edge. Everything is flat paper and ink, and the only material is the media itself: real stills sit in black film frames, and the interface around them stays quiet, precise and untextured so the frames carry the color. It is light by scene, not by category: a creator reads this at a desk or on a phone in daylight, next to the editor window, which is itself a warm-white paper UI. The hosted app shell is the same wall seen from the desk: paper ground, ink apparatus, video pinned in ink frames, stage and allowance in mono, and the one hot pink spent on the edit's marker.",
+    "keyCharacteristics": [
+      "Paper ground, ink text, sky-blue links.",
+      "Real media in black frames; no stock, no mockups.",
+      "Hairline rules and mono apparatus, never decorative borders.",
+      "Pill controls at 50 px, panels at 26 px, media at 16-18 px.",
+      "One authored interaction: the take/edit comparison, plus the playhead rail.",
+      "App sheets are white paper on hairlines; no dark chrome.",
+      "The pipeline, its states and its allowances are mono; the edit is the only pink."
+    ],
+    "rules": [
+      {
+        "name": "The One Pink Rule",
+        "body": "Hot pink appears once per screen and only to mean \"the edit\". If two pinks share a viewport, one of them is wrong.",
+        "section": "colors"
+      },
+      {
+        "name": "The Frame Rule",
+        "body": "Every real still sits inside a flat ink frame. Nothing photographic floats on paper unframed.",
+        "section": "colors"
+      },
+      {
+        "name": "The Mono Has a Job Rule",
+        "body": "Monospace is for measurement and state (timecodes, \"raw\"/\"approved\", early-access status). A sentence is never set in mono.",
+        "section": "typography"
+      },
+      {
+        "name": "The Shadow Earns Its Offset Rule",
+        "body": "A shadow appears only on a control that floats over media. A zero-offset halo is never depth.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Alert Is Not Pink Rule",
+        "body": "Error and blocked states use Alert Red. Hot pink stays reserved for the edit; a red error is a state, not a second edit.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do keep pink to one appearance per screen, and only as \"the edit\".",
+      "Do put every real still in an ink frame and keep the interface flat around it.",
+      "Do use mono only for timecodes, states and measurements, always with tabular numerals.",
+      "Do give every interactive element a visible focus ring (2px #0593c6, 3px offset).",
+      "Do keep body measure at 62ch and section headings at 22ch.",
+      "Do keep every workflow button on the authored ink pill, whether or not it carries a class.",
+      "Do pin media in ink frames and leave the interface around it flat.",
+      "Do set stage, state, timecode and allowance in mono with tabular numerals.",
+      "Do theme browser surfaces (selection, caret, scrollbars) from the palette."
+    ],
+    "donts": [
+      "Don't add eyebrows or kickers above headings; the heading carries itself.",
+      "Don't use hot pink for small text on paper (3.9:1) or for any surface.",
+      "Don't add glows, gradient text, glass or decorative shadows.",
+      "Don't make three equal feature cards; the outputs stay asymmetric.",
+      "Don't use stock or generated frames as proof; only real frames from a real edit.",
+      "Don't use hot pink for errors or blocked states; that is Alert Red.",
+      "Don't leave a control on the browser's default surface.",
+      "Don't let a display rule override [hidden].",
+      "Don't square a focused pill."
+    ]
+  }
+}

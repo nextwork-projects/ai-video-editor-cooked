@@ -145,6 +145,48 @@ class CutApiTests(unittest.TestCase):
         self.assertEqual(response.status, 403)
         self.assertEqual(response.json()["error"], "cut_not_allowed")
 
+    def test_batch_cuts_and_restores_on_one_revision_and_keeps_history(self):
+        fixture = ServerFixture()
+        self.addCleanup(fixture.close)
+        call = fixture.call
+        parts = fixture.composition
+        owner = fixture.sign_in("creator@example.invalid")
+        other = fixture.sign_in("other@example.invalid")
+        fixture.grant("creator@example.invalid", "batch-http-grant")
+        principal = fixture.application.principal_for(owner)
+        project = parts.projects.claim(principal, "batch-http-project").project
+        attach_fixture(parts, principal, project, fixture_video(fixture.root))
+        worker = Worker(parts.cuts, FixtureEditorial(), fixture_engine(fixture.root))
+        base = f"/api/work/{project.id}/cut"
+        self.assertEqual(call("POST", base + "/start", body={}, cookie=owner).status, 202)
+        self.assertTrue(worker.run_once())
+        previous = call("GET", base, cookie=owner).json()["review"]
+        unsafe = {"revision": previous["id"], "selection": {"cut": [0, 8, 9], "restore": [3, 4]}}
+        self.assertEqual(call("POST", base + "/batch", body=unsafe, cookie=owner).status, 202)
+        self.assertTrue(worker.run_once())
+        failed = call("GET", base, cookie=owner).json()
+        self.assertEqual(failed["review"]["id"], previous["id"])
+        self.assertIn("inside speech", failed["error"])
+        batch = {"revision": previous["id"], "selection": {"cut": [8, 9, 0, 1, 2], "restore": [3, 4]}}
+        queued = call("POST", base + "/batch", body=batch, cookie=owner)
+        self.assertEqual(queued.status, 202, queued.body)
+        self.assertEqual(call("POST", base + "/batch", body=batch, cookie=owner).status, 200)
+        self.assertTrue(worker.run_once())
+        status = call("GET", base, cookie=owner).json()
+        self.assertEqual(status["state"], "completed", status)
+        current = status["review"]
+        self.assertIsNone(current["approval"])
+        self.assertEqual([word["text"] for word in current["tokens"] if word["kind"] == "removed"],
+                         ["Today", "we", "begin.", "Terima", "kasih."])
+        self.assertTrue(current["segments"])
+        self.assertEqual(call("GET", base + "/history", cookie=other).status, 404)
+        history = call("GET", base + "/history", cookie=owner).json()["drafts"]
+        self.assertEqual([(item["id"], item["current"]) for item in history],
+                         [(current["id"], True), (previous["id"], False)])
+        old = history[1]
+        self.assertEqual(call("GET", base + f"/{old['id']}/video?playback={old['playback']}", cookie=owner).status, 200)
+        self.assertEqual(call("POST", base + "/batch", body=batch, cookie=owner).status, 409)
+
     def test_overlapping_restore_is_refused_over_http_without_queueing(self):
         fixture = ServerFixture()
         self.addCleanup(fixture.close)
@@ -287,7 +329,7 @@ class CutApiTests(unittest.TestCase):
         response = call("GET", base, cookie=owner)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         review = response.json()["review"]
-        self.assertEqual(set(review), {"id", "duration", "source_duration", "tokens", "playback", "approval"})
+        self.assertEqual(set(review), {"id", "duration", "source_duration", "segments", "tokens", "playback", "approval"})
         self.assertNotIn(str(fixture.root), response.text)
         self.assertNotIn("raw_", response.text)
         revision_path = base + "/" + review["id"]
@@ -583,6 +625,17 @@ class ApiTests(unittest.TestCase):
                             body={}, cookie=stranger)
         self.assertEqual(preview.status, 404)
 
+        route = f"/work/{project_id}/editor"
+        anonymous = self.call("GET", route)
+        self.assertEqual((anonymous.status, anonymous.headers["Location"]), (303, "/access"))
+        self.assertEqual(self.call("GET", route, cookie=stranger).status, 404)
+        editor = self.call("GET", route, cookie=owner)
+        self.assertEqual(editor.status, 200)
+        self.assertIn('data-page="editor"', editor.text)
+        self.assertIn('id="edit-timeline"', editor.text)
+        self.assertIn('id="setup-panel"', editor.text)
+        self.assertIn('id="master-panel"', editor.text)
+
     def test_sign_out_revokes_the_session(self):
         fixture = self.fixture
         cookie = fixture.sign_in("creator@example.invalid")
@@ -638,7 +691,7 @@ class ApiTests(unittest.TestCase):
             body = response.text
             self.assertIn('<html lang="en">', body)
             self.assertIn(PAGE_TITLES[page], body)
-            self.assertIn('/brand/lockup-dark.svg', body)
+            self.assertIn('/brand/lockup-light.svg', body)
             self.assertIn('/brand/favicon.svg', body)
             lowered = body.lower()
             for banned in BANNED:
@@ -992,6 +1045,80 @@ class EditApiTests(unittest.TestCase):
             self.assertEqual(connection.execute(
                 "SELECT count(*) FROM edit_revisions WHERE project_id = ?",
                 (self.project.id,)).fetchone()[0], 1)
+
+    def test_master_requires_approval_retries_and_consumes_once_at_publication(self):
+        import io
+        import subprocess
+        import zipfile
+        from .edit_worker import Engine, Worker as EditWorker
+        from .master_worker import Worker as MasterWorker
+        from .test_edits import ffmpeg_renderer
+
+        call = self.fixture.call
+        parts = self.fixture.composition
+        base = f"/api/work/{self.project.id}/master"
+        self.assertEqual(call("GET", base, cookie=self.other).status, 404)
+        self.assertEqual(call("POST", base, body={"revision": "a" * 32}, cookie=self.owner).status, 409)
+        call("POST", self.base + "/start", body={"revision": self.revision}, cookie=self.owner)
+        self.assertTrue(EditWorker(parts.edits, Engine(renderer=ffmpeg_renderer)).run_once())
+        preview = call("GET", self.base, cookie=self.owner).json()["review"]["id"]
+        body = {"revision": preview}
+        self.assertEqual(call("POST", base, body=body, cookie=self.owner).json()["error"], "edit_not_approved")
+        self.assertEqual(call("POST", self.base + "/approve", body=body, cookie=self.owner).status, 200)
+        pending = call("POST", base, body=body, cookie=self.owner)
+        self.assertEqual(pending.status, 202, pending.body)
+        job = pending.json()["id"]
+        usage = parts.store.masters_consumed
+        self.assertEqual(usage(self.project.account), 0)
+        with patch("hosted.master_worker.subprocess.run", side_effect=subprocess.SubprocessError):
+            self.assertTrue(MasterWorker(parts.masters).run_once())
+        self.assertEqual(usage(self.project.account), 0)
+        self.assertEqual(call("GET", base, cookie=self.owner).json()["renders"][0]["state"], "failed")
+        retried = call("POST", base, body=body, cookie=self.owner)
+        self.assertEqual((retried.status, retried.json()["id"]), (202, job))
+        self.assertTrue(MasterWorker(parts.masters).run_once())
+        self.assertEqual(usage(self.project.account), 1)
+        self.assertEqual(call("POST", base, body=body, cookie=self.owner).status, 200)
+        self.assertFalse(MasterWorker(parts.masters).run_once())
+        self.assertEqual(usage(self.project.account), 1)
+        url = f"{base}/{job}/video"
+        self.assertEqual(call("GET", url, cookie=self.other).status, 404)
+        video = call("GET", url, cookie=self.owner, headers={"Range": "bytes=0-23"})
+        self.assertEqual(video.status, 206)
+        self.assertEqual(video.body[4:8], b"ftyp")
+        self.assertIn("attachment", video.headers["Content-Disposition"])
+        self.assertEqual(call("HEAD", url, cookie=self.owner).body, b"")
+        exported = call("GET", f"{base}/{job}/export", cookie=self.owner)
+        with zipfile.ZipFile(io.BytesIO(exported.body)) as archive:
+            self.assertTrue(archive.read("cut.edl").startswith(b"TITLE:"))
+        self.assertEqual(usage(self.project.account), 1)
+        project_base = base.removesuffix("/master")
+        confirmation = call("POST", project_base + "/delete-preview", body={}, cookie=self.owner).json()
+        removed = call("POST", project_base + "/delete", body={
+            "contents": confirmation["contents"], "token": confirmation["token"]}, cookie=self.owner)
+        self.assertEqual(removed.status, 200)
+        self.assertEqual(call("GET", url, cookie=self.owner).status, 404)
+        self.assertEqual(usage(self.project.account), 1)
+
+    def test_master_fences_an_edit_changed_after_queueing(self):
+        from .edit_worker import Engine, Worker as EditWorker
+        from .master_worker import Worker as MasterWorker
+        from .test_edits import ffmpeg_renderer
+
+        call = self.fixture.call
+        parts = self.fixture.composition
+        call("POST", self.base + "/start", body={"revision": self.revision}, cookie=self.owner)
+        self.assertTrue(EditWorker(parts.edits, Engine(renderer=ffmpeg_renderer)).run_once())
+        revision = call("GET", self.base, cookie=self.owner).json()["review"]["id"]
+        call("POST", self.base + "/approve", body={"revision": revision}, cookie=self.owner)
+        base = f"/api/work/{self.project.id}/master"
+        self.assertEqual(call("POST", base, body={"revision": revision}, cookie=self.owner).status, 202)
+        call("POST", self.base + "/revise", body={
+            "revision": revision, "text": "matikan efek suara", "consent": True}, cookie=self.owner)
+        self.assertTrue(MasterWorker(parts.masters).run_once())
+        status = call("GET", base, cookie=self.owner).json()
+        self.assertEqual(status["renders"][0]["error"], "master_stale")
+        self.assertEqual(parts.store.masters_consumed(self.project.account), 0)
 
     def test_named_style_refusal_does_not_queue_or_change_state(self):
         parts = self.fixture.composition

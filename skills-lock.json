@@ -1,0 +1,19 @@
+{
+  "skills": {
+    "antialgorithm": {
+      "commit": "573a3f0d07f40d5ed36ca72d6e36a3149e4edd59",
+      "computedHash": "da33abdf398b26ba0da65e47f8cc55ba6f04ebbf7ea659d65059a357c4ea8991",
+      "skillPath": "SKILL.md",
+      "source": "mankidev/antialgorithm",
+      "sourceType": "github"
+    },
+    "swarm": {
+      "commit": "d2a8892eeb504f95287f25de77deb521706b704c",
+      "computedHash": "048d35b41053860ba73ad6e28349c3d4ed488d118f1e2f5c42d5795b98e09dc5",
+      "skillPath": "skills/swarm/SKILL.md",
+      "source": "backnotprop/pstack",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

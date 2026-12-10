@@ -1,0 +1,23 @@
+<aside class="studio-inspector" aria-labelledby="studio-properties">
+  <h3 id="studio-properties" data-i18n="proj.studio.properties">Properties</h3>
+  <p id="edit-inspector-empty" class="meta" data-i18n="proj.studio.select">Select an overlay on the timeline to edit it.</p>
+  <form id="edit-overlay" class="editor-overlay" hidden>
+    <label for="overlay-card" data-i18n="proj.overlay.card">Overlay</label>
+    <select id="overlay-card"></select>
+    <div class="overlay-fields">
+      <div><label for="overlay-start" data-i18n="proj.overlay.start">Start (seconds)</label>
+        <input id="overlay-start" type="number" min="0" step="0.001" required></div>
+      <div><label for="overlay-end" data-i18n="proj.overlay.end">End (seconds)</label>
+        <input id="overlay-end" type="number" min="0" step="0.001" required></div>
+      <div><label for="overlay-width" data-i18n="proj.overlay.width">Width (% of frame)</label>
+        <input id="overlay-width" type="number" min="8" max="87" step="any" required></div>
+      <div><label for="overlay-top" data-i18n="proj.overlay.top">Distance from top (% of frame)</label>
+        <input id="overlay-top" type="number" min="7.9" max="84.4" step="any" required></div>
+    </div>
+    <div class="overlay-actions">
+      <button type="submit" data-i18n="proj.studio.apply">Render changes</button>
+      <button id="overlay-reset" class="secondary" type="button" data-i18n="proj.overlay.reset">Discard changes</button>
+    </div>
+    <p id="overlay-status" role="status"></p>
+  </form>
+</aside>

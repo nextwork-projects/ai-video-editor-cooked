@@ -111,8 +111,9 @@ class PersistenceTests(unittest.TestCase):
     def test_migrations_are_recorded_and_idempotent(self):
         expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review",
                     "004_cut_approvals", "005_styled_previews", "006_edit_revisions", "007_edit_approvals",
-                    "008_learning_proposals")
-        self.assertEqual(SCHEMA_VERSION, "008_learning_proposals")
+                    "008_learning_proposals", "009_stills_approval", "010_visual_prep",
+                    "011_visual_endpoint", "012_taste_preferences", "013_editor_timeline", "014_master_renders")
+        self.assertEqual(SCHEMA_VERSION, "014_master_renders")
         self.assertEqual(self.fixture.db.migrations(), expected)
         self.fixture.db.migrate()
         self.assertEqual(self.fixture.db.migrations(), expected)
