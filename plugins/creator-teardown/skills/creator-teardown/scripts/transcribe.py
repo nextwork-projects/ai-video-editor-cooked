@@ -43,8 +43,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import _net  # noqa: E402
+if __package__:
+    from . import _net
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _net  # noqa: E402
 
 API_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 MODEL = "scribe_v2"

@@ -139,3 +139,10 @@ drawn in one colour to match the page:
 - Python, FFmpeg, Node.js, Git, ElevenLabs, Google Gemini and Modal: SVG paths from Simple Icons
   16.34.0 (https://github.com/simple-icons/simple-icons, CC0 1.0). The marks remain the trademarks of
   their owners and are used only to name each service.
+
+## Archivo (SIL Open Font License 1.1)
+
+`site/assets/fonts/archivo-latin.woff2` is the latin subset of Archivo, a variable
+grotesque by Omnibus-Type (https://github.com/Omnibus-Type/Archivo), licensed under
+the SIL Open Font License 1.1 and self-hosted so the landing page loads no font
+from a third party. The font is unchanged; only the latin subset file is shipped.

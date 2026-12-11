@@ -1,0 +1,26 @@
+{
+  "date": "2026-11-21",
+  "command": [
+    "docker",
+    "--context",
+    "desktop-linux",
+    "pull",
+    "--platform",
+    "linux/arm64",
+    "python:3.12-slim-bookworm"
+  ],
+  "exit_code": 0,
+  "seconds": 13.93,
+  "log": "image-pull.txt",
+  "purpose": "Public Python base for local stdlib diagnostics; no paid provider or production image selected.",
+  "image": {
+    "Id": "sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df",
+    "RepoDigests": [
+      "python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df"
+    ],
+    "Os": "linux",
+    "Architecture": "arm64",
+    "Created": "2026-11-05T08:10:03.380228321Z",
+    "Size": 210796894
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "date": "2026-11-21",
+  "head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "prior_fixture_code_preserved": {
+    "tests/demos.sh": true,
+    "tests/launch_fixtures.py": true,
+    "tests/test_launch_fixtures.py": true
+  },
+  "all_prior_log_entries_preserved": true,
+  "broken_document_links": [],
+  "probe_compiles": true,
+  "plugin_exit_code": 1,
+  "plugin_finding_count": 217,
+  "plugin_findings_match_launch_00": true,
+  "current_tracked_changes": [
+    "tests/demos.sh"
+  ],
+  "scope": "Local Docker preflight metadata/source verification; full worker and browser acceptance remain open."
+}

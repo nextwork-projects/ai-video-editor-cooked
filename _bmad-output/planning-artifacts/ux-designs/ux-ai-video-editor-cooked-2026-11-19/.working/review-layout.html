@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>kembar. | Studi layar review</title>
+  <style>
+    /* DESIGN.md: Colors, Layout & Spacing, Components.
+       EXPERIENCE.md: Project workspace, UJ-2, master confirmation and learning. */
+    :root {
+      color-scheme: dark;
+      --ink: #071a24;
+      --paper: #fcffff;
+      --panel: #102632;
+      --muted: #b0c5d1;
+      --outline: #668392;
+      --sky: #0593c6;
+      font: 1rem/1.5 system-ui, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: var(--ink); color: var(--paper); }
+    h1, h2, p, figure { margin: 0; }
+    h1 { font-size: 1.5rem; line-height: 1.25; }
+    h2 { font-size: 1rem; }
+    .shell { width: min(100% - 2rem, 64rem); margin-inline: auto; }
+    .top { display: flex; gap: .75rem 1.5rem; flex-wrap: wrap; align-items: center; justify-content: space-between; padding-block: 1rem; border-bottom: 1px solid #304651; }
+    .top img { display: block; width: 7.75rem; height: auto; }
+    .meta, figcaption { color: var(--muted); font-size: .875rem; }
+    main { padding-block: 1.5rem 3rem; }
+    .stage { margin-block-end: 1.5rem; }
+    .stage p { margin-block-start: .25rem; }
+    .workspace { display: grid; gap: 1.5rem; }
+    .player { border-radius: 10px; background: var(--panel); padding: 1rem; text-align: center; }
+    video { display: block; margin-inline: auto; width: min(100%, 16rem); height: auto; aspect-ratio: 9 / 16; background: var(--ink); }
+    figcaption { margin-block-start: .75rem; }
+    .review { min-width: 0; }
+    .review > p { margin-block: .5rem 1rem; }
+    .message { padding: 1rem; margin-block-end: 1rem; border-radius: 10px; background: var(--panel); }
+    .message p + p { margin-block-start: .25rem; }
+    details { padding-block: .75rem; border-block-start: 1px solid var(--outline); }
+    summary { min-height: 44px; padding-block: .625rem; cursor: pointer; font-weight: 600; }
+    details p, details ul { margin: .5rem 0 .75rem; }
+    summary:focus-visible, video:focus-visible { outline: 2px solid var(--sky); outline-offset: 4px; }
+    .action-example { display: inline-block; padding: .625rem .75rem; border-radius: 6px; color: var(--ink); background: var(--sky); font-weight: 700; }
+    @media (min-width: 48rem) {
+      .workspace { grid-template-columns: minmax(16rem, .85fr) minmax(0, 1.15fr); align-items: start; }
+    }
+  </style>
+</head>
+<body>
+  <header class="shell top">
+    <img src="../../../../../brand/lockup-dark.svg" width="245" height="64" alt="kembar.">
+    <p class="meta">Studi tata letak · Proyek contoh</p>
+  </header>
+  <main class="shell">
+    <header class="stage">
+      <h1>Edit disetujui</h1>
+      <p class="meta">Revisi 03 · Gaya Edukasi</p>
+    </header>
+    <div class="workspace">
+      <figure class="player">
+        <video controls playsinline preload="none" poster="../../../../../site/assets/hero.jpg" width="640" height="1138" aria-label="Video contoh dari demo kembar">
+          <source src="../../../../../site/assets/hero.mp4" type="video/mp4">
+          Video contoh tersedia dalam format MP4.
+        </video>
+        <figcaption>Video demo untuk ilustrasi penempatan pratinjau.</figcaption>
+      </figure>
+      <section class="review" aria-labelledby="review-heading">
+        <h2 id="review-heading">Riwayat revisi</h2>
+        <p class="meta">Revisi 03 adalah versi yang siap dirender.</p>
+        <article class="message">
+          <p class="meta">Nara · 00:18</p>
+          <p>Musiknya pelankan supaya bagian ini lebih jelas.</p>
+        </article>
+        <details>
+          <summary>Perbarui gaya Edukasi</summary>
+          <p>Simpan volume musik yang lebih pelan untuk video berikutnya dengan gaya Edukasi.</p>
+          <p class="meta">Pilih Simpan ke gaya atau Gunakan di proyek ini saja.</p>
+        </details>
+        <details open>
+          <summary>Konfirmasi render master</summary>
+          <p>Setelah render revisi 03 berhasil, jatah master akunmu habis untuk seluruh early access. Revisi selanjutnya tersedia sebagai pratinjau. Mengganti proyek tidak menambah jatah render.</p>
+          <p class="meta">MP4 · 9:16 · Maks. 1080 × 1920</p>
+          <p><span class="action-example">Render master</span></p>
+          <p class="meta">Contoh label tombol.</p>
+        </details>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

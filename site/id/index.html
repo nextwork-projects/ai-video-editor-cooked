@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>kembar. Edit yang kelihatan kamu yang bikin</title>
+<meta name="description" content="Satu rekaman panjang masuk. Retake hilang, caption satu kata sekali, dan halaman asli muncul di kata yang menyebutnya. Akses awal dibuka bertahap.">
+<meta property="og:title" content="kembar. Edit yang kelihatan kamu yang bikin">
+<meta property="og:description" content="Satu rekaman panjang masuk. Retake hilang, satu kata per caption, dan halaman asli muncul di kata yang menyebutnya.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://kembar.web.id/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:url" content="https://kembar.web.id/id/">
+<link rel="canonical" href="https://kembar.web.id/id/">
+<link rel="alternate" hreflang="en" href="https://kembar.web.id/">
+<link rel="alternate" hreflang="id" href="https://kembar.web.id/id/">
+<link rel="alternate" hreflang="x-default" href="https://kembar.web.id/">
+<meta name="theme-color" content="#F7F5F0">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" as="font" type="font/woff2" href="../assets/fonts/archivo-latin.woff2" crossorigin>
+<link rel="preload" as="image" href="../assets/hero.jpg" media="(min-width: 561px)">
+<link rel="stylesheet" href="../assets/styles.css">
+<script>
+  document.documentElement.classList.add('js');
+  function setLang(l) {
+    try { document.cookie = 'kembar_lang=' + l + ';path=/;max-age=31536000;samesite=lax'; } catch (e) {}
+  }
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Lewati ke isi</a>
+
+<header class="site-head">
+  <div class="wrap head-inner">
+    <a class="brand" href="./" aria-label="kembar, beranda">
+      <img src="../assets/lockup-light.svg" alt="kembar" width="118" height="28">
+    </a>
+    <nav class="head-nav" aria-label="Utama">
+      <a href="#how">Cara kerjanya</a>
+      <a href="#outputs">Yang kembali</a>
+      <a href="#waitlist">Akses awal</a>
+    </nav>
+    <div class="head-actions">
+      <a class="lang" href="../" hreflang="en" lang="en" onclick="setLang('en')">English</a>
+      <a class="btn btn-sm" href="#waitlist">Minta akses awal</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <h1 id="hero-title">Edit yang kelihatan <span class="hl">kamu</span> yang bikin.</h1>
+      <p class="lede">Kirim satu rekaman panjang. kembar membuang retake-nya, memotong sampai ke kata, memberi caption satu kata sekali, dan menaruh halaman aslinya di layar begitu kamu menyebutnya.</p>
+      <div class="hero-actions">
+        <a class="btn" href="#waitlist">Minta akses awal</a>
+        <a class="link-quiet" href="#proof">Lihat hasil aslinya</a>
+      </div>
+      <p class="hero-status"><span class="dot" aria-hidden="true"></span>Akses awal &middot; dibuka bertahap</p>
+
+      <div class="shelf">
+        <figure class="player-fig">
+          <div class="twin">
+            <div class="player">
+              <video id="hero-video" src="../assets/hero.mp4" poster="../assets/hero.jpg" width="640" height="1138"
+                     muted loop playsinline preload="metadata"
+                     aria-label="Edit asli: kartu yang dibuat untuk satu kalimat, halaman yang ditangkap, alur logo, notifikasi, dan counter."></video>
+              <button class="player-toggle" type="button" aria-label="Jeda video" data-playing="true"
+                      data-label-play="Putar video" data-label-pause="Jeda video">
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.6" height="12" rx="1"/><rect x="9.4" y="2" width="3.6" height="12" rx="1"/></svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 2.3 13 8l-8.6 5.7z"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="rail">
+            <span id="rail-now">00:00</span>
+            <div class="rail-track" id="rail-track" role="slider" tabindex="0"
+                 aria-label="Posisi pemutaran" aria-valuemin="0" aria-valuemax="12.7" aria-valuenow="0">
+              <span class="rail-fill"></span>
+              <span class="rail-head"></span>
+            </div>
+            <span id="rail-end">00:12</span>
+          </div>
+        </figure>
+
+        <div class="shelf-side">
+          <div class="strip">
+            <div class="strip-head"><span class="chip chip-take">Rekamannya</span><span class="mono">mentah</span></div>
+            <img src="../assets/proof-before.jpg"
+                 srcset="../assets/proof-before-sm.jpg 720w, ../assets/proof-before.jpg 1240w"
+                 sizes="(max-width: 1128px) 100vw, 560px"
+                 width="1240" height="276" fetchpriority="high" decoding="async"
+                 alt="Delapan frame rekaman mentah: pembicaranya, plafon, dinding, tanpa caption dan tanpa kartu.">
+          </div>
+          <div class="strip">
+            <div class="strip-head"><span class="chip chip-edit">Editnya</span><span class="mono">disetujui</span></div>
+            <img src="../assets/proof-after.jpg"
+                 srcset="../assets/proof-after-sm.jpg 720w, ../assets/proof-after.jpg 1240w"
+                 sizes="(max-width: 1128px) 100vw, 560px"
+                 width="1240" height="276" decoding="async"
+                 alt="Delapan frame rekaman yang sama setelah diedit: halaman yang ditangkap, alur logo, diagram, toast, dan counter, dengan satu kata per caption.">
+          </div>
+          <p class="figcap">Dua belas detik dari edit 34 detik yang asli. Semua frame di halaman ini dari edit itu.</p>
+        </div>
+      </div>
+
+      <ul class="facts">
+        <li>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="9" rx="2"/><path d="M7 17h6"/></svg>
+          <span><b>Halaman asli</b><span>ditangkap, bukan stok</span></span>
+        </li>
+        <li>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6.5 10.5h7"/><path d="M6.5 13h4"/></svg>
+          <span><b>Satu kata sekali</b><span>caption dipotong per frasa</span></span>
+        </li>
+        <li>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="3" width="11" height="8" rx="2"/><rect x="3" y="9" width="11" height="8" rx="2"/></svg>
+          <span><b>Kamu yang setuju</b><span>potongan, kartu, render</span></span>
+        </li>
+        <li>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h9"/><path d="M15 6h2"/><circle cx="13.5" cy="6" r="1.5"/><path d="M3 14h2"/><path d="M8 14h9"/><circle cx="6.5" cy="14" r="1.5"/></svg>
+          <span><b>Semua bisa dimatikan</b><span>tiap pilihan otomatis punya saklar</span></span>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="proof" id="proof" aria-labelledby="proof-title">
+    <div class="wrap">
+      <div class="proof-head">
+        <h2 id="proof-title">Rekaman yang sama, dua kali.</h2>
+        <p>Geser pegangannya. Kiri yang kamu kirim, kanan yang kembali.</p>
+      </div>
+      <figure class="proof-fig">
+      <div class="compare" style="--x: 56%">
+        <img class="base" src="../assets/proof-after.jpg"
+             srcset="../assets/proof-after-sm.jpg 720w, ../assets/proof-after.jpg 1240w"
+             sizes="(max-width: 1128px) 100vw, 1080px"
+             width="1240" height="276" decoding="async"
+             alt="Delapan frame rekaman setelah diedit: halaman yang ditangkap, alur logo, diagram, toast, dan counter, satu kata per caption.">
+        <img class="over" src="../assets/proof-before.jpg"
+             srcset="../assets/proof-before-sm.jpg 720w, ../assets/proof-before.jpg 1240w"
+             sizes="(max-width: 1128px) 100vw, 1080px"
+             width="1240" height="276" decoding="async"
+             alt="Delapan frame rekaman mentah: pembicaranya, plafon, dinding, tanpa caption dan tanpa kartu.">
+        <input type="range" min="0" max="100" value="56" step="1" aria-label="Bandingkan rekaman dan hasil edit">
+        <span class="compare-line" aria-hidden="true">
+          <span class="compare-grip">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 5 3 9l3.5 4"/><path d="M11.5 5 15 9l-3.5 4"/></svg>
+          </span>
+        </span>
+        <span class="chip chip-take">Rekamannya</span>
+        <span class="chip chip-pink right">Editnya</span>
+      </div>
+      <figcaption>Rekaman yang sama, dua kali. Di kiri yang kamu kirim, satu rekaman panjang dengan retake-nya masih ada. Di kanan yang kembali: retake hilang, satu kata per caption, dan halaman yang kamu sebut muncul di layar. Keduanya frame dari edit itu.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="how" class="section wrap" aria-labelledby="how-title">
+    <h2 id="how-title">Satu rekaman masuk. Tiga persetujuan. Satu edit jadi.</h2>
+    <p class="section-lede">Kamu melihat tiap keputusan sebelum terjadi, dan bisa mengembalikan yang mana pun.</p>
+    <ol class="steps">
+      <li>
+        <span class="n">01</span>
+        <h3>Kirim rekamannya</h3>
+        <p>Satu rekaman panjang, retake-nya ikut. Ia mencari salah mulai dan jeda mati dulu, lalu menunjukkan tiap kata yang dibuang.</p>
+      </li>
+      <li>
+        <span class="n">02</span>
+        <h3>Pilih 3&ndash;6 edit yang kamu suka</h3>
+        <p>Satu kreator atau beberapa. Ia mengukur tempo, irama caption, posisi kartu, dan cara zoom mendarat. Hanya sifat editingnya, bukan klip, suara, atau branding mereka.</p>
+      </li>
+      <li>
+        <span class="n">03</span>
+        <h3>Setujui, lalu render</h3>
+        <p>Rencana caption dan kartunya mendarat di kata yang kamu ucapkan. Kamu setujui stills-nya, lalu render.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section id="outputs" class="section wrap" aria-labelledby="outputs-title">
+    <h2 id="outputs-title">Tiap kalimat dapat visual yang pantas untuknya.</h2>
+    <p class="section-lede">Tidak ada template dan tidak ada stok. Tiap kartu dibuat untuk kalimat di bawahnya.</p>
+    <div class="outputs">
+      <figure class="out out-a">
+        <div class="frame"><img src="../assets/card-page.jpg" width="1080" height="674" loading="lazy" decoding="async" alt="Halaman GitHub asli yang ditangkap jadi kartu, dengan baris judulnya ditandai kuning."></div>
+        <figcaption>
+          <h3>Halamannya, ditandai di baris yang tepat</h3>
+          <p>Sebut nama produk dan ia menangkap halamannya, lalu menandai baris yang sedang dibicarakan.</p>
+        </figcaption>
+      </figure>
+      <figure class="out out-b">
+        <div class="frame"><img src="../assets/card-motion.jpg" width="1080" height="674" loading="lazy" decoding="async" alt="Kartu diagram yang dibuat untuk satu kalimat, memecah satu ide jadi tiga bagian bernama."></div>
+        <figcaption>
+          <h3>Kartu yang menjelaskan kalimatnya</h3>
+          <p>Pecahan jadi pecahan, daftar jadi daftar, dan tiap bagian mendarat di kata yang memintanya.</p>
+        </figcaption>
+      </figure>
+      <figure class="out out-c">
+        <div class="frame"><img src="../assets/card-counter.jpg" width="1080" height="674" loading="lazy" decoding="async" alt="Sebuah logo dengan counter yang naik ke angka yang diucapkan pembicara."></div>
+        <figcaption>
+          <h3>Angka jadi counter</h3>
+          <p>Sebut sebuah angka dan ia berhitung sampai ke sana di layar, di rekaman yang sama, tanpa rekam ulang.</p>
+        </figcaption>
+      </figure>
+    </div>
+    <p class="fine">Caption berjalan satu kata sekali dan dipotong per frasa, jadi tidak ada yang terputus di tengah ide.</p>
+  </section>
+
+  <section id="different" class="section wrap" aria-labelledby="different-title">
+    <div class="diff">
+      <h2 id="different-title">Bagian yang terus salah di kategori ini.</h2>
+      <ul class="why">
+        <li>
+          <h3>Kamu lihat potongannya sebelum jadi video</h3>
+          <p>Tiap kata yang dibuang terdaftar. Kalau potongannya salah, kamu kembalikan.</p>
+        </li>
+        <li>
+          <h3>Kartu hanya mendarat di tempat yang kamu setujui</h3>
+          <p>Stills-nya datang dulu. Tidak ada yang dirender sebelum kamu bilang ya.</p>
+        </li>
+        <li>
+          <h3>Catatan, bukan render ulang</h3>
+          <p>Bilang yang salah, dan hanya bagian itu yang berubah. Sisanya tetap seperti semula.</p>
+        </li>
+        <li>
+          <h3>Tanpa watermark, tanpa kejutan di akhir</h3>
+          <p>Yang kamu setujui di review persis yang kamu unduh.</p>
+        </li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <div>
+        <h2>Dibuat untuk rekaman yang sudah kamu ambil.</h2>
+        <p>Kamu tidak butuh studio, timeline, atau kamera kedua. Satu rekaman dan beberapa edit yang kamu suka sudah cukup jadi input. Akses awal dibuka bertahap.</p>
+      </div>
+      <div class="panel-actions">
+        <a class="btn btn-light" href="#waitlist">Minta akses awal</a>
+        <a class="btn btn-ghost" href="#faq">Baca jawaban singkatnya</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" class="section wrap" aria-labelledby="faq-title">
+    <h2 id="faq-title">Jawaban singkat.</h2>
+    <div class="faq">
+      <details>
+        <summary>Apakah ia meniru video orang lain?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>Tidak. Ia mengukur sifat editingnya: tempo, irama caption, posisi kartu, cara zoom mendarat. Klip, suara, musik, dan branding mereka tidak pernah dipakai.</p>
+      </details>
+      <details>
+        <summary>Apa yang harus aku kirim?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>Satu rekaman panjang dan 3&ndash;6 video yang kamu suka. Itu seluruh inputnya.</p>
+      </details>
+      <details>
+        <summary>Kalau ada kartu yang tidak aku suka?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>Sebut yang mana. Hanya kartu itu yang berubah, sisanya tetap seperti semula.</p>
+      </details>
+      <details>
+        <summary>Bisa bahasa Indonesia?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>Bisa. Indonesia dan Inggris, caption-nya juga.</p>
+      </details>
+      <details>
+        <summary>Kapan akses awalnya dibuka?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>Bertahap, dalam kelompok kecil. Kami tidak menjanjikan tanggal sampai bisa menepatinya.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="band-wrap" id="waitlist" aria-labelledby="waitlist-title">
+    <div class="wrap">
+      <div class="band">
+        <div>
+          <h2 id="waitlist-title">Jadi kelompok pertama.</h2>
+          <p class="section-lede">Satu email untuk konfirmasi, satu lagi saat kelompokmu dibuka. Kami tidak menjanjikan tanggal sampai ada.</p>
+          <form class="waitlist" method="post" action="https://buttondown.com/api/emails/embed-subscribe/bryyzxm" data-connect="bryyzxm"
+                data-error-id="Daftar akses awal belum dikonfigurasi."
+                data-error-bad="Itu sepertinya bukan alamat email."
+                data-error-empty="Tulis alamat emailmu dulu."
+                data-sending="Membuka halaman konfirmasi…">
+            <label class="skip" for="email-band">Alamat email</label>
+            <input id="email-band" type="email" name="email" placeholder="kamu@email.com" autocomplete="email" required>
+            <input type="hidden" name="tag" value="site-id">
+            <button type="submit">Minta akses awal</button>
+          </form>
+          <p class="status" id="status-band" role="status" aria-live="polite"></p>
+          <p class="fine">Kami memakai alamatmu hanya untuk memberi kabar saat aksesnya dibuka, tidak untuk yang lain. Bisa berhenti kapan saja.</p>
+        </div>
+        <ul class="assure">
+          <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3.5 9.5 7.5 13.5 15 4.5"/></svg>Satu rekaman masuk, satu edit jadi.</li>
+          <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3.5 9.5 7.5 13.5 15 4.5"/></svg>Kamu setujui potongan, kartu, dan render-nya.</li>
+          <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3.5 9.5 7.5 13.5 15 4.5"/></svg>Indonesia dan Inggris, caption-nya juga.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap foot-inner">
+    <img src="../assets/lockup-light.svg" alt="kembar" width="94" height="22">
+    <span>kembar. Engine-nya diadaptasi dari buatan <a href="https://nextwork.ai">NextWork</a>.</span>
+    <nav aria-label="Footer">
+      <a href="#waitlist">Akses awal</a>
+      <a href="../" hreflang="en" lang="en" onclick="setLang('en')">English</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="../assets/site.js"></script>
+</body>
+</html>

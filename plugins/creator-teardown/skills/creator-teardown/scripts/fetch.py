@@ -42,6 +42,7 @@ import argparse
 import datetime
 import glob
 import json
+import math
 import os
 import platform
 import re
@@ -55,9 +56,13 @@ import urllib.request
 from http.client import HTTPException
 from pathlib import Path
 
-import _net  # noqa: E402
-import _progress  # noqa: E402
-from transcribe import KEY_FILE, VENV_PY, find_key
+if __package__:
+    from . import _net, _progress
+    from .transcribe import KEY_FILE, VENV_PY, find_key
+else:
+    import _net
+    import _progress
+    from transcribe import KEY_FILE, VENV_PY, find_key
 
 OUT_ROOT = Path.cwd() / "creator-teardowns"
 SELF = Path(__file__).resolve()
@@ -503,8 +508,33 @@ def ig_video(n):
         comments, ts = n.get("comment_count"), n.get("taken_at")
         thumb = next((c.get("url") for c in (n.get("image_versions2") or {}).get("candidates") or []), None)
     return {"id": sc, "title": cap.split("\n")[0][:100], "description": cap, "duration": n.get("video_duration"),
-            "view_count": views, "like_count": likes, "comment_count": comments, "repost_count": None, "save_count": None,
-            "timestamp": ts, "webpage_url": f"https://www.instagram.com/reel/{sc}/", "thumbnail": thumb}
+             "view_count": views, "like_count": likes, "comment_count": comments, "repost_count": None, "save_count": None,
+             "timestamp": ts, "webpage_url": f"https://www.instagram.com/reel/{sc}/", "thumbnail": thumb}
+
+
+def recent_ig_videos(videos, limit, *, include_undated=False):
+    """Pick newest unique, already normalized videos. Timestamps are Unix seconds.
+
+    The local CLI opts into its legacy undated fallback. Hosted analysis does not.
+    If duplicate records disagree, the newest dated record wins, not the most viewed.
+    """
+    def published(row):
+        ts = row.get("timestamp")
+        if type(ts) in (int, float) and 0 < ts <= 253402300799 and math.isfinite(ts):
+            return ts
+        return 0
+
+    seen = set()
+    selected = []
+    for row in sorted(videos, key=published, reverse=True):
+        key = row.get("id")
+        if not isinstance(key, str) or not key.strip() or key in seen:
+            continue
+        if not include_undated and not published(row):
+            continue
+        seen.add(key)
+        selected.append(row)
+    return selected[:limit]
 
 
 def ig_check(status, data):
@@ -547,7 +577,7 @@ def ig_videos(handle, limit, cookies=None, get=ig_get):
         more, max_id, pages = f.get("more_available") and f.get("next_max_id"), f.get("next_max_id"), pages + 1
     if not vids:
         raise IgError(f"No reels in @{handle}'s newest posts. Paste links to 3-6 reels.")
-    return sorted(vids, key=lambda v: v.get("timestamp") or 0, reverse=True)[:limit]
+    return recent_ig_videos(vids, limit, include_undated=True)
 
 
 def avatar_url(info=None, page=""):
@@ -795,7 +825,8 @@ def demo():
                {"code": "R1", "media_type": 2, "play_count": 50, "taken_at": 100},
                {"code": "R0", "media_type": 2, "play_count": 7000, "taken_at": 50, "video_duration": 12.0,
                 "image_versions2": {"candidates": [{"url": "https://cdn.example/R0.jpg"}]}},
-               {"code": "C9", "media_type": 8, "taken_at": 40}]})}
+                {"code": "C9", "media_type": 8, "taken_at": 40},
+                {"code": "RU", "media_type": 2}]})}
     asked = []
 
     def fake(url, cookies, answers=rec):
@@ -803,7 +834,7 @@ def demo():
         asked.append(url)
         return next(v for k, v in answers.items() if k in url)
     got = ig_videos("sample.creator", 40, {"sessionid": "fake-session", "csrftoken": "t"}, fake)
-    assert [v["id"] for v in got] == ["R3", "R1", "R0"], got
+    assert [v["id"] for v in got] == ["R3", "R1", "R0", "RU"], got
     assert got[0]["view_count"] == 900 and got[0]["title"] == "hook" and got[0]["webpage_url"] == "https://www.instagram.com/reel/R3/"
     assert got[2]["thumbnail"] == "https://cdn.example/R0.jpg" and set(got[0]) >= set(KEEP) | {"thumbnail"}
     assert "username=sample.creator" in asked[0] and len(asked) == 2, asked

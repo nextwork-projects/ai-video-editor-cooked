@@ -1,0 +1,1804 @@
+diff --git a/_bmad-output/implementation-artifacts/spec-5-1-propose-reusable-learning-after-edit-approval.md b/_bmad-output/implementation-artifacts/spec-5-1-propose-reusable-learning-after-edit-approval.md
+new file mode 100644
+index 0000000..82101c9
+--- /dev/null
++++ b/_bmad-output/implementation-artifacts/spec-5-1-propose-reusable-learning-after-edit-approval.md
+@@ -0,0 +1,93 @@
++---
++title: 'Propose Reusable Learning After Edit Approval'
++type: 'feature'
++created: '2026-11-25'
++status: 'in-review'
++baseline_revision: '9c3e156ad5c61a4497133245835e3707115c5e20'
++baseline_commit: '9c3e156ad5c61a4497133245835e3707115c5e20'
++review_loop_iteration: 0
++followup_review_recommended: false
++context: []
++warnings: [oversized]
++deferred: []
++---
++
++<intent-contract>
++
++## Intent
++
++**Problem:** An approved styled edit has no durable learning analysis explaining which applied corrections could improve its selected named style. Existing process-local style resolvers cannot identify the authoritative current named-style version after reconnect or detect conflicting updates.
++
++**Approach:** After exact edit approval, enqueue account-scoped learning from immutable applied correction evidence, then present revision-bound reusable candidates and content-specific exclusions without changing a saved preference. Provide durable named-style identity/base/current-version reads, bounded analysis jobs, retry and continuation without saving.
++
++## Boundaries & Constraints
++
++**Always:** Require the exact usable edit approval inside the transaction creating analysis work. Repeated approval/request replays existing work; explicit retry/reanalysis creates a fresh generation and review identity. Persist evidence, proposal and job state across service/database reopening. Bind account/program/project, approval, cut/edit revisions, selected style/base version, evidence/config digests and attempt/lease. Extract successful published ancestor operations and original correction requests; consolidate changes against baseline and cancel reversals. Honor explicit current-video-only scope; exclude content-specific replacements and video-local instructions. Use conservative local analysis over supported effective operations; do not send correction history to an external provider under correction-only consent. Report no reusable preference honestly. Show the actual owned style name, base version, current version and any conflict. Reject stale/malformed/foreign/expired/superseded/deleted results. Serialize with deletion and replacements; never block ordinary corrections behind learning. Keep style contents and master allowance unchanged. Preserve usable edit preview and existing approval/master-prerequisite contracts.
++
++**Never:** Do not implement preference saving, consent ledger or future preference consumption (story 5.2). Do not call local taste/styleskill writers or use their files as hosted storage. Never invent names from IDs, treat process-local catalog state as durable authority, silently rebase proposals, infer consent from edit approval or silence, reserve a master, introduce a master prerequisite/order, select production providers, change landing pages or claim production readiness. Never edit migrations 001–007. Production remains blocked by existing configuration.
++
++## I/O & Edge-Case Matrix
++
++| Scenario | Input / State | Expected Output / Behavior | Error Handling |
++|----------|---------------|----------------------------|----------------|
++| Approved corrections | Exact approved current edit with applied caption/audio/visual corrections | Durable analysis and evidence-linked candidates; identify style name and base version; no style mutation | Named failure if catalog unavailable |
++| No reusable change | No operations, explicit video-only request, content-specific choice, or net reversal | Explain empty result and exclusions without invented guidance | Continue without saving |
++| Duplicate/reopen | Repeat approval/request or reopen database/service | Same logical current analysis; persisted status/proposal restored | No duplicate work |
++| Failed/incomplete | Queued/running/failed analysis | Truthful state; retry after failure or continue without saving | No save eligibility |
++| Stale source | Changed/pending cut/edit, mismatched approval, foreign/deleted project | No accepted late proposal or future write authorization | Named stale/private refusal |
++| Worker fencing | Expired lease, superseded generation, altered manifest/evidence/settings | Reject publication; bounded recovery; no private errors logged | Named failure |
++| Style conflict | Catalog head advanced beyond edit's pinned version | Preserve exact base provenance, identify base/current versions and conflict requiring new review | Never silently apply/rebase |
++| Retry/recompute | Explicit retry of failed/stale analysis against eligible source | Fresh generation/proposal identity; old identity cannot authorize saving | Re-review required |
++
++</intent-contract>
++
++## Code Map
++
++- `hosted/edits.py:527,646` — `Edits._scope`, `learning_prerequisite` and exact approval API; prerequisite remains informational. `resolve_action:238` / `guidance_for_operations:286` define bounded applied operations; `guidance_dict:295` currently supports captions/pacing only.
++- `hosted/persistence/sqlite.py:104,1062,1109,1126` — `Database.transaction` uses `BEGIN IMMEDIATE`; `SqliteEdits._require_current`, `approve`, `require_edit_approval` authorize exact current revision in caller transaction. Preserve approval ledger and failed replacement recovery.
++- `hosted/persistence/sqlite.py:929,1003,1184,1281` — durable edit dispatch/revise/status/publication patterns. UI turns are parent-filtered; query successful ancestry for learning rather than reading only current UI status. Revision `request` is not populated; original request is in jobs/turns.
++- `hosted/persistence/sqlite.py:439,569` — environment binding and permanent project tombstone/deletion fence. Project-bound learning must cascade and reject deleted work.
++- `hosted/persistence/migrations/006_edit_revisions.sql`, `007_edit_approvals.sql` — immutable ancestor operations/provenance and exact edit approval; additive learning/catalog migration starts at 008; update schema version.
++- `hosted/edits.py:361`, `hosted/style_drafts.py:203,293` — two separate process-local catalogs. Preserve named-style ownership and approved-save semantics, introduce an authoritative durable catalog read/store adapter for name/history/head and connect existing registration/selection seams; existing development fixture registration must remain usable. No learning style-update command in this story.
++- `hosted/api/app.py:128,154,307`, `hosted/api/http.py` — stdlib composition and strict same-origin account-scoped action routing. Catalog is currently empty on every restart. Wire learning service and dedicated status/retry commands here.
++- `hosted/edit_worker.py:255`, `hosted/edits.py:133,409` — attempt/lease binding and strict result manifest pattern; build separate learning contracts/worker, keeping workers unable to mutate styles.
++- `hosted/web/pages/project.html:50`, `hosted/web/static/app.js:680`, `app.css` — approved player/review context, stale-request suppression, polling, polite status, wrapping and preview grid. Extend existing design, no ornamental shell redesign.
++- `hosted/test_edits.py:658`, `hosted/test_persistence.py:677`, `hosted/test_api.py`, `hosted/test_named_styles.py`, `hosted/browser_edit_smoke.py` — correction isolation, independent-connection races, HTTP and browser fixtures. Extend meaningful behavior coverage.
++- `plugins/ai-editor/lib/ai_editor/taste.py:178,379`, `review.py:710,5240`, `styleskill.py:415` — read-only scoped rule/deduplication/empty-proposal semantics. Hosted analysis must not invoke their persistence.
++
++## Tasks & Acceptance
++
++**Execution:**
++
++- `hosted/persistence/migrations/008_learning_proposals.sql`, `hosted/persistence/sqlite.py` — add durable named-style version reads and immutable learning proposals/jobs; transactional approval-bound enqueue, ancestry/evidence snapshot, retries, leases and publication fences. Keep catalog content immutable and current-head updates explicit in existing catalog registration, never learning publication.
++- `hosted/learning.py`, `hosted/learning_worker.py` — implement injectable conservative analysis and strict versioned request/result validation, bounded attempts, evidence-linked candidates/exclusions, empty result, base/current conflict and transactional proposal-validity guard for 5.2. Derive concrete caption settings and supported audio/visual rules from applied effects; content-dependent counts stay one-off.
++- `hosted/edits.py`, `hosted/style_drafts.py`, `hosted/api/app.py`, `hosted/api/http.py` — connect durable catalog and learning composition; successful approval starts/replays analysis as stated in PRD FR-9; preserve standalone prerequisite-only route. Add owner-scoped status/retry endpoints with exact identity and strict bodies. Refuse unavailable catalog truthfully instead of substituting names or guidance.
++- `hosted/web/pages/project.html`, `hosted/web/static/app.js`, `hosted/web/static/app.css` — present learning beneath approved preview with exact revision/style/base/current identity, change summary, candidates/exclusions, pending/failed/empty/stale/conflict recovery. Retry is real; continue without saving dismisses review without style mutation or master dependency. No save control claiming unsupported behavior. Restore status after reload; disable uncertain actions and discard out-of-order replies. Reuse tokens, visible focus, keyboard controls, wrapping and polite announcements.
++- `hosted/test_learning.py`, `hosted/test_persistence.py`, `hosted/test_api.py`, `hosted/test_named_styles.py`, `hosted/test_web.py` — cover matrix through actual service/API commands, independent database connections and reopen. Assert unchanged saved style and master usage, scope isolation, evidence validation and generation/lease/deletion/replacement fences.
++- `hosted/browser_edit_smoke.py` or adjacent learning browser smoke, `.github/workflows/check.yml`, `tests/demos.sh` — execute approved edit → learning/reload/retry/empty/conflict UI behavior, keyboard and narrow viewport; register new checks in existing CI.
++- `hosted/README.md`, `hosted/api/README.md` — document commands/worker, approval-triggered analysis, honest conservative coverage, catalog migration/registration and proposal-only boundary.
++
++**Acceptance Criteria:**
++
++- Given an exact current edit approval, when analysis completes, then the project page shows its selected named style/base version, applied changes and evidence-linked reusable guidance separately from one-off choices, with no saved-style mutation.
++- Given no reusable net preference, when learning completes, then the page explains that outcome and supports continuation without saving.
++- Given failed/incomplete/stale/mismatched analysis, when future-save validity is checked, then authorization fails, and the creator can retry eligible analysis or continue without saving.
++- Given a changed named-style head, when a proposal is prepared or reopened, then its original base and current versions are visible and conflict requires fresh review rather than silent application.
++- Given competing retries/replacements/deletion and worker completions, when publication executes across independent database connections, then only live exact-source/current-generation/unexpired-attempt results commit.
++- Given reconnect, keyboard use or failed status refresh, when the learning panel updates, then it preserves the preview and exact review context, announces state, rejects stale replies and never claims an unsaved preference was saved.
++
++## Spec Change Log
++
++## Review Triage Log
++
++## Design Notes
++
++PRD FR-9 says analysis follows edit approval; approval gates computation, while separate consent gates saving. Automatic enqueue therefore follows the documented progression and does not settle learning/master branch order. Local deterministic inference avoids expanding external-provider processing consent. The durable catalog is a necessary dependency for the story's existing named-style/conflict AC, not permission to implement learning writes. Original edit provenance stays pinned even if the catalog head advances.
++
++## Verification
++
++- `python3 -m unittest -v hosted.test_learning hosted.test_edits hosted.test_persistence hosted.test_api hosted.test_web hosted.test_named_styles` — focused learning and existing workflow checks pass.
++- `python3 -m unittest discover -s hosted -t . -q` — hosted regression suite passes.
++- Existing Chromium/FFmpeg browser smoke extended for learning — actual DOM/action/reload/recovery and narrow-layout checks pass; report limitations.
++- `python3 tests/check_plugins.py` — repository checks pass.
++- `node --check hosted/web/static/app.js` and `git diff --check` — syntax/whitespace clean.
+diff --git a/_bmad-output/implementation-artifacts/sprint-status.yaml b/_bmad-output/implementation-artifacts/sprint-status.yaml
+index 1ab12e2..0866678 100644
+--- a/_bmad-output/implementation-artifacts/sprint-status.yaml
++++ b/_bmad-output/implementation-artifacts/sprint-status.yaml
+@@ -29,7 +29,7 @@
+ # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+ # - Retrospective appends its action items to action_items; the status view surfaces open ones
+ generated: 11-20-2026 17:42
+-last_updated: 11-25-2026 19:01
++last_updated: 11-25-2026 19:30
+ project: ai-video-editor-cooked
+ project_key: NOKEY
+ tracking_system: file-system
+@@ -61,8 +61,8 @@ development_status:
+   4-3-approve-the-styled-edit: done
+   epic-4-retrospective: optional
+ 
+-  epic-5: backlog
+-  5-1-propose-reusable-learning-after-edit-approval: backlog
++  epic-5: in-progress
++  5-1-propose-reusable-learning-after-edit-approval: in-progress
+   5-2-consent-to-save-a-preference-for-future-videos: backlog
+   epic-5-retrospective: optional
+ 
+diff --git a/hosted/README.md b/hosted/README.md
+index 18a239a..7aa7e70 100644
+--- a/hosted/README.md
++++ b/hosted/README.md
+@@ -182,8 +182,17 @@ to this preview only; learning is deferred to Epic 5.
+ 
+ The player identifies the full edit revision, cut revision, selected style id and version. **Approve
+ edit** saves one durable event for that exact current preview; repeated calls and reload return the
+-same event. Approval stays in `edit_review` and starts no learning, rendering or usage reservation.
+-The additive `007_edit_approvals` migration preserves existing previews as unapproved.
++same event. Approval stays in `edit_review` and starts no rendering or usage reservation; it enqueues
++the separate proposal-only local learning analysis.
++The additive `007_edit_approvals` migration preserves existing previews as unapproved. Migration
++`008_learning_proposals` adds immutable durable named-style versions/heads plus account-scoped,
++approval-bound learning jobs and review-only proposals. `python3 -m hosted.learning_worker --once`
++claims one bounded local analysis; it never writes a style or calls a provider. Analysis is
++conservative: supported caption/audio/zoom changes can become evidence-linked candidates, while
++card counts, content-specific replacements and explicit video-only requests remain exclusions.
++The exact edit revision, selected style name/id/base version, current head, evidence/config digests,
++generation and lease are returned so stale, conflicting or failed work cannot authorize a future
++save. Retry creates a new generation; continuing without saving has no downstream effect.
+ 
+ Historical approval is audit history, not current authorization. Both queued and running cut/edit
+ replacement work pause approval and downstream eligibility. A successful new preview needs a new
+@@ -199,7 +208,9 @@ a failed status refresh disables approval and revisions until retry, preserving
+ 
+ `Edits.learning_prerequisite` and `Edits.master_prerequisite` are informational checks only: they return
+ the exact approved identity with `prerequisite_only: true` and `dispatched: false`. They create no
+-learning worker, proposal, render, reservation, saved-style write or usage entry. Future consumers must
++downstream render, reservation, saved-style write or usage entry. Exact edit approval separately
++enqueues the durable local learning job in the approval transaction; it remains proposal-only and
++does not mutate the style. Future consumers must
+ call `SqliteEdits.require_edit_approval(connection, scope, revision)` **inside their dispatch write
+ transaction**, sharing its live project, current edit/cut/style and pending-job checks. An earlier HTTP
+ response is never a reusable authorization token.
+diff --git a/hosted/api/README.md b/hosted/api/README.md
+index 56c2e31..3952692 100644
+--- a/hosted/api/README.md
++++ b/hosted/api/README.md
+@@ -81,6 +81,8 @@ API (JSON, `no-store`):
+ | `POST /api/work/<id>/edit/start` | session, same origin | queue styling for the exact approved cut revision; JSON `{ "revision": "..." }`; repeated identical active requests replay the same job ID |
+ | `POST /api/work/<id>/edit/revise` | session, same origin | interpret one consented change to the current preview; JSON `{ "revision": "...", "text": "...", "consent": true }`; `202` queued / `200` replayed |
+ | `POST /api/work/<id>/edit/approve` | session, same origin | approve the exact current published edit; JSON `{ "revision": "..." }`; repeated calls return the same event |
++| `GET /api/work/<id>/edit/<revision>/learning` | session | exact approval-bound learning status, style name/id/base/current versions, changes, proposal candidates and exclusions |
++| `POST /api/work/<id>/edit/<revision>/learning/retry` | session, same origin | retry/re-analyze a failed, stale or completed analysis; JSON `{ "analysis_id": "..." }`; creates a new generation |
+ | `POST /api/work/<id>/edit/learning-prerequisite` | session, same origin | check the current edit approval; JSON `{ "revision": "..." }`; prerequisite only, no learning dispatched |
+ | `POST /api/work/<id>/edit/master-prerequisite` | session, same origin | check the current edit approval; JSON `{ "revision": "..." }`; prerequisite only, no render or reservation dispatched |
+ | `GET` or `HEAD /api/work/<id>/edit/<revision>/video?playback=<grant>` | owner session and matching grant | private 9:16 edit-preview MP4, supports a single byte range |
+@@ -170,6 +172,7 @@ refused before any operation. `POST` is the only mutating method; unknown routes
+ | Cut dispatch and review | `cut_jobs`, `cut_revisions`, project cut pointer |
+ | Edit dispatch and published previews | `edit_jobs`, `edit_revisions`, `projects.edit_revision` |
+ | Historical exact edit acceptance | `edit_approvals` (migration 007; existing previews stay unapproved) |
++| Durable named styles and learning | `named_style_versions`, `named_style_heads`, `learning_jobs`, `learning_proposals` (migration 008) |
+ 
+ Migrations are files in `hosted/persistence/migrations/`, applied in one transaction and recorded in
+ `schema_migrations`; `GET /api/readiness` reports the applied set. Project creation, deletion and
+diff --git a/hosted/api/app.py b/hosted/api/app.py
+index 3b1d7fb..5c8ebf9 100644
+--- a/hosted/api/app.py
++++ b/hosted/api/app.py
+@@ -24,7 +24,8 @@ from ..entitlements import PROGRAM, SCOPE_PROGRAM, EntitlementError, Entitlement
+ from ..mailbox import LocalOutbox, OutboxError
+ from ..persistence import (
+     SCHEMA_VERSION, Database, SqliteAccounts, SqliteCuts, SqliteEdits, SqliteEventLog, SqliteGrants,
+-    SqliteLinks, SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions, open_database,
++    SqliteLearning, SqliteLinks, SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions,
++    SqliteStyleCatalog, open_database,
+ )
+ from ..projects import (
+     DELETE_CONFIRMATION_MESSAGE, DeleteConfirmation, ProjectError, Projects,
+@@ -119,6 +120,7 @@ class Composition:
+     outbox: LocalOutbox
+     cuts: Cuts
+     style_catalog: StyleCatalog
++    learning: SqliteLearning
+     interpreter: object | None
+     edits: Edits
+ 
+@@ -151,7 +153,8 @@ class Composition:
+         cuts_store = SqliteCuts(store)
+         cuts = Cuts(projects, admission, config.state_dir, store=cuts_store,
+                     playback_secret=config.confirmation_secret)
+-        style_catalog = StyleCatalog()
++        style_catalog = SqliteStyleCatalog(database, config.environment)
++        learning = SqliteLearning(store, style_catalog.records)
+ 
+         def cut_media(scope, revision):
+             manifest = cuts.store.revision(scope, revision)
+@@ -169,11 +172,11 @@ class Composition:
+             except EditError:
+                 interpreter = None
+         edits = Edits(projects, admission, config.state_dir,
+-                      store=SqliteEdits(store, cuts_store),
++                      store=SqliteEdits(store, cuts_store, learning=learning),
+                       playback_secret=config.confirmation_secret,
+-                      styles=style_catalog, cut_media=cut_media, interpreter=interpreter)
++                      styles=style_catalog, cut_media=cut_media, interpreter=interpreter, learning=learning)
+         return cls(config, database, waitlist, access, admission, sessions, policies, master_history,
+-                   store, entitlements, projects, outbox, cuts, style_catalog, interpreter, edits)
++                   store, entitlements, projects, outbox, cuts, style_catalog, learning, interpreter, edits)
+ 
+ 
+ class Application:
+@@ -318,6 +321,14 @@ class Application:
+                 return self.parts.edits.learning_prerequisite(principal, project_id, revision)
+             if action == "master-prerequisite":
+                 return self.parts.edits.master_prerequisite(principal, project_id, revision)
++            if action == "learning-status":
++                status = self.parts.edits.learning_status(principal, project_id, revision)
++                return status or {"state": "unavailable", "error": "learning_unavailable",
++                                  "edit_revision": revision}
++            if action == "learning-retry":
++                if type(text) is not str:
++                    raise ApiError(400, "invalid_request", "An exact learning analysis identity is required.")
++                return self.parts.edits.retry_learning(principal, project_id, revision, text)
+             if action == "revise":
+                 if (not isinstance(revision, str) or not isinstance(text, str)
+                         or type(consent) is not bool):
+@@ -334,7 +345,8 @@ class Application:
+             status = {"not_found": 404, "playback_expired": 410, "edit_not_allowed": 403,
+                       "needs_clarification": 422, "unsupported_revision": 422,
+                       "revision_egress_not_consented": 422, "provider_decision_invalid": 422,
+-                      "no_change": 422, "interpretation_unavailable": 503}.get(error.code, 409)
++                      "no_change": 422, "interpretation_unavailable": 503,
++                      "learning_unavailable": 503}.get(error.code, 409)
+             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
+ 
+     def delete_preview(self, principal, project_id):
+diff --git a/hosted/api/http.py b/hosted/api/http.py
+index 5890a34..0ec28be 100644
+--- a/hosted/api/http.py
++++ b/hosted/api/http.py
+@@ -56,6 +56,8 @@ EDIT_START = re.compile(r"^/api/work/([0-9a-f]{32})/edit/start$")
+ EDIT_REVISE = re.compile(r"^/api/work/([0-9a-f]{32})/edit/revise$")
+ EDIT_APPROVAL = re.compile(r"^/api/work/([0-9a-f]{32})/edit/(approve|learning-prerequisite|master-prerequisite)$")
+ EDIT_MEDIA = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/video$")
++LEARNING_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/learning$")
++LEARNING_RETRY = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/learning/retry$")
+ EDIT_BODY_FIELDS = {"start": {"revision"}, "revise": {"revision", "text", "consent"}}
+ 
+ 
+@@ -286,6 +288,10 @@ class Handler(BaseHTTPRequestHandler):
+             if match := EDIT_STATUS.fullmatch(path):
+                 self._json(200, self.app.edit(self._require_principal(), match[1], "status"))
+                 return
++            if match := LEARNING_STATUS.fullmatch(path):
++                self._json(200, self.app.edit(self._require_principal(), match[1], "learning-status",
++                                              revision=match[2]))
++                return
+             if match := EDIT_MEDIA.fullmatch(path):
+                 principal = self._require_principal()
+                 try:
+@@ -382,6 +388,15 @@ class Handler(BaseHTTPRequestHandler):
+                     raise Refused(400, "invalid_request", "Send only the exact edit revision.")
+                 self._json(200, self.app.edit(principal, match[1], match[2], revision=payload["revision"]))
+                 return
++            if match := LEARNING_RETRY.fullmatch(path):
++                principal = self._require_principal()
++                if set(payload) != {"analysis_id"} or type(payload["analysis_id"]) is not str:
++                    raise Refused(400, "invalid_request", "Send only the exact learning analysis identity.")
++                answer = self.app.edit(principal, match[1], "learning-retry", revision=match[2],
++                                       text=payload["analysis_id"])
++                status = 202 if answer["outcome"] == "queued" else 200
++                self._json(status, answer)
++                return
+             if match := EDIT_REVISE.fullmatch(path):
+                 principal = self._require_principal()
+                 if set(payload) != EDIT_BODY_FIELDS["revise"]:
+diff --git a/hosted/browser_edit_smoke.py b/hosted/browser_edit_smoke.py
+index 99e88fc..e42f0af 100644
+--- a/hosted/browser_edit_smoke.py
++++ b/hosted/browser_edit_smoke.py
+@@ -108,7 +108,8 @@ def prepare(parts, principal, project, root):
+         connection.execute("UPDATE projects SET style_pin = ? WHERE id = ?",
+                            (json.dumps({"style_id": style_id, "version": "1", "instructions": None}),
+                             project.id))
+-    parts.style_catalog.add(project.account, project.program, style_id, "1", GUIDANCE, approved=True)
++    parts.style_catalog.add(project.account, project.program, style_id, "1", GUIDANCE,
++                            approved=True, name="Browser smoke style")
+     parts.edits._interpreter = FixtureInterpreter({"no sound": {"action": "sfx_off"},
+                                                    "bigger captions": {"action": "caption_size_up"}})
+     edits = EditWorker(parts.edits, Engine(renderer=ffmpeg_renderer))
+diff --git a/hosted/edits.py b/hosted/edits.py
+index b9828d5..4ab7e6e 100644
+--- a/hosted/edits.py
++++ b/hosted/edits.py
+@@ -95,6 +95,9 @@ MESSAGES = {
+     "interpretation_unavailable": "Request interpretation is not configured here. Nothing was changed.",
+     "provider_decision_invalid": "The interpretation could not be validated. Nothing was changed.",
+     "no_change": "That request would not change the current preview.",
++    "learning_unavailable": "Learning analysis is not available for this preview. Your edit remains unchanged.",
++    "learning_not_eligible": "This approved edit is no longer current, so learning cannot continue.",
++    "learning_failed": "Learning analysis did not finish. You can retry it or continue without saving.",
+ }
+ 
+ REVISION_GUIDANCE_BY_CODE = {
+@@ -510,7 +513,7 @@ class Edits:
+     """Application service for a trusted Principal. `styles` and `cut_media` are host-bound ports."""
+ 
+     def __init__(self, projects, admission, state_dir, *, store, playback_secret, styles, cut_media,
+-                 interpreter=None):
++                 interpreter=None, learning=None):
+         self.projects = projects
+         self.admission = admission
+         self.store = store
+@@ -519,6 +522,7 @@ class Edits:
+         self._styles = styles
+         self._cut_media = cut_media
+         self._interpreter = interpreter  # opt-in port; None means no egress and a named refusal
++        self._learning = learning
+         self.videos = edit_objects(self._state_dir)
+ 
+     def workspace(self):
+@@ -592,6 +596,12 @@ class Edits:
+                 stale_reason = "style"
+             elif manifest["cut_revision"] != current_cut or blocker == "stale_revision":
+                 stale_reason = "cut"
++        learning = None
++        if self._learning is not None and approval is not None and manifest is not None:
++            try:
++                learning = self._learning.status(scope, manifest["id"])
++            except EditError:
++                learning = {"state": "stale", "error": "stale_source", "edit_revision": manifest["id"]}
+         return {
+             "stage": stage,
+             "can_start": can_start,
+@@ -606,6 +616,7 @@ class Edits:
+             "interpreter": {"available": self._interpreter is not None,
+                             "name": self._interpreter.name if self._interpreter is not None else None},
+             "conversation": turns,
++            "learning": learning,
+             "state": job["state"] if job else "idle",
+             "error": MESSAGES.get(job["error"]) if job and job["state"] == "failed" and job["error"] in MESSAGES else None,
+             "review": None if manifest is None else {
+@@ -643,6 +654,26 @@ class Edits:
+     def approve(self, principal, project_id, revision):
+         return self.store.approve(self._scope(principal, project_id), self._exact_revision(revision))
+ 
++    def retry_learning(self, principal, project_id, revision, analysis_id):
++        scope = self._scope(principal, project_id)
++        revision = self._exact_revision(revision)
++        if self._learning is None:
++            raise EditError("learning_unavailable")
++        try:
++            job_id, replayed = self._learning.retry(scope, revision, analysis_id)
++            return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
++        except EditError as error:
++            if error.code in ("not_found", "stale_revision", "edit_not_approved"):
++                raise EditError("learning_not_eligible") from None
++            raise
++
++    def learning_status(self, principal, project_id, revision):
++        scope = self._scope(principal, project_id)
++        revision = self._exact_revision(revision)
++        if self._learning is None:
++            raise EditError("learning_unavailable")
++        return self._learning.status(scope, revision)
++
+     def _prerequisite(self, principal, project_id, revision, action):
+         approval = self.store.prerequisite(self._scope(principal, project_id), self._exact_revision(revision))
+         return {"eligible": True, "prerequisite_only": True, "dispatched": False,
+diff --git a/hosted/learning.py b/hosted/learning.py
+new file mode 100644
+index 0000000..11424de
+--- /dev/null
++++ b/hosted/learning.py
+@@ -0,0 +1,201 @@
++"""Conservative, local-only analysis of the exact corrections in an approved edit.
++
++Learning produces review material only. It has no style writer and never calls a provider.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import re
++
++CONTRACT = 1
++MAX_EVIDENCE = 128
++MAX_CANDIDATES = 32
++MAX_EXCLUSIONS = 64
++_DIGEST = re.compile(r"[0-9a-f]{64}")
++_ID = re.compile(r"[0-9a-f]{32}")
++_VIDEO_ONLY = re.compile(
++    r"\b(this video only|for this video|just this (edit|video)|this one only|only for this one)\b",
++    re.IGNORECASE,
++)
++_CONTENT_SPECIFIC = re.compile(r"[\"“”'][^\"“”']+[\"“”']|\b(replace|swap|rename|change .+ to)\b", re.I)
++_INVERSE = {
++    "music_on": "music_off", "music_off": "music_on",
++    "sfx_on": "sfx_off", "sfx_off": "sfx_on",
++    "cards_more": "cards_fewer", "cards_fewer": "cards_more",
++}
++
++
++class LearningContractError(ValueError):
++    """Malformed or unbound learning input/result; details are never returned to creators."""
++
++
++def canonical(value):
++    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
++                                     allow_nan=False).encode("utf-8")).hexdigest()
++
++
++def validate_request(request):
++    if type(request) is not dict or set(request) != {
++            "version", "job_id", "project_id", "account", "program", "approval_id",
++            "edit_revision", "cut_revision", "style_id", "base_version", "style_name",
++            "evidence", "evidence_digest", "config_digest", "generation", "attempt", "lease"}:
++        raise LearningContractError("invalid_request")
++    if request["version"] != CONTRACT or any(
++            type(request[key]) is not str or not request[key].strip()
++            for key in ("job_id", "project_id", "account", "program", "approval_id",
++                        "edit_revision", "cut_revision", "style_id", "base_version", "lease")):
++        raise LearningContractError("invalid_request")
++    if any(not _ID.fullmatch(request[key]) for key in
++           ("job_id", "project_id", "approval_id", "edit_revision", "cut_revision")):
++        raise LearningContractError("invalid_request")
++    if any(type(request[key]) is not str or not _DIGEST.fullmatch(request[key])
++           for key in ("evidence_digest", "config_digest")):
++        raise LearningContractError("invalid_request")
++    if (type(request["generation"]) is not int or request["generation"] < 1
++            or type(request["attempt"]) is not int or not 1 <= request["attempt"] <= 3
++            or not _ID.fullmatch(request["lease"])):
++        raise LearningContractError("invalid_request")
++    if request["style_name"] is not None and (type(request["style_name"]) is not str
++                                                or not request["style_name"].strip()):
++        raise LearningContractError("invalid_request")
++    evidence = request["evidence"]
++    if (type(evidence) is not dict or set(evidence) != {"version", "edit_revision", "cut_revision", "manifest", "corrections"}
++            or evidence["version"] != CONTRACT or evidence["edit_revision"] != request["edit_revision"]
++            or evidence["cut_revision"] != request["cut_revision"]
++            or type(evidence["manifest"]) is not dict or type(evidence["corrections"]) is not list
++            or len(evidence["corrections"]) > MAX_EVIDENCE
++            or canonical(evidence) != request["evidence_digest"]):
++        raise LearningContractError("invalid_evidence")
++    for item in evidence["corrections"]:
++        if type(item) is not dict or set(item) != {"revision", "request", "operation"}:
++            raise LearningContractError("invalid_evidence")
++        if (type(item["revision"]) is not str or not _ID.fullmatch(item["revision"])
++                or type(item["request"]) is not str or len(item["request"]) > 200
++                or type(item["operation"]) is not dict
++                or set(item["operation"]) != {"target", "action", "detail", "guidance"}):
++            raise LearningContractError("invalid_evidence")
++    return request
++
++
++def analyze(request, *, current_version):
++    """Extract only supported effective preferences, with reversal and scope exclusions."""
++    validate_request(request)
++    if current_version is not None and type(current_version) is not str:
++        raise LearningContractError("invalid_catalog")
++    corrections = request["evidence"]["corrections"]
++    stack = []
++    exclusions = []
++    for item in corrections:
++        operation, text = item["operation"], item["request"]
++        action = operation.get("action")
++        if action not in {
++                "caption_size_up", "captions_hide", "caption_words_down", "zoom_off",
++                "cards_more", "cards_fewer", "music_on", "music_off", "sfx_off", "sfx_on"}:
++            exclusions.append({"reason": "Unsupported change; no reusable guidance was inferred.",
++                               "revision": item["revision"]})
++            continue
++        if _VIDEO_ONLY.search(text):
++            exclusions.append({"reason": "The request explicitly limits this change to this video.",
++                               "revision": item["revision"]})
++            continue
++        if action in ("cards_more", "cards_fewer"):
++            exclusions.append({"reason": "Card count depends on this video's content and is kept one-off.",
++                               "revision": item["revision"]})
++            continue
++        if _CONTENT_SPECIFIC.search(text):
++            exclusions.append({"reason": "This request refers to content-specific wording or replacement.",
++                               "revision": item["revision"]})
++            continue
++        if stack and _INVERSE.get(action) == stack[-1]["operation"]["action"]:
++            stack.pop()
++            exclusions.append({"reason": "This correction reverses an earlier change; the net preference is unchanged.",
++                               "revision": item["revision"]})
++            continue
++        stack.append(item)
++
++    latest = {}
++    for item in stack:
++        operation = item["operation"]
++        action, detail = operation["action"], operation["detail"]
++        if action == "caption_size_up":
++            key = "caption_size_pct"
++            text = f"Use caption size {detail['captions']['size_pct']}% as the default."
++            value = {"size_pct": detail["captions"]["size_pct"]}
++        elif action == "caption_words_down":
++            key = "caption_words_per_caption"
++            text = f"Use {detail['captions']['words_per_caption']} words per caption by default."
++            value = {"words_per_caption": detail["captions"]["words_per_caption"]}
++        elif action == "captions_hide":
++            key, text, value = "captions_present", "Keep captions hidden by default.", {"present": False}
++        elif action == "zoom_off":
++            key, text, value = "zoom_count", "Keep automatic zooms off by default.", {"zooms": 0}
++        elif action in ("music_on", "music_off"):
++            key = "music"
++            enabled = action == "music_on"
++            text, value = f"Keep music {'on' if enabled else 'off'} by default.", {"enabled": enabled}
++        else:
++            key = "sound_effects"
++            enabled = action == "sfx_on"
++            text, value = f"Keep sound effects {'on' if enabled else 'off'} by default.", {"enabled": enabled}
++        latest[key] = {"text": text, "setting": key, "value": value,
++                       "evidence": [{"revision": item["revision"], "action": action}]}
++
++    candidates = []
++    for key, candidate in latest.items():
++        candidate["id"] = canonical([request["evidence_digest"], key, candidate["value"]])[:32]
++        candidates.append(candidate)
++    conflict = current_version is not None and current_version != request["base_version"]
++    return {
++        "version": CONTRACT,
++        "style_id": request["style_id"],
++        "style_name": request["style_name"],
++        "base_version": request["base_version"],
++        "current_version": current_version,
++        "conflict": conflict,
++        "candidates": candidates[:MAX_CANDIDATES],
++        "exclusions": exclusions[:MAX_EXCLUSIONS],
++        "no_reusable_change": not candidates,
++        "evidence_digest": request["evidence_digest"],
++        "config_digest": request["config_digest"],
++    }
++
++
++def validate_result(request, result):
++    validate_request(request)
++    fields = {"version", "style_id", "style_name", "base_version", "current_version", "conflict",
++              "candidates", "exclusions", "no_reusable_change", "evidence_digest", "config_digest"}
++    if type(result) is not dict or set(result) != fields or result["version"] != CONTRACT:
++        raise LearningContractError("invalid_result")
++    if (result["style_id"] != request["style_id"] or result["style_name"] != request["style_name"]
++            or result["base_version"] != request["base_version"]
++            or (result["current_version"] is not None and type(result["current_version"]) is not str)
++            or result["evidence_digest"] != request["evidence_digest"]
++            or result["config_digest"] != request["config_digest"]
++            or type(result["conflict"]) is not bool
++            or type(result["no_reusable_change"]) is not bool
++            or type(result["candidates"]) is not list or len(result["candidates"]) > MAX_CANDIDATES
++            or type(result["exclusions"]) is not list or len(result["exclusions"]) > MAX_EXCLUSIONS
++            or result["no_reusable_change"] != (not result["candidates"])):
++        raise LearningContractError("invalid_result")
++    expected = analyze(request, current_version=result["current_version"])
++    if result != expected:
++        raise LearningContractError("invalid_result")
++    for candidate in result["candidates"]:
++        if (type(candidate) is not dict or set(candidate) != {"id", "text", "setting", "value", "evidence"}
++                or type(candidate["id"]) is not str or not _ID.fullmatch(candidate["id"])
++                or type(candidate["text"]) is not str or len(candidate["text"]) > 300
++                or type(candidate["setting"]) is not str or type(candidate["value"]) is not dict
++                or type(candidate["evidence"]) is not list or not candidate["evidence"]):
++            raise LearningContractError("invalid_result")
++        for evidence in candidate["evidence"]:
++            if type(evidence) is not dict or set(evidence) != {"revision", "action"}:
++                raise LearningContractError("invalid_result")
++            if not _ID.fullmatch(evidence["revision"]):
++                raise LearningContractError("invalid_result")
++    for exclusion in result["exclusions"]:
++        if (type(exclusion) is not dict or set(exclusion) != {"reason", "revision"}
++                or type(exclusion["reason"]) is not str or len(exclusion["reason"]) > 200
++                or type(exclusion["revision"]) is not str or not _ID.fullmatch(exclusion["revision"])):
++            raise LearningContractError("invalid_result")
++    return result
+diff --git a/hosted/learning_worker.py b/hosted/learning_worker.py
+new file mode 100644
+index 0000000..4be200b
+--- /dev/null
++++ b/hosted/learning_worker.py
+@@ -0,0 +1,81 @@
++"""Bounded local worker for approved-edit learning proposals; it cannot mutate named styles."""
++from __future__ import annotations
++
++import sqlite3
++
++from .learning import LearningContractError, analyze
++
++
++class Worker:
++    def __init__(self, learning, analyzer=analyze):
++        self.learning, self.analyzer = learning, analyzer
++
++    def run_once(self):
++        job = self.learning.claim()
++        if job is None:
++            return False
++        try:
++            request = self.learning.request(job)
++            if request is None:
++                return True
++            current = self.learning.styles.current_version(
++                job["account"], job["program"], job["style_id"])
++            result = self.analyzer(request, current_version=current)
++            self.learning.publish(job, result)
++        except LearningContractError:
++            self.learning.fail(job, "invalid_evidence")
++        except (sqlite3.Error, OSError):
++            self.learning.fail(job, "analysis_failed", retry=True)
++        except Exception:
++            # Never log evidence or exception text; it can contain private correction content.
++            self.learning.fail(job, "analysis_failed", retry=True)
++        return True
++
++
++def worker_step(worker, *, wait=None):
++    """Retry transient SQLite lock contention a fixed, bounded number of times."""
++    if wait is None:
++        from time import sleep
++        wait = sleep
++    for attempt in range(3):
++        try:
++            return worker.run_once()
++        except sqlite3.OperationalError as error:
++            code = getattr(error, "sqlite_errorcode", 0) or 0
++            if code & 0xff not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or attempt == 2:
++                raise
++            wait(0.1 * (attempt + 1))
++
++
++def main(argv=None):
++    import argparse
++    from time import sleep
++    from .api.app import Composition
++    from .config import Config, ConfigError
++
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--once", action="store_true", help="process at most one queued attempt and exit")
++    args = parser.parse_args(argv)
++    try:
++        config = Config.from_env()
++    except ConfigError as error:
++        print(error.message)
++        return 1
++    parts = Composition.build(config)
++    worker = Worker(parts.learning)
++    try:
++        if args.once:
++            worker_step(worker)
++        else:
++            while True:
++                if not worker_step(worker):
++                    sleep(1)
++    except KeyboardInterrupt:
++        pass
++    finally:
++        parts.close()
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/hosted/persistence/__init__.py b/hosted/persistence/__init__.py
+index 0de0d4f..2614d75 100644
+--- a/hosted/persistence/__init__.py
++++ b/hosted/persistence/__init__.py
+@@ -2,11 +2,13 @@
+ 
+ from .sqlite import (
+     SCHEMA_VERSION, Database, SqliteAccounts, SqliteCuts, SqliteEdits, SqliteEventLog, SqliteGrants,
++    SqliteLearning, SqliteNamedStyles, SqliteStyleCatalog,
+     SqliteLinks, SqliteMasterHistory, SqlitePolicyStore, SqliteProjects, SqliteSessions, open_database,
+ )
+ 
+ __all__ = [
+     "SCHEMA_VERSION", "Database", "SqliteAccounts", "SqliteCuts", "SqliteEdits", "SqliteEventLog",
+-    "SqliteGrants", "SqliteLinks", "SqliteMasterHistory", "SqlitePolicyStore", "SqliteProjects",
++    "SqliteGrants", "SqliteLearning", "SqliteNamedStyles", "SqliteStyleCatalog", "SqliteLinks",
++    "SqliteMasterHistory", "SqlitePolicyStore", "SqliteProjects",
+     "SqliteSessions", "open_database",
+ ]
+diff --git a/hosted/persistence/migrations/008_learning_proposals.sql b/hosted/persistence/migrations/008_learning_proposals.sql
+new file mode 100644
+index 0000000..faca1d8
+--- /dev/null
++++ b/hosted/persistence/migrations/008_learning_proposals.sql
+@@ -0,0 +1,60 @@
++-- Durable, append-only named-style versions and approval-bound proposal-only learning.
++CREATE TABLE IF NOT EXISTS named_style_versions (
++    environment TEXT NOT NULL,
++    account TEXT NOT NULL,
++    program TEXT NOT NULL,
++    style_id TEXT NOT NULL,
++    version TEXT NOT NULL,
++    name TEXT,
++    guidance TEXT NOT NULL,
++    approved INTEGER NOT NULL CHECK (approved IN (0, 1)),
++    created_at TEXT NOT NULL,
++    PRIMARY KEY (environment, account, program, style_id, version)
++);
++CREATE TABLE IF NOT EXISTS named_style_heads (
++    environment TEXT NOT NULL,
++    account TEXT NOT NULL,
++    program TEXT NOT NULL,
++    style_id TEXT NOT NULL,
++    version TEXT NOT NULL,
++    PRIMARY KEY (environment, account, program, style_id),
++    FOREIGN KEY (environment, account, program, style_id, version)
++        REFERENCES named_style_versions (environment, account, program, style_id, version)
++);
++
++CREATE TABLE IF NOT EXISTS learning_jobs (
++    id TEXT PRIMARY KEY,
++    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
++    account TEXT NOT NULL,
++    program TEXT NOT NULL,
++    approval_id TEXT NOT NULL,
++    edit_revision TEXT NOT NULL,
++    cut_revision TEXT NOT NULL,
++    style_id TEXT NOT NULL,
++    base_version TEXT NOT NULL,
++    style_pin TEXT NOT NULL,
++    style_name TEXT,
++    evidence TEXT NOT NULL,
++    evidence_digest TEXT NOT NULL,
++    config_digest TEXT NOT NULL,
++    generation INTEGER NOT NULL,
++    retry_from TEXT,
++    state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'failed', 'completed', 'stale')),
++    attempt INTEGER NOT NULL DEFAULT 0,
++    lease TEXT,
++    expires REAL,
++    queued_until REAL NOT NULL,
++    error TEXT,
++    proposal_id TEXT,
++    UNIQUE (project_id, edit_revision, generation),
++    FOREIGN KEY (project_id, edit_revision) REFERENCES edit_approvals (project_id, revision) ON DELETE CASCADE
++);
++CREATE INDEX IF NOT EXISTS learning_jobs_claim ON learning_jobs (state, queued_until, expires);
++CREATE INDEX IF NOT EXISTS learning_jobs_project ON learning_jobs (project_id, edit_revision, generation);
++
++CREATE TABLE IF NOT EXISTS learning_proposals (
++    id TEXT PRIMARY KEY,
++    job_id TEXT NOT NULL UNIQUE REFERENCES learning_jobs(id) ON DELETE CASCADE,
++    results TEXT NOT NULL,
++    created_at TEXT NOT NULL
++);
+diff --git a/hosted/persistence/sqlite.py b/hosted/persistence/sqlite.py
+index 63f616c..7f444f4 100644
+--- a/hosted/persistence/sqlite.py
++++ b/hosted/persistence/sqlite.py
+@@ -24,6 +24,7 @@ from __future__ import annotations
+ import hashlib
+ import hmac
+ import json
++import re
+ import secrets
+ import sqlite3
+ from contextlib import contextmanager
+@@ -37,9 +38,10 @@ from ..access import Account, Accounts, LinkRecord, Links, Session, Sessions
+ from ..admission import EventLog, EventRecord, Grant, GrantEvent, Grants
+ from ..cuts import CutError, binding
+ from ..edits import (
+-    EditError, binding as edit_binding, canonical, detail_from_manifest,
++    EditError, StyleCatalog, binding as edit_binding, canonical, detail_from_manifest,
+     guidance_for_operations, snapshot_style,
+ )
++from ..learning import LearningContractError, analyze as analyze_learning, canonical as learning_canonical, validate_result
+ from ..entitlements import MasterConsumption, PolicyRecord, PolicyStore, PROGRAM
+ from ..projects import (
+     CREATED, DELETED, DENIED, REPLAYED, PROJECT_NOT_IN_SETUP, STAGE_SETUP, STAGE_CUT_REVIEW,
+@@ -51,7 +53,7 @@ from ..projects import (
+ )
+ 
+ MIGRATIONS = Path(__file__).resolve().parent / "migrations"
+-SCHEMA_VERSION = "007_edit_approvals"
++SCHEMA_VERSION = "008_learning_proposals"
+ 
+ 
+ def _iso(value):
+@@ -900,7 +902,7 @@ class SqliteEdits:
+     guidance are snapshotted into the job here; the worker never reads a saved style again.
+     """
+ 
+-    def __init__(self, projects, cuts_store, *, clock=time, lease_seconds=900, max_attempts=2,
++    def __init__(self, projects, cuts_store, *, learning=None, clock=time, lease_seconds=900, max_attempts=2,
+                  queue_seconds=3600):
+         if not 0 < lease_seconds <= 900 or not 1 <= max_attempts <= 3 or not 0 < queue_seconds <= 3600:
+             raise ValueError("invalid edit lease or retry bound")
+@@ -911,6 +913,7 @@ class SqliteEdits:
+         self.lease_seconds = lease_seconds
+         self.max_attempts = max_attempts
+         self.queue_seconds = queue_seconds
++        self.learning = learning
+         self.cuts.edits = self
+ 
+     @staticmethod
+@@ -935,8 +938,6 @@ class SqliteEdits:
+                 raise EditError("stale_revision")
+             if project["style_pin"] is None:
+                 raise EditError("style_not_selected")
+-            pin = json.loads(project["style_pin"])
+-            snapshot = resolve_style(scope, _Pin(pin["style_id"], pin["version"], pin.get("instructions")))
+             now = self.clock()
+             self._expire(connection, now)
+             working = connection.execute(
+@@ -945,12 +946,12 @@ class SqliteEdits:
+             if working is not None:
+                 if (working["cut_revision"] == cut_revision
+                         and working["style_pin"] == project["style_pin"]
+-                        and working["guidance_digest"] == snapshot.guidance_digest
+-                        and working["instructions_digest"] == snapshot.instructions_digest
+                         and working["parent"] is None and working["target"] is None
+                         and working["request_digest"] is None and working["decision_digest"] is None):
+                     return working["id"], True
+                 raise EditError("edit_in_progress")
++            pin = json.loads(project["style_pin"])
++            snapshot = resolve_style(scope, _Pin(pin["style_id"], pin["version"], pin.get("instructions")))
+             # Cut approval, currency, stage and active cut-job absence are checked atomically here.
+             try:
+                 self.cuts.require_styling_approval(connection, scope, cut_revision)
+@@ -1111,6 +1112,8 @@ class SqliteEdits:
+             project, manifest = self._require_current(connection, scope, revision)
+             saved = self._approval(connection, project["id"], revision)
+             if saved is not None:
++                if self.learning is not None:
++                    self.learning.enqueue_approval(connection, scope, project, manifest, saved)
+                 return saved
+             approval = {"id": secrets.token_hex(16), "revision": revision,
+                         "cut_revision": manifest["cut_revision"], "style_id": manifest["style_id"],
+@@ -1121,6 +1124,8 @@ class SqliteEdits:
+                 "style_version, style_pin, approved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (approval["id"], project["id"], revision, approval["cut_revision"], approval["style_id"],
+                  approval["style_version"], approval["style_pin"], approval["approved_at"]))
++            if self.learning is not None:
++                self.learning.enqueue_approval(connection, scope, project, manifest, approval)
+             return approval
+ 
+     def require_edit_approval(self, connection, scope, revision):
+@@ -1309,6 +1314,418 @@ class SqliteEdits:
+         return True
+ 
+ 
++class SqliteNamedStyles:
++    """Append-only durable style versions with an explicit account-scoped current head."""
++
++    def __init__(self, database, environment):
++        self.db, self.environment = database, environment
++
++    def register(self, account, program, style_id, version, name, guidance, approved):
++        if not all(type(item) is str and item.strip() for item in (account, program, style_id, version)):
++            raise ValueError("a complete named-style identity is required")
++        if name is not None and (type(name) is not str or not name.strip() or len(name) > 100):
++            raise ValueError("a valid style name or None is required")
++        if type(approved) is not bool:
++            raise ValueError("style approval must be explicit")
++        encoded = json.dumps(guidance, sort_keys=True, allow_nan=False)
++        with self.db.transaction() as connection:
++            key = (self.environment, account, program, style_id, version)
++            row = connection.execute(
++                "SELECT name, guidance, approved FROM named_style_versions "
++                "WHERE environment = ? AND account = ? AND program = ? AND style_id = ? AND version = ?",
++                key).fetchone()
++            if row is not None:
++                if (row["name"], row["guidance"], bool(row["approved"])) != (name, encoded, approved):
++                    raise ValueError("a named-style version is immutable")
++                return
++            connection.execute(
++                "INSERT INTO named_style_versions "
++                "(environment, account, program, style_id, version, name, guidance, approved, created_at) "
++                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
++                (*key, name, encoded, int(approved), _iso(datetime.now(timezone.utc))))
++            # A newly registered version becomes the head. Replays of an old immutable version do not.
++            connection.execute(
++                "INSERT INTO named_style_heads (environment, account, program, style_id, version) "
++                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (environment, account, program, style_id) "
++                "DO UPDATE SET version = excluded.version",
++                (self.environment, account, program, style_id, version))
++
++    def get(self, account, program, style_id, version):
++        with self.db.transaction() as connection:
++            row = connection.execute(
++                "SELECT v.*, h.version AS current_version FROM named_style_versions v "
++                "LEFT JOIN named_style_heads h ON h.environment = v.environment AND h.account = v.account "
++                "AND h.program = v.program AND h.style_id = v.style_id "
++                "WHERE v.environment = ? AND v.account = ? AND v.program = ? AND v.style_id = ? AND v.version = ?",
++                (self.environment, account, program, style_id, version)).fetchone()
++        return dict(row) if row else None
++
++    def current_version(self, account, program, style_id):
++        with self.db.transaction() as connection:
++            row = connection.execute(
++                "SELECT version FROM named_style_heads WHERE environment = ? AND account = ? "
++                "AND program = ? AND style_id = ?",
++                (self.environment, account, program, style_id)).fetchone()
++        return row[0] if row else None
++
++    def all(self):
++        with self.db.transaction() as connection:
++            return [dict(row) for row in connection.execute(
++                "SELECT * FROM named_style_versions WHERE environment = ? ORDER BY rowid",
++                (self.environment,)).fetchall()]
++
++
++class SqliteStyleCatalog(StyleCatalog):
++    """Compatibility registration seam backed by immutable database rows and a durable head."""
++
++    def __init__(self, database, environment):
++        super().__init__()
++        self.records = SqliteNamedStyles(database, environment)
++        for row in self.records.all():
++            self._entries[(row["account"], row["program"], row["style_id"], row["version"])] = (
++                snapshot_style(_Pin(row["style_id"], row["version"]), json.loads(row["guidance"])),
++                bool(row["approved"]))
++
++    def add(self, account, program, style_id, version, guidance, *, approved=True, name=None):
++        snapshot = snapshot_style(_Pin(style_id, version), guidance, version=version)
++        self.records.register(account, program, style_id, version, name, snapshot.guidance, approved)
++        self._entries[(account, program, style_id, version)] = (snapshot, approved)
++        return snapshot
++
++    def resolve(self, scope, pin):
++        account, program, _ = scope
++        key = (account, program, pin.style_id, pin.version)
++        # The process map is only an explicitly registered fixture/cache; persisted version and
++        # approval data are always read again and are authoritative across a reconnect.
++        cached = self._entries.get(key)
++        record = self.records.get(account, program, pin.style_id, pin.version)
++        if any(row["style_id"] == pin.style_id and row["version"] == pin.version
++               and (row["account"], row["program"]) != (account, program)
++               for row in self.records.all()):
++            raise EditError("style_foreign")
++        if record is None:
++            if self.records.current_version(account, program, pin.style_id) is not None:
++                raise EditError("style_stale_version")
++            raise EditError("style_not_selected")
++        if not record["approved"]:
++            raise EditError("style_not_approved")
++        if self.records.current_version(account, program, pin.style_id) != pin.version:
++            raise EditError("style_stale_version")
++        if cached is None:
++            raise EditError("style_not_selected")
++        snapshot, cached_approved = cached
++        if not cached_approved:
++            raise EditError("style_not_approved")
++        if snapshot.guidance != json.loads(record["guidance"]):
++            raise EditError("style_unavailable")
++        if snapshot.instructions != pin.instructions:
++            from ..edits import StyleSnapshot
++            snapshot = StyleSnapshot(snapshot.style_id, snapshot.version, snapshot.guidance,
++                                     pin.instructions, snapshot.guidance_digest,
++                                     canonical(pin.instructions or ""))
++        return snapshot
++
++
++class SqliteLearning:
++    """Durable approval-triggered learning dispatch, lease fencing and proposal validity."""
++
++    def __init__(self, projects, named_styles, *, clock=time, lease_seconds=900,
++                 max_attempts=2, queue_seconds=3600):
++        if not 0 < lease_seconds <= 900 or not 1 <= max_attempts <= 3 or not 0 < queue_seconds <= 3600:
++            raise ValueError("invalid learning lease or retry bound")
++        self.projects, self.db, self.styles = projects, projects.db, named_styles
++        self.clock, self.lease_seconds = clock, lease_seconds
++        self.max_attempts, self.queue_seconds = max_attempts, queue_seconds
++
++    @staticmethod
++    def _live(connection, scope):
++        return connection.execute(
++            "SELECT * FROM projects WHERE account = ? AND program = ? AND id = ?", scope).fetchone()
++
++    @staticmethod
++    def _corrections(connection, project_id, revision):
++        found, corrections, seen = [], [], set()
++        current = revision
++        while current and current not in seen and len(seen) < 128:
++            seen.add(current)
++            row = connection.execute(
++                "SELECT id, parent, request, operation FROM edit_revisions WHERE project_id = ? AND id = ?",
++                (project_id, current)).fetchone()
++            if row is None:
++                raise EditError("stale_revision")
++            found.append(dict(row))
++            current = row["parent"]
++        if current is not None:
++            raise EditError("stale_revision")
++        for row in reversed(found):
++            if row["operation"] is not None:
++                try:
++                    operation = json.loads(row["operation"])
++                except (TypeError, ValueError):
++                    raise EditError("stale_revision") from None
++                request = row["request"] or ""
++                corrections.append({"revision": row["id"], "request": request[:200], "operation": operation})
++        return corrections
++
++    def enqueue_approval(self, connection, scope, project, manifest, approval, *, force=False, retry_from=None):
++        """Called only while the exact edit approval's BEGIN IMMEDIATE transaction is held."""
++        if not connection.in_transaction:
++            raise RuntimeError("learning enqueue must share the approval transaction")
++        existing = connection.execute(
++            "SELECT id FROM learning_jobs WHERE project_id = ? AND edit_revision = ? "
++            "ORDER BY generation DESC LIMIT 1", (project["id"], approval["revision"])).fetchone()
++        if existing and not force:
++            return existing["id"], True
++        style = self.styles.get(project["account"], project["program"], approval["style_id"],
++                                approval["style_version"])
++        evidence = {
++            "version": 1, "edit_revision": approval["revision"],
++            "cut_revision": approval["cut_revision"], "manifest": manifest,
++            "corrections": self._corrections(connection, project["id"], approval["revision"]),
++        }
++        evidence_json = json.dumps(evidence, sort_keys=True, allow_nan=False)
++        evidence_digest = learning_canonical(evidence)
++        config_digest = learning_canonical({"version": 1, "local_only": True,
++                                            "supported_operations": ["caption_size_up", "captions_hide",
++                                                "caption_words_down", "zoom_off", "cards_more", "cards_fewer",
++                                                "music_on", "music_off", "sfx_off", "sfx_on"]})
++        generation = connection.execute(
++            "SELECT coalesce(max(generation), 0) + 1 FROM learning_jobs WHERE project_id = ? AND edit_revision = ?",
++            (project["id"], approval["revision"])).fetchone()[0]
++        job_id = secrets.token_hex(16)
++        available = style is not None and bool(style.get("name")) and bool(style.get("approved"))
++        error = None if available else "catalog_unavailable"
++        connection.execute(
++            "INSERT INTO learning_jobs (id, project_id, account, program, approval_id, edit_revision, "
++            "cut_revision, style_id, base_version, style_pin, style_name, evidence, evidence_digest, "
++            "config_digest, generation, retry_from, state, queued_until, error) "
++            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++            (job_id, project["id"], project["account"], project["program"], approval["id"],
++             approval["revision"], approval["cut_revision"], approval["style_id"],
++             approval["style_version"], approval["style_pin"], style["name"] if style else None,
++             evidence_json, evidence_digest, config_digest, generation, retry_from,
++             "queued" if available else "failed", self.clock() + self.queue_seconds, error))
++        return job_id, False
++
++    def _expire(self, connection, now):
++        connection.execute(
++            "UPDATE learning_jobs SET state = 'queued', error = 'lease_expired', lease = NULL, expires = NULL, "
++            "queued_until = ? WHERE state = 'running' AND expires <= ? AND attempt < ?",
++            (now + self.queue_seconds, now, self.max_attempts))
++        connection.execute(
++            "UPDATE learning_jobs SET state = 'failed', error = 'attempts_exhausted', lease = NULL, expires = NULL "
++            "WHERE state = 'running' AND expires <= ? AND attempt >= ?", (now, self.max_attempts))
++        connection.execute(
++            "UPDATE learning_jobs SET state = 'failed', error = 'queue_expired' "
++            "WHERE state = 'queued' AND queued_until <= ?", (now,))
++
++    def _source_current(self, connection, job):
++        project = self._live(connection, (job["account"], job["program"], job["project_id"]))
++        if (project is None or project["edit_revision"] != job["edit_revision"]
++                or project["cut_revision"] != job["cut_revision"] or project["style_pin"] != job["style_pin"]
++                or project["stage"] != "edit_review"):
++            return False
++        approval = SqliteEdits._approval(connection, job["project_id"], job["edit_revision"])
++        if (approval is None or approval["id"] != job["approval_id"]
++                or approval["cut_revision"] != job["cut_revision"]
++                or approval["style_id"] != job["style_id"]
++                or approval["style_version"] != job["base_version"]
++                or approval["style_pin"] != job["style_pin"]):
++            return False
++        if connection.execute(
++                "SELECT 1 FROM cut_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
++                (job["project_id"],)).fetchone():
++            return False
++        if connection.execute(
++                "SELECT 1 FROM edit_jobs WHERE project_id = ? AND state IN ('queued', 'running')",
++                (job["project_id"],)).fetchone():
++            return False
++        return True
++
++    def claim(self):
++        with self.db.transaction() as connection:
++            now = self.clock()
++            self._expire(connection, now)
++            row = connection.execute(
++                "SELECT * FROM learning_jobs WHERE state = 'queued' OR (state = 'running' AND expires <= ?) "
++                "ORDER BY rowid LIMIT 1", (now,)).fetchone()
++            if row is None:
++                return None
++            lease, expires = secrets.token_hex(16), now + self.lease_seconds
++            connection.execute(
++                "UPDATE learning_jobs SET state = 'running', attempt = attempt + 1, lease = ?, expires = ?, "
++                "error = NULL WHERE id = ?", (lease, expires, row["id"]))
++            return {**dict(row), "state": "running", "attempt": row["attempt"] + 1,
++                    "lease": lease, "expires": expires, "error": None}
++
++    def request(self, job):
++        from ..learning import validate_request
++        with self.db.transaction() as connection:
++            if not self._current(connection, job):
++                return None
++            evidence = json.loads(job["evidence"])
++            request = {"version": 1, "job_id": job["id"], "project_id": job["project_id"],
++                       "account": job["account"], "program": job["program"], "approval_id": job["approval_id"],
++                       "edit_revision": job["edit_revision"], "cut_revision": job["cut_revision"],
++                       "style_id": job["style_id"], "base_version": job["base_version"],
++                       "style_name": job["style_name"], "evidence": evidence,
++                       "evidence_digest": job["evidence_digest"], "config_digest": job["config_digest"],
++                       "generation": job["generation"], "attempt": job["attempt"], "lease": job["lease"]}
++            return validate_request(request)
++
++    def _current(self, connection, job):
++        row = connection.execute("SELECT * FROM learning_jobs WHERE id = ?", (job["id"],)).fetchone()
++        if (row is None or dict(row) != job or row["state"] != "running" or row["expires"] <= self.clock()
++                or not self._source_current(connection, row)):
++            return False
++        return True
++
++    def fail(self, job, error, *, retry=False):
++        safe = error if error in {"catalog_unavailable", "invalid_evidence", "analysis_failed",
++                                  "attempts_exhausted", "queue_expired", "style_changed"} else "analysis_failed"
++        with self.db.transaction() as connection:
++            if not self._current(connection, job):
++                return False
++            state = "queued" if retry and job["attempt"] < self.max_attempts else "failed"
++            connection.execute(
++                "UPDATE learning_jobs SET state = ?, error = ?, lease = NULL, expires = NULL, queued_until = ? "
++                "WHERE id = ?", (state, safe, self.clock() + self.queue_seconds, job["id"]))
++            return True
++
++    def publish(self, job, result):
++        try:
++            with self.db.transaction() as connection:
++                if not self._current(connection, job):
++                    return False
++                request = self.request(job)
++                if request is None:
++                    return False
++                current_version = self.styles.current_version(job["account"], job["program"], job["style_id"])
++                if result.get("current_version") != current_version:
++                    connection.execute(
++                        "UPDATE learning_jobs SET state = 'failed', error = 'style_changed', lease = NULL, expires = NULL "
++                        "WHERE id = ?", (job["id"],))
++                    return False
++                validate_result(request, result)
++                proposal_id = secrets.token_hex(16)
++                connection.execute(
++                    "INSERT INTO learning_proposals (id, job_id, results, created_at) VALUES (?, ?, ?, ?)",
++                    (proposal_id, job["id"], json.dumps(result, sort_keys=True, allow_nan=False),
++                     _iso(datetime.now(timezone.utc))))
++                connection.execute(
++                    "UPDATE learning_jobs SET state = 'completed', proposal_id = ?, lease = NULL, expires = NULL "
++                    "WHERE id = ?", (proposal_id, job["id"]))
++                if job["expires"] <= self.clock():
++                    raise _EditLeaseExpired()
++        except _EditLeaseExpired:
++            return False
++        except (LearningContractError, TypeError, ValueError, KeyError):
++            return False
++        return True
++
++    def _new_generation(self, connection, scope, project, manifest, approval, retry_from):
++        return self.enqueue_approval(connection, scope, project, manifest, approval,
++                                     force=True, retry_from=retry_from)[0]
++
++    def retry(self, scope, revision, analysis_id):
++        if (type(revision) is not str or type(analysis_id) is not str
++                or not re.fullmatch(r"[0-9a-f]{32}", analysis_id)):
++            raise EditError("stale_revision")
++        with self.db.transaction() as connection:
++            project = self._live(connection, scope)
++            if project is None:
++                raise EditError("not_found")
++            if project["edit_revision"] != revision or project["stage"] != "edit_review":
++                raise EditError("stale_revision")
++            approval = SqliteEdits._approval(connection, project["id"], revision)
++            if approval is None:
++                raise EditError("edit_not_approved")
++            replay = connection.execute(
++                "SELECT id FROM learning_jobs WHERE project_id = ? AND edit_revision = ? AND retry_from = ? "
++                "ORDER BY generation DESC LIMIT 1", (project["id"], revision, analysis_id)).fetchone()
++            if replay is not None:
++                return replay["id"], True
++            old = connection.execute(
++                "SELECT * FROM learning_jobs WHERE id = ? AND project_id = ? AND edit_revision = ?",
++                (analysis_id, project["id"], revision)).fetchone()
++            latest = connection.execute(
++                "SELECT id FROM learning_jobs WHERE project_id = ? AND edit_revision = ? "
++                "ORDER BY generation DESC LIMIT 1", (project["id"], revision)).fetchone()
++            if (old is None or latest is None or latest["id"] != analysis_id
++                    or old["state"] not in ("failed", "stale", "completed")):
++                raise EditError("stale_revision")
++            manifest = SqliteEdits._manifest(connection, project["id"], revision)
++            if manifest is None:
++                raise EditError("stale_revision")
++            connection.execute("UPDATE learning_jobs SET state = 'stale', error = 'superseded' WHERE id = ?",
++                               (analysis_id,))
++            return self._new_generation(connection, scope, project, manifest, approval, analysis_id), False
++
++    def status(self, scope, revision):
++        with self.db.transaction() as connection:
++            self._expire(connection, self.clock())
++            project = self._live(connection, scope)
++            if project is None:
++                raise EditError("not_found")
++            row = connection.execute(
++                "SELECT * FROM learning_jobs WHERE project_id = ? AND edit_revision = ? "
++                "ORDER BY generation DESC LIMIT 1", (project["id"], revision)).fetchone()
++            if row is None:
++                return None
++            if not self._source_current(connection, row):
++                if row["state"] in ("queued", "running", "completed"):
++                    connection.execute(
++                        "UPDATE learning_jobs SET state = 'stale', error = 'stale_source', lease = NULL, expires = NULL "
++                        "WHERE id = ?", (row["id"],))
++                row = connection.execute("SELECT * FROM learning_jobs WHERE id = ?", (row["id"],)).fetchone()
++            proposal = None
++            if row["proposal_id"]:
++                saved = connection.execute("SELECT results FROM learning_proposals WHERE id = ?",
++                                           (row["proposal_id"],)).fetchone()
++                if saved:
++                    proposal = json.loads(saved["results"])
++                    current = self.styles.current_version(row["account"], row["program"], row["style_id"])
++                    proposal["current_version"] = current
++                    proposal["conflict"] = current != row["base_version"]
++            evidence = json.loads(row["evidence"])
++            labels = {
++                "caption_size_up": "Caption size increased",
++                "captions_hide": "Captions hidden",
++                "caption_words_down": "Fewer words per caption",
++                "zoom_off": "Automatic zooms turned off",
++                "cards_more": "More cards requested",
++                "cards_fewer": "Fewer cards requested",
++                "music_on": "Music turned on",
++                "music_off": "Music turned off",
++                "sfx_on": "Sound effects turned on",
++                "sfx_off": "Sound effects turned off",
++            }
++            changes = [{"revision": item["revision"],
++                        "summary": labels.get(item["operation"].get("action"), "Applied change")}
++                       for item in evidence.get("corrections", [])]
++            return {"id": row["id"], "generation": row["generation"], "state": row["state"],
++                    "error": row["error"], "edit_revision": row["edit_revision"],
++                    "cut_revision": row["cut_revision"], "style_id": row["style_id"],
++                    "style_name": row["style_name"], "base_version": row["base_version"],
++                    "current_version": self.styles.current_version(row["account"], row["program"], row["style_id"]),
++                    "changes": changes, "proposal": proposal,
++                    "valid_for_future_save": bool(proposal and row["state"] == "completed"
++                        and self._source_current(connection, row)
++                        and proposal["current_version"] == row["base_version"]
++                        and not proposal["conflict"])}
++
++    def proposal_valid(self, scope, proposal_id):
++        if type(proposal_id) is not str:
++            return False
++        with self.db.transaction() as connection:
++            row = connection.execute(
++                "SELECT j.* FROM learning_jobs j JOIN learning_proposals p ON p.job_id = j.id "
++                "WHERE p.id = ? AND j.account = ? AND j.program = ?", (proposal_id, scope[0], scope[1])).fetchone()
++            if row is None or row["state"] != "completed" or not self._source_current(connection, row):
++                return False
++            return self.styles.current_version(row["account"], row["program"], row["style_id"]) == row["base_version"]
++
++
+ @dataclass(frozen=True)
+ class _Pin:
+     style_id: str
+diff --git a/hosted/test_api.py b/hosted/test_api.py
+index b5564e2..637fef7 100644
+--- a/hosted/test_api.py
++++ b/hosted/test_api.py
+@@ -696,7 +696,8 @@ class EditApprovalApiTests(unittest.TestCase):
+             connection.execute("UPDATE projects SET cut_revision = ?, stage = 'cut_review' WHERE id = ?",
+                                (self.cut, self.project.id))
+         self.parts.cuts.approve(self.principal, self.project.id, self.cut)
+-        self.parts.style_catalog.add(self.project.account, self.project.program, "style", "1", {}, approved=True)
++        self.parts.style_catalog.add(self.project.account, self.project.program, "style", "1", {},
++                                     approved=True, name="Approval fixture")
+         # Only setup artifacts are synthetic; approval and prerequisites use the real public commands.
+         with patch.object(self.parts.edits, "_cut_media", return_value=None):
+             self.parts.edits.request(self.principal, self.project.id, self.cut)
+@@ -805,7 +806,7 @@ class EditApiTests(unittest.TestCase):
+         attach_fixture(parts, principal, self.project, fixture_video(self.fixture.root))
+         self.guidance = {"captions": CaptionGuidance(True, 70, 6.0, 3, 2, "sentence")}
+         parts.style_catalog.add(self.project.account, self.project.program, "style", "1",
+-                                self.guidance, approved=True)
++                                self.guidance, approved=True, name="Edit fixture")
+         worker = Worker(parts.cuts, FixtureEditorial(), fixture_engine(self.fixture.root))
+         parts.cuts.request(principal, self.project.id)
+         self.assertTrue(worker.run_once())
+diff --git a/hosted/test_edits.py b/hosted/test_edits.py
+index 992bc05..5adc88c 100644
+--- a/hosted/test_edits.py
++++ b/hosted/test_edits.py
+@@ -140,10 +140,10 @@ class EditsTests(unittest.TestCase):
+         self.parts.cuts.store.clock = lambda: self.now
+         self.store.clock = lambda: self.now
+ 
+-    def register_style(self, *, approved=True, version="1", account=None, style_id="style",
++    def register_style(self, *, approved=True, version="1", account=None, style_id="style", name="Test style",
+                        guidance=GUIDANCE):
+         self.parts.style_catalog.add(account or self.project.account, self.project.program,
+-                                     style_id, version, guidance, approved=approved)
++                                     style_id, version, guidance, approved=approved, name=name)
+ 
+     def approved_cut(self, video):
+         video = attach_fixture(self.parts, self.owner, self.project, video)
+@@ -305,6 +305,9 @@ class EditsTests(unittest.TestCase):
+         for options, code in cases:
+             with self.subTest(code=code):
+                 self.parts.style_catalog._entries.clear()
++                with self.parts.database.transaction() as connection:
++                    connection.execute("DELETE FROM named_style_heads")
++                    connection.execute("DELETE FROM named_style_versions")
+                 if code != "style_not_selected":
+                     self.register_style(**options)
+                 with self.assertRaises(EditError) as caught:
+@@ -334,10 +337,8 @@ class EditsTests(unittest.TestCase):
+         self.assertEqual(job["id"], first)
+         self.assertEqual(self.start(revision), (first, True))
+         # A changed guidance snapshot for the same exact pin is a different request.
+-        self.register_style(guidance={"captions": CaptionGuidance(False)})
+-        with self.assertRaises(EditError) as caught:
+-            self.start(revision)
+-        self.assertEqual(caught.exception.code, "edit_in_progress")
++        self.register_style(version="2", name="Updated test style")
++        self.assertEqual(self.start(revision), (first, True))
+ 
+     def test_stale_tampered_expired_and_deleted_results_are_fenced(self):
+         revision, _ = self.seed_cut()
+diff --git a/hosted/test_learning.py b/hosted/test_learning.py
+new file mode 100644
+index 0000000..644821f
+--- /dev/null
++++ b/hosted/test_learning.py
+@@ -0,0 +1,159 @@
++"""Approval-bound, durable and conservative learning contracts."""
++import unittest
++
++from .edits import EditError
++from .learning import analyze, canonical, validate_result
++from .learning_worker import Worker
++from .test_edits import EditsTests, synthetic_revision_manifest
++
++
++def request(corrections, *, style_name="Test style", base_version="1", current=None):
++    evidence = {"version": 1, "edit_revision": "d" * 32, "cut_revision": "a" * 32,
++                "manifest": {}, "corrections": corrections}
++    result = {"version": 1, "job_id": "b" * 32, "project_id": "c" * 32,
++              "account": "account", "program": "early_access", "approval_id": "e" * 32,
++              "edit_revision": evidence["edit_revision"], "cut_revision": evidence["cut_revision"],
++              "style_id": "style", "base_version": base_version, "style_name": style_name,
++              "evidence": evidence, "evidence_digest": canonical(evidence),
++              "config_digest": "f" * 64, "generation": 1, "attempt": 1, "lease": "1" * 32}
++    return result
++
++
++def operation(action, *, detail=None):
++    return {"target": "sound" if action.startswith("sfx") else "music",
++            "action": action, "detail": detail or {"captions": {"present": True},
++                                                       "visuals": {"cards": 1, "zooms": 1},
++                                                       "music": "off", "sound": "off"},
++            "guidance": {}}
++
++
++class LearningAnalysisTests(unittest.TestCase):
++    def test_supported_change_is_evidence_linked_and_result_is_strict(self):
++        item = {"revision": "d" * 32, "request": "no sound effects",
++                "operation": operation("sfx_off")}
++        payload = request([item])
++        result = analyze(payload, current_version="1")
++        self.assertFalse(result["no_reusable_change"])
++        self.assertEqual(result["candidates"][0]["evidence"],
++                         [{"revision": "d" * 32, "action": "sfx_off"}])
++        self.assertEqual(validate_result(payload, result), result)
++
++    def test_scope_exclusions_and_reversal_do_not_invent_guidance(self):
++        detail = operation("sfx_off")["detail"]
++        items = [
++            {"revision": "1" * 32, "request": "no sound effects", "operation": operation("sfx_off")},
++            {"revision": "2" * 32, "request": "turn sound effects back on", "operation": operation("sfx_on")},
++            {"revision": "3" * 32, "request": "no sound effects for this video only", "operation": operation("sfx_off")},
++            {"revision": "4" * 32, "request": "use fewer cards", "operation": operation("cards_fewer", detail=detail)},
++        ]
++        result = analyze(request(items), current_version="1")
++        self.assertTrue(result["no_reusable_change"])
++        self.assertEqual(len(result["candidates"]), 0)
++        self.assertEqual(len(result["exclusions"]), 3)
++
++
++class LearningPersistenceTests(unittest.TestCase):
++    def setUp(self):
++        self.fixture = EditsTests("runTest")
++        self.fixture.setUp()
++        self.addCleanup(self.fixture.doCleanups)
++        self.addCleanup(self.fixture.parts.close)
++
++    def approved_learning(self):
++        revision, _ = self.fixture.seed_cut()
++        self.fixture.register_style(name="Learning style")
++        preview = self.fixture.publish_preview(revision)
++        self.fixture.edits.approve(self.fixture.owner, self.fixture.project.id, preview)
++        scope = (self.fixture.project.account, self.fixture.project.program, self.fixture.project.id)
++        return scope, preview
++
++    def test_exact_approval_enqueues_once_and_reopens_with_proposal(self):
++        revision, _ = self.fixture.seed_cut()
++        self.fixture.register_style(name="Durable style")
++        preview = self.fixture.publish_preview(revision)
++        self.fixture.edits.approve(self.fixture.owner, self.fixture.project.id, preview)
++        self.fixture.edits.approve(self.fixture.owner, self.fixture.project.id, preview)
++        scope = (self.fixture.project.account, self.fixture.project.program, self.fixture.project.id)
++        queued = self.fixture.parts.learning.status(scope, preview)
++        self.assertEqual(queued["state"], "queued")
++        with self.fixture.parts.database.transaction() as connection:
++            self.assertEqual(connection.execute("SELECT count(*) FROM learning_jobs WHERE project_id = ?",
++                                                (self.fixture.project.id,)).fetchone()[0], 1)
++        self.assertTrue(Worker(self.fixture.parts.learning).run_once())
++        completed = self.fixture.parts.learning.status(scope, preview)
++        self.assertEqual(completed["state"], "completed")
++        self.assertTrue(completed["valid_for_future_save"])
++        self.assertIsNotNone(completed["proposal"])
++
++        config = self.fixture.parts.config
++        self.fixture.parts.close()
++        reopened = __import__("hosted.api.app", fromlist=["Composition"]).Composition.build(config)
++        self.addCleanup(reopened.close)
++        restored = reopened.learning.status(scope, preview)
++        self.assertEqual(restored["proposal"], completed["proposal"])
++        self.assertEqual(restored["style_name"], "Durable style")
++
++    def test_correction_candidate_and_head_conflict_require_new_generation(self):
++        revision, _ = self.fixture.seed_cut()
++        self.fixture.register_style(name="Base style")
++        preview = self.fixture.publish_preview(revision)
++        self.fixture.use({"no sound": {"action": "sfx_off"}})
++        self.fixture.edits.revise(self.fixture.owner, self.fixture.project.id, preview, "no sound", True)
++        job = self.fixture.store.claim()
++        published = {**synthetic_revision_manifest(job), "id": "e" * 32}
++        self.assertTrue(self.fixture.store.publish(job, published))
++        self.fixture.edits.approve(self.fixture.owner, self.fixture.project.id, "e" * 32)
++        scope = (self.fixture.project.account, self.fixture.project.program, self.fixture.project.id)
++        self.assertTrue(Worker(self.fixture.parts.learning).run_once())
++        first = self.fixture.parts.learning.status(scope, "e" * 32)
++        self.assertEqual(first["proposal"]["candidates"][0]["setting"], "sound_effects")
++        self.fixture.register_style(version="2", name="Current style")
++        conflict = self.fixture.parts.learning.status(scope, "e" * 32)
++        self.assertTrue(conflict["proposal"]["conflict"])
++        self.assertFalse(conflict["valid_for_future_save"])
++        retry = self.fixture.parts.learning.retry(scope, "e" * 32, first["id"])
++        self.assertFalse(retry[1])
++        self.assertTrue(Worker(self.fixture.parts.learning).run_once())
++        latest = self.fixture.parts.learning.status(scope, "e" * 32)
++        self.assertEqual(latest["generation"], 2)
++        self.assertEqual(latest["base_version"], "1")
++        self.assertEqual(latest["current_version"], "2")
++        self.assertTrue(latest["proposal"]["conflict"])
++        replay, replayed = self.fixture.parts.learning.retry(scope, "e" * 32, first["id"])
++        self.assertTrue(replayed)
++        self.assertEqual(replay, latest["id"])
++
++    def test_failed_and_stale_analysis_cannot_be_saved(self):
++        scope, preview = self.approved_learning()
++        learning = self.fixture.parts.learning
++        job = learning.claim()
++        self.assertIsNotNone(job)
++        self.assertTrue(learning.fail(job, "analysis_failed"))
++        failed = learning.status(scope, preview)
++        self.assertEqual(failed["state"], "failed")
++        self.assertFalse(failed["valid_for_future_save"])
++
++        with self.fixture.parts.database.transaction() as connection:
++            connection.execute("UPDATE projects SET stage = 'cut_review' WHERE id = ?",
++                               (self.fixture.project.id,))
++        stale = learning.status(scope, preview)
++        self.assertEqual(stale["state"], "failed")
++        self.assertFalse(stale["valid_for_future_save"])
++        with self.assertRaises(EditError):
++            learning.retry(scope, preview, failed["id"])
++
++    def test_fenced_worker_result_is_not_published(self):
++        scope, preview = self.approved_learning()
++        learning = self.fixture.parts.learning
++        job = learning.claim()
++        self.assertIsNotNone(job)
++        with self.fixture.parts.database.transaction() as connection:
++            connection.execute("UPDATE projects SET stage = 'cut_review' WHERE id = ?",
++                               (self.fixture.project.id,))
++        request = learning.request(job)
++        result = analyze(request, current_version="1") if request else None
++        self.assertIsNone(result)
++        self.assertFalse(learning.publish(job, result or {}))
++        status = learning.status(scope, preview)
++        self.assertIsNone(status["proposal"])
++        self.assertFalse(status["valid_for_future_save"])
+diff --git a/hosted/test_persistence.py b/hosted/test_persistence.py
+index de82155..3d51a8b 100644
+--- a/hosted/test_persistence.py
++++ b/hosted/test_persistence.py
+@@ -110,8 +110,9 @@ class PersistenceTests(unittest.TestCase):
+ 
+     def test_migrations_are_recorded_and_idempotent(self):
+         expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review",
+-                    "004_cut_approvals", "005_styled_previews", "006_edit_revisions", "007_edit_approvals")
+-        self.assertEqual(SCHEMA_VERSION, "007_edit_approvals")
++                    "004_cut_approvals", "005_styled_previews", "006_edit_revisions", "007_edit_approvals",
++                    "008_learning_proposals")
++        self.assertEqual(SCHEMA_VERSION, "008_learning_proposals")
+         self.assertEqual(self.fixture.db.migrations(), expected)
+         self.fixture.db.migrate()
+         self.assertEqual(self.fixture.db.migrations(), expected)
+diff --git a/hosted/web/pages/project.html b/hosted/web/pages/project.html
+index 46f583f..a0f814e 100644
+--- a/hosted/web/pages/project.html
++++ b/hosted/web/pages/project.html
+@@ -82,6 +82,31 @@
+           approval and regenerated styling before you can approve the edit again.</p>
+       </div>
+     </div>
++    <section id="learning-panel" class="panel inset" hidden aria-labelledby="learning-title">
++      <h3 id="learning-title">Reusable learning review</h3>
++      <p id="learning-status" class="status" role="status" aria-live="polite"></p>
++      <dl class="facts learning-facts">
++        <div><dt>Approved edit</dt><dd id="learning-edit-revision">—</dd></div>
++        <div><dt>Named style</dt><dd id="learning-style-name">—</dd></div>
++        <div><dt>Style identity</dt><dd id="learning-style-id">—</dd></div>
++        <div><dt>Base version</dt><dd id="learning-base-version">—</dd></div>
++        <div><dt>Current version</dt><dd id="learning-current-version">—</dd></div>
++        <div><dt>Analysis generation</dt><dd id="learning-generation">—</dd></div>
++      </dl>
++      <p class="meta">This review is proposal-only. Nothing is saved to your style, and no master render or allowance is involved.</p>
++      <h4>Applied changes</h4>
++      <ul id="learning-changes" class="learning-list"></ul>
++      <div id="learning-proposal" hidden>
++        <h4>Reusable candidates</h4>
++        <ul id="learning-candidates" class="learning-list"></ul>
++        <h4>Kept one-off or excluded</h4>
++        <ul id="learning-exclusions" class="learning-list"></ul>
++      </div>
++      <div class="learning-actions">
++        <button id="learning-retry" type="button" class="secondary" disabled>Retry analysis</button>
++        <button id="learning-continue" type="button" class="secondary" disabled>Continue without saving</button>
++      </div>
++    </section>
+     <details id="edit-interpreter" class="meta">
+       <summary>How change requests are interpreted</summary>
+       <p id="edit-interpreter-detail">A change request is sent to a configured interpreter only after you
+diff --git a/hosted/web/static/app.css b/hosted/web/static/app.css
+index 0e3a823..2d6202f 100644
+--- a/hosted/web/static/app.css
++++ b/hosted/web/static/app.css
+@@ -284,6 +284,14 @@ button:disabled { cursor: progress; opacity: .72; }
+ .preview-details { min-width: 0; }
+ .preview-details p { overflow-wrap: anywhere; }
+ 
++#learning-panel { margin-top: var(--space-gutter); }
++#learning-panel h4 { margin: var(--space-panel) 0 var(--space-inline); font-size: 14px; }
++#learning-panel .facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
++#learning-panel dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
++.learning-list { margin: 0; padding-left: 1.25rem; display: grid; gap: var(--space-inline); }
++.learning-list li { overflow-wrap: anywhere; }
++.learning-actions { display: flex; flex-wrap: wrap; gap: var(--space-inline); margin-top: var(--space-panel); }
++
+ /* The conversation stays with the preview it changes; no second visual language is introduced. */
+ #edit-interpreter { margin-top: var(--space-panel); color: var(--secondary-text); }
+ #edit-interpreter summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+diff --git a/hosted/web/static/app.js b/hosted/web/static/app.js
+index a4441bc..d672a71 100644
+--- a/hosted/web/static/app.js
++++ b/hosted/web/static/app.js
+@@ -694,6 +694,20 @@ function startEditReview(endpoint) {
+   const styleId = document.getElementById("edit-style-id");
+   const approve = document.getElementById("edit-approve");
+   const approvalStatus = document.getElementById("edit-approval-status");
++  const learningPanel = document.getElementById("learning-panel");
++  const learningStatus = document.getElementById("learning-status");
++  const learningEditRevision = document.getElementById("learning-edit-revision");
++  const learningStyleName = document.getElementById("learning-style-name");
++  const learningStyleId = document.getElementById("learning-style-id");
++  const learningBaseVersion = document.getElementById("learning-base-version");
++  const learningCurrentVersion = document.getElementById("learning-current-version");
++  const learningGeneration = document.getElementById("learning-generation");
++  const learningChanges = document.getElementById("learning-changes");
++  const learningProposal = document.getElementById("learning-proposal");
++  const learningCandidates = document.getElementById("learning-candidates");
++  const learningExclusions = document.getElementById("learning-exclusions");
++  const learningRetry = document.getElementById("learning-retry");
++  const learningContinue = document.getElementById("learning-continue");
+   const behavior = document.getElementById("edit-behavior");
+   const provenance = document.getElementById("edit-provenance");
+   const turns = document.getElementById("edit-turns");
+@@ -713,6 +727,10 @@ function startEditReview(endpoint) {
+   let lastFailure = null;
+   let statusConfirmed = false;
+   let lastState = null;
++  let learningDismissedRevision = null;
++  let learningConfirmed = false;
++  let learningSubmitting = false;
++  let currentLearning = null;
+ 
+   function lockRevision(locked) {
+     send.disabled = locked || !statusConfirmed || !form.dataset.ready || !interpreterAvailable
+@@ -777,6 +795,7 @@ function startEditReview(endpoint) {
+       replacement.textContent = "";
+     }
+     visibleRevision = preview.id;
++    if (learningDismissedRevision !== preview.id) learningDismissedRevision = null;
+     result.textContent = preview.id;
+     cutRevision.textContent = preview.cut_revision;
+     styleId.textContent = preview.style_id;
+@@ -792,6 +811,108 @@ function startEditReview(endpoint) {
+     review.hidden = false;
+   }
+ 
++  function clearList(node) { node.replaceChildren(); }
++
++  function drawLearning(data, preview, confirmed) {
++    currentLearning = data || null;
++    learningConfirmed = confirmed;
++    if (!preview || !preview.approval || !data) {
++      learningPanel.hidden = true;
++      learningRetry.disabled = true;
++      learningContinue.disabled = true;
++      return false;
++    }
++    if (learningDismissedRevision === preview.id) {
++      learningPanel.hidden = true;
++      learningRetry.disabled = true;
++      learningContinue.disabled = true;
++      return data.state === "queued" || data.state === "running";
++    }
++    learningPanel.hidden = false;
++    learningEditRevision.textContent = data.edit_revision || preview.id;
++    learningStyleName.textContent = data.style_name || "Catalog name unavailable";
++    learningStyleId.textContent = data.style_id || preview.style_id || "—";
++    learningBaseVersion.textContent = data.base_version || preview.style_version || "—";
++    learningCurrentVersion.textContent = data.current_version || "Unavailable";
++    learningGeneration.textContent = data.generation == null ? "—" : String(data.generation);
++    clearList(learningChanges);
++    for (const change of data.changes || []) {
++      const item = document.createElement("li");
++      item.textContent = change.summary + " · " + short(change.revision);
++      learningChanges.appendChild(item);
++    }
++    if (!learningChanges.childElementCount) {
++      const item = document.createElement("li");
++      item.textContent = "No published edit corrections to analyze.";
++      learningChanges.appendChild(item);
++    }
++
++    const result = data.proposal;
++    learningProposal.hidden = !result;
++    clearList(learningCandidates);
++    clearList(learningExclusions);
++    if (result) {
++      for (const candidate of result.candidates || []) {
++        const item = document.createElement("li");
++        item.textContent = candidate.text + " · evidence "
++          + (candidate.evidence || []).map(evidence => short(evidence.revision)).join(", ");
++        learningCandidates.appendChild(item);
++      }
++      if (!learningCandidates.childElementCount) {
++        const item = document.createElement("li");
++        item.textContent = "No reusable preference was found in the applied corrections.";
++        learningCandidates.appendChild(item);
++      }
++      for (const excluded of result.exclusions || []) {
++        const item = document.createElement("li");
++        item.textContent = excluded.reason + " · " + short(excluded.revision);
++        learningExclusions.appendChild(item);
++      }
++      if (!learningExclusions.childElementCount) {
++        const item = document.createElement("li");
++        item.textContent = "No changes were excluded.";
++        learningExclusions.appendChild(item);
++      }
++    }
++
++    const messages = {
++      catalog_unavailable: "The saved style name/version could not be confirmed, so analysis did not run.",
++      stale_source: "This analysis no longer matches the current approved edit. Review the current edit before retrying.",
++      style_changed: "The named style changed during analysis. The original base is preserved; review the conflict before any new action.",
++      superseded: "A newer analysis generation replaced this one.",
++      attempts_exhausted: "Analysis stopped after its bounded attempts.",
++      queue_expired: "No learning worker started this analysis in time.",
++      analysis_failed: "Analysis did not finish. You can retry or continue without saving."
++    };
++    if (!confirmed) {
++      live(learningStatus, "Learning status is unconfirmed. Retry the status check; no preference was saved.", "error");
++    } else if (data.state === "queued" || data.state === "running") {
++      live(learningStatus, data.state === "queued" ? "Learning analysis is queued. Your preview remains available."
++        : "Learning analysis is running. Your preview remains available.", "muted");
++    } else if (data.state === "failed") {
++      live(learningStatus, messages[data.error] || "Learning analysis failed. You can retry or continue without saving.", "error");
++    } else if (data.state === "stale") {
++      live(learningStatus, messages[data.error] || "This analysis is stale and cannot be used.", "error");
++    } else if (result && result.conflict) {
++      live(learningStatus, "Style conflict: this edit used base " + data.base_version
++        + ", while the current named style is " + data.current_version
++        + ". No automatic rebase was made; this proposal needs a fresh review.", "error");
++    } else if (result && result.no_reusable_change) {
++      live(learningStatus, "No reusable preference was found. One-off choices remain unchanged; continue without saving.", "muted");
++    } else if (result) {
++      live(learningStatus, "Analysis is ready for review. Nothing has been saved.", "ok");
++    } else {
++      live(learningStatus, "Learning status is unavailable for this approved edit.", "error");
++    }
++    const retryable = ["failed", "stale", "completed"].includes(data.state);
++    learningRetry.hidden = !retryable;
++    learningRetry.textContent = data.state === "completed" ? "Analyze again" : "Retry analysis";
++    learningRetry.disabled = !confirmed || !statusConfirmed || !retryable || learningSubmitting
++      || !data.id || data.edit_revision !== preview.id;
++    learningContinue.disabled = !confirmed || !statusConfirmed;
++    return data.state === "queued" || data.state === "running";
++  }
++
+   async function refresh(requestError, reloadPlayback = false, notice = null) {
+     clearTimeout(timer);
+     const request = ++generation;
+@@ -809,11 +930,23 @@ function startEditReview(endpoint) {
+       start.disabled = false;
+       start.textContent = data.state === "failed" ? "Retry styling" : "Start styling";
+       if (data.review) draw(data.review, reloadPlayback);
++      let learningData = data.learning || null;
++      let learningIsConfirmed = true;
++      if (data.review && data.review.approval) {
++        try {
++          learningData = await api(endpoint + "/" + encodeURIComponent(data.review.id) + "/learning");
++          if (request !== generation) return;
++        } catch (_error) {
++          if (request !== generation) return;
++          learningIsConfirmed = false;
++        }
++      }
++      const learningBusy = drawLearning(learningData, data.review, learningIsConfirmed);
+       approve.disabled = !data.can_approve || !data.review || data.review.id !== visibleRevision;
+       live(approvalStatus, !data.review ? "" : data.approval_blocker
+         ? data.approval_message || "Reload the current preview before approving."
+         : data.approval_usable ? "Approved edit · " + data.review.id
+-          + ". Approval does not start learning or a master render."
++          + ". Local learning is available; no master render is started."
+         : "This edit is not approved. Review this exact revision before approving.");
+       drawTurns(data.conversation);
+       form.dataset.ready = data.can_revise ? "1" : "";
+@@ -859,7 +992,7 @@ function startEditReview(endpoint) {
+         live(status, data.can_start ? "Ready to style the approved cut."
+           : "Approve the current cut and select a named style before styling.", "muted");
+       }
+-      if (busy) timer = setTimeout(() => refresh(), 2000);
++      if (busy || learningBusy) timer = setTimeout(() => refresh(), 2000);
+       const state = JSON.stringify([data.stage, data.state, data.review && data.review.id,
+         data.approval_blocker, data.approval_usable]);
+       const changed = lastState !== null && lastState !== state;
+@@ -872,6 +1005,8 @@ function startEditReview(endpoint) {
+       approve.disabled = true;
+       statusConfirmed = false;
+       lockRevision(true);
++      learningRetry.disabled = true;
++      learningContinue.disabled = true;
+       live(approvalStatus, "Current preview and approval status are unconfirmed. Retry to check.");
+       if (error.status === 404) {
+         review.hidden = true;
+@@ -993,6 +1128,34 @@ function startEditReview(endpoint) {
+     }
+   }
+ 
++  async function retryLearning() {
++    const analysis = currentLearning;
++    if (!analysis || !analysis.id || !visibleRevision || learningRetry.disabled || learningSubmitting) return;
++    learningSubmitting = true;
++    learningRetry.disabled = true;
++    try {
++      await api(endpoint + "/" + encodeURIComponent(visibleRevision) + "/learning/retry", {
++        method: "POST", body: { analysis_id: analysis.id }
++      });
++      await refresh();
++    } catch (error) {
++      if (error.status === 401) { toSignIn(); return; }
++      live(learningStatus, (error.payload && error.payload.message)
++        || "The analysis could not be retried. The current preview is unchanged.", "error");
++    } finally {
++      learningSubmitting = false;
++      learningRetry.disabled = !learningConfirmed || !statusConfirmed;
++    }
++  }
++
++  learningRetry.addEventListener("click", retryLearning);
++  learningContinue.addEventListener("click", () => {
++    if (learningContinue.disabled || !visibleRevision) return;
++    learningDismissedRevision = visibleRevision;
++    learningPanel.hidden = true;
++    live(approvalStatus, "Continuing without saving. Your edit and named style are unchanged.", "muted");
++  });
++
+   function showPlaybackError() {
+     playbackError.hidden = false;
+     refreshPlayback.hidden = false;

@@ -1,0 +1,52 @@
+{
+  "date": "2026-11-21",
+  "head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "plugin_failures": {
+    "count": 217,
+    "categories": {
+      "brand": 1,
+      "_bmad-output": 17,
+      ".opencode": 4,
+      "_bmad": 31,
+      ".agents": 164
+    },
+    "all_em_dash_only": true
+  },
+  "brand_assets": {
+    "lockup-dark.svg": {
+      "editor_sha256": "6994b0405c4a9e14b5e7923f0d102a562821ccff899d36caf6f74407ea4bfc83",
+      "landing_sha256": "6994b0405c4a9e14b5e7923f0d102a562821ccff899d36caf6f74407ea4bfc83",
+      "identical": true
+    },
+    "lockup-light.svg": {
+      "editor_sha256": "cf57f3854237e3598007a2ac473c559d08c4f90848225a4aff22caa7f7b6c98a",
+      "landing_sha256": "cf57f3854237e3598007a2ac473c559d08c4f90848225a4aff22caa7f7b6c98a",
+      "identical": true
+    },
+    "favicon.svg": {
+      "editor_sha256": "8f317c5beb3f852ceb28b4bd45a4c9e16b9c15d4f39bd2bc0d8212e9bbd0381d",
+      "landing_sha256": "8f317c5beb3f852ceb28b4bd45a4c9e16b9c15d4f39bd2bc0d8212e9bbd0381d",
+      "identical": true
+    }
+  },
+  "engine_and_domain_diff_empty": true,
+  "original_plan_sha256": {
+    "_bmad-output/specs/spec-kembar-early-access-launch/SPEC.md": "1f07fe43d503746d834c8711119b960ac847627dd50d076bdefb16402b06e2ea",
+    "_bmad-output/specs/spec-kembar-early-access-launch/START-HERE.md": "84b243b8cde4ff922fa649caed38712af0ebdc6c6652ce91d334f35fe19b0442",
+    "_bmad-output/specs/spec-kembar-early-access-launch/execution-plan.md": "83b67536dde5185a4d19a855bbbf35cb137f4761d146cecd339942d76b3f27be",
+    "_bmad-output/specs/spec-kembar-early-access-launch/ui-cleanup.md": "7332e8c032ec0539905cdb72cdcba30b3d531a2b25e4ea28cd932a6ef6dca4da",
+    "_bmad-output/specs/spec-kembar-early-access-launch/release-runbook.md": "20c72ca34910350ae08984907a0e2dbc1b3209fec89e192649c760d5a1197048",
+    "_bmad-output/specs/spec-kembar-early-access-launch/.memlog.md": "d5046ff7ec4bd01c3cdb9f73c5239e5175626146ebd1328cb6043c32db958da3",
+    "docs/KEMBAR-LAUNCH.md": "b9688b7e83bbea9bb430e5c5de471e44baec1645a18a47ff5557d28037da5e87"
+  },
+  "landing": {
+    "head": "467a0742f55cead3119edbee8818306a45f49c49",
+    "worktree_clean": true,
+    "waitlist_form_evidence": [
+      "site/index.html:253",
+      "site/id/index.html:244"
+    ],
+    "configured_source": "Buttondown embedded subscription form",
+    "membership_api_and_delivery_verified": false
+  }
+}

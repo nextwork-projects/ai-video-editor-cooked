@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>kembar. The edit that looks like you</title>
+<meta name="description" content="One long take in. kembar cuts the retakes, captions one word at a time, and puts the real page on screen at the word that names it. Early access is open.">
+<meta property="og:title" content="kembar. The edit that looks like you">
+<meta property="og:description" content="One long take in. The retakes gone, one word per caption, and the real page on screen at the word that names it.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://kembar.web.id/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:url" content="https://kembar.web.id/">
+<link rel="canonical" href="https://kembar.web.id/">
+<link rel="alternate" hreflang="en" href="https://kembar.web.id/">
+<link rel="alternate" hreflang="id" href="https://kembar.web.id/id/">
+<link rel="alternate" hreflang="x-default" href="https://kembar.web.id/">
+<meta name="theme-color" content="#F7F5F0">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" as="font" type="font/woff2" href="assets/fonts/archivo-latin.woff2" crossorigin>
+<link rel="preload" as="image" href="assets/hero.jpg" media="(min-width: 561px)">
+<link rel="stylesheet" href="assets/styles.css">
+<script>
+  document.documentElement.classList.add('js');
+  function setLang(l) {
+    try { document.cookie = 'kembar_lang=' + l + ';path=/;max-age=31536000;samesite=lax'; } catch (e) {}
+  }
+  (function () {
+    try {
+      if (/(?:^|;\s*)kembar_lang=/.test(document.cookie)) return;
+      var tags = navigator.languages || [navigator.language || ''];
+      for (var i = 0; i < tags.length; i++) {
+        if (/^id\b/i.test(tags[i])) { location.replace('id/'); return; }
+      }
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-head">
+  <div class="wrap head-inner">
+    <a class="brand" href="./" aria-label="kembar home">
+      <img src="assets/lockup-light.svg" alt="kembar" width="118" height="28">
+    </a>
+    <nav class="head-nav" aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#outputs">What comes back</a>
+      <a href="#waitlist">Early access</a>
+    </nav>
+    <div class="head-actions">
+      <a class="lang" href="id/" hreflang="id" lang="id" onclick="setLang('id')">Bahasa Indonesia</a>
+      <a class="btn btn-sm" href="#waitlist">Request early access</a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <h1 id="hero-title">The edit that looks like <span class="hl">you</span>.</h1>
+      <p class="lede">Send one long take. kembar removes the retakes, cuts to the word, captions it one word at a time, and puts the real page on screen the second you name it.</p>
+      <div class="hero-actions">
+        <a class="btn" href="#waitlist">Request early access</a>
+        <a class="link-quiet" href="#proof">See a real edit</a>
+      </div>
+      <p class="hero-status"><span class="dot" aria-hidden="true"></span>Early access &middot; opened in small groups</p>
+
+      <div class="shelf">
+        <figure class="player-fig">
+          <div class="twin">
+            <div class="player">
+              <video id="hero-video" src="assets/hero.mp4" poster="assets/hero.jpg" width="640" height="1138"
+                     muted loop playsinline preload="metadata"
+                     aria-label="A real edit: a card built for the sentence, the captured page, a logo flow, a notification and a counter."></video>
+              <button class="player-toggle" type="button" aria-label="Pause the video" data-playing="true">
+                <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2" width="3.6" height="12" rx="1"/><rect x="9.4" y="2" width="3.6" height="12" rx="1"/></svg>
+                <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 2.3 13 8l-8.6 5.7z"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="rail">
+            <span id="rail-now">00:00</span>
+            <div class="rail-track" id="rail-track" role="slider" tabindex="0"
+                 aria-label="Playback position" aria-valuemin="0" aria-valuemax="12.7" aria-valuenow="0">
+              <span class="rail-fill"></span>
+              <span class="rail-head"></span>
+            </div>
+            <span id="rail-end">00:12</span>
+          </div>
+        </figure>
+
+        <div class="shelf-side">
+          <div class="strip">
+            <div class="strip-head"><span class="chip chip-take">The take</span><span class="mono">raw</span></div>
+            <img src="assets/proof-before.jpg"
+                 srcset="assets/proof-before-sm.jpg 720w, assets/proof-before.jpg 1240w"
+                 sizes="(max-width: 1128px) 100vw, 560px"
+                 width="1240" height="276" fetchpriority="high" decoding="async"
+                 alt="Eight frames of the raw take: the speaker, a ceiling, a wall, and no captions or cards.">
+          </div>
+          <div class="strip">
+            <div class="strip-head"><span class="chip chip-edit">The edit</span><span class="mono">approved</span></div>
+            <img src="assets/proof-after.jpg"
+                 srcset="assets/proof-after-sm.jpg 720w, assets/proof-after.jpg 1240w"
+                 sizes="(max-width: 1128px) 100vw, 560px"
+                 width="1240" height="276" decoding="async"
+                 alt="Eight frames of the same take after editing: a captured page, a logo flow, a diagram, a toast and a counter, one word per caption.">
+          </div>
+          <p class="figcap">Twelve seconds from a real 34-second edit. Every frame on this page comes from that cut.</p>
+        </div>
+      </div>
+
+      <ul class="facts">
+        <li>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="9" rx="2"/><path d="M7 17h6"/></svg>
+          <span><b>The real page</b><span>captured, never stock</span></span>
+        </li>
+        <li>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6.5 10.5h7"/><path d="M6.5 13h4"/></svg>
+          <span><b>One word at a time</b><span>captions cut at the phrase</span></span>
+        </li>
+        <li>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="3" width="11" height="8" rx="2"/><rect x="3" y="9" width="11" height="8" rx="2"/></svg>
+          <span><b>Your approval</b><span>the cut, the cards, the render</span></span>
+        </li>
+        <li>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h9"/><path d="M15 6h2"/><circle cx="13.5" cy="6" r="1.5"/><path d="M3 14h2"/><path d="M8 14h9"/><circle cx="6.5" cy="14" r="1.5"/></svg>
+          <span><b>Every switch is yours</b><span>each automatic choice turns off</span></span>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="proof" id="proof" aria-labelledby="proof-title">
+    <div class="wrap">
+      <div class="proof-head">
+        <h2 id="proof-title">The same take, twice.</h2>
+        <p>Drag the handle. Left is what you sent, right is what came back.</p>
+      </div>
+      <figure class="proof-fig">
+      <div class="compare" style="--x: 56%">
+        <img class="base" src="assets/proof-after.jpg"
+             srcset="assets/proof-after-sm.jpg 720w, assets/proof-after.jpg 1240w"
+             sizes="(max-width: 1128px) 100vw, 1080px"
+             width="1240" height="276" decoding="async"
+             alt="Eight frames of the take after editing: a captured page, a logo flow, a diagram, a toast and a counter, one word per caption.">
+        <img class="over" src="assets/proof-before.jpg"
+             srcset="assets/proof-before-sm.jpg 720w, assets/proof-before.jpg 1240w"
+             sizes="(max-width: 1128px) 100vw, 1080px"
+             width="1240" height="276" decoding="async"
+             alt="Eight frames of the raw take: the speaker, a ceiling, a wall, and no captions or cards.">
+        <input type="range" min="0" max="100" value="56" step="1" aria-label="Compare the take and the edit">
+        <span class="compare-line" aria-hidden="true">
+          <span class="compare-grip">
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6.5 5 3 9l3.5 4"/><path d="M11.5 5 15 9l-3.5 4"/></svg>
+          </span>
+        </span>
+        <span class="chip chip-take">The take</span>
+        <span class="chip chip-pink right">The edit</span>
+      </div>
+      <figcaption>The same take, twice. On the left, what you send: one long recording with the retakes still in it. On the right, what comes back: the retakes gone, one word per caption, and the page you named on screen. Both strips are frames from that edit.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="how" class="section wrap" aria-labelledby="how-title">
+    <h2 id="how-title">One take in. Three approvals. One finished edit.</h2>
+    <p class="section-lede">You see each decision before it happens, and you can send any of them back.</p>
+    <ol class="steps">
+      <li>
+        <span class="n">01</span>
+        <h3>Send the take</h3>
+        <p>One long recording, retakes and all. It finds the false starts and the dead air first, then shows you every word it removed.</p>
+      </li>
+      <li>
+        <span class="n">02</span>
+        <h3>Pick 3&ndash;6 edits you like</h3>
+        <p>One creator or several. It measures pace, caption rhythm, where a card sits and how a zoom lands. Abstract traits only, never their clips, their voice or their branding.</p>
+      </li>
+      <li>
+        <span class="n">03</span>
+        <h3>Approve, then render</h3>
+        <p>The caption plan and the cards land on the words you said. You approve the stills, then the render.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section id="outputs" class="section wrap" aria-labelledby="outputs-title">
+    <h2 id="outputs-title">Every line gets the visual it earns.</h2>
+    <p class="section-lede">Nothing here is a template and nothing is stock. Each card is built for the sentence under it.</p>
+    <div class="outputs">
+      <figure class="out out-a">
+        <div class="frame"><img src="assets/card-page.jpg" width="1080" height="674" loading="lazy" decoding="async" alt="A real GitHub page captured as a card, with the title line marked in yellow."></div>
+        <figcaption>
+          <h3>The page, marked at the line</h3>
+          <p>Name a product and it captures that page, then marks the exact line it is talking about.</p>
+        </figcaption>
+      </figure>
+      <figure class="out out-b">
+        <div class="frame"><img src="assets/card-motion.jpg" width="1080" height="674" loading="lazy" decoding="async" alt="A diagram card built for one sentence, splitting one idea into three named parts."></div>
+        <figcaption>
+          <h3>A card that explains the sentence</h3>
+          <p>A split becomes a split, a list becomes a list, and each piece lands on the word that asked for it.</p>
+        </figcaption>
+      </figure>
+      <figure class="out out-c">
+        <div class="frame"><img src="assets/card-counter.jpg" width="1080" height="674" loading="lazy" decoding="async" alt="A logo with a counter climbing to the number the speaker said."></div>
+        <figcaption>
+          <h3>A number becomes a counter</h3>
+          <p>Say a figure and it counts to it on screen, in the same take, with no second recording.</p>
+        </figcaption>
+      </figure>
+    </div>
+    <p class="fine">Captions run one word at a time and cut at the phrase, so nothing breaks in the middle of an idea.</p>
+  </section>
+
+  <section id="different" class="section wrap" aria-labelledby="different-title">
+    <div class="diff">
+      <h2 id="different-title">The parts this category keeps getting wrong.</h2>
+      <ul class="why">
+        <li>
+          <h3>You see the cut before it is a video</h3>
+          <p>Every removed word is listed. If a cut is wrong, you put it back.</p>
+        </li>
+        <li>
+          <h3>Cards land only where you approved them</h3>
+          <p>The stills come first. Nothing renders until you say yes to them.</p>
+        </li>
+        <li>
+          <h3>Notes, not re-runs</h3>
+          <p>Say what is wrong and only that part changes. The rest of the edit stays exactly as it was.</p>
+        </li>
+        <li>
+          <h3>No watermark, no surprise at the end</h3>
+          <p>What you approve in review is exactly what you download.</p>
+        </li>
+      </ul>
+    </div>
+
+    <div class="panel">
+      <div>
+        <h2>Built for the take you already recorded.</h2>
+        <p>You do not need a studio, a timeline or a second camera. One take and a handful of edits you like is the whole input. Early access opens in small groups.</p>
+      </div>
+      <div class="panel-actions">
+        <a class="btn btn-light" href="#waitlist">Request early access</a>
+        <a class="btn btn-ghost" href="#faq">Read the short answers</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" class="section wrap" aria-labelledby="faq-title">
+    <h2 id="faq-title">Short answers.</h2>
+    <div class="faq">
+      <details>
+        <summary>Does it copy someone else&rsquo;s video?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>No. It measures abstract traits: pace, caption rhythm, where a card sits, how a zoom lands. It never uses their clips, their voice, their music or their branding.</p>
+      </details>
+      <details>
+        <summary>What do I have to send?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>One long take and 3&ndash;6 videos you like. That is the whole input.</p>
+      </details>
+      <details>
+        <summary>What if I do not like a card?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>Say which one. Only that card changes, and the rest of the edit stays as it was.</p>
+      </details>
+      <details>
+        <summary>Does it work in Indonesian?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>Yes. Indonesian and English, captions included.</p>
+      </details>
+      <details>
+        <summary>When does early access open?<svg class="plus" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 3v12M3 9h12"/></svg></summary>
+        <p>In small groups. We will not promise a date until we can keep it.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="band-wrap" id="waitlist" aria-labelledby="waitlist-title">
+    <div class="wrap">
+      <div class="band">
+        <div>
+          <h2 id="waitlist-title">Be in the first group.</h2>
+          <p class="section-lede">One email to confirm, one when your group opens. We will not promise a date until there is one.</p>
+          <form class="waitlist" method="post" action="https://buttondown.com/api/emails/embed-subscribe/bryyzxm" data-connect="bryyzxm">
+            <label class="skip" for="email-band">Email address</label>
+            <input id="email-band" type="email" name="email" placeholder="you@email.com" autocomplete="email" required>
+            <input type="hidden" name="tag" value="site">
+            <button type="submit">Request early access</button>
+          </form>
+          <p class="status" id="status-band" role="status" aria-live="polite"></p>
+          <p class="fine">We use your address only to tell you when it opens, and nothing else. Unsubscribe any time.</p>
+        </div>
+        <ul class="assure">
+          <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3.5 9.5 7.5 13.5 15 4.5"/></svg>One take in, one finished edit out.</li>
+          <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3.5 9.5 7.5 13.5 15 4.5"/></svg>You approve the cut, the cards and the render.</li>
+          <li><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3.5 9.5 7.5 13.5 15 4.5"/></svg>Indonesian and English, captions included.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap foot-inner">
+    <img src="assets/lockup-light.svg" alt="kembar" width="94" height="22">
+    <span>kembar. Engine adapted from <a href="https://nextwork.ai">NextWork</a>.</span>
+    <nav aria-label="Footer">
+      <a href="#waitlist">Early access</a>
+      <a href="id/" hreflang="id" lang="id" onclick="setLang('id')">Bahasa Indonesia</a>
+    </nav>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>

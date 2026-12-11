@@ -1,0 +1,32 @@
+{
+  "command": [
+    "docker",
+    "--context",
+    "desktop-linux",
+    "run",
+    "--rm",
+    "--network",
+    "none",
+    "--read-only",
+    "--user",
+    "65534:65534",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges:true",
+    "--pids-limit",
+    "32",
+    "--memory",
+    "128m",
+    "--cpus",
+    "1",
+    "python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df",
+    "python",
+    "-B",
+    "-c",
+    "import json,platform,socket; from pathlib import Path; print(json.dumps({\"platform\":platform.platform(),\"interfaces\":socket.if_nameindex(),\"routes\":Path(\"/proc/net/route\").read_text(encoding=\"utf-8\")},indent=2))"
+  ],
+  "exit_code": 0,
+  "stdout": "{\n  \"platform\": \"Linux-7.0.14-linuxkit-aarch64-with-glibc2.36\",\n  \"interfaces\": [\n    [\n      1,\n      \"lo\"\n    ],\n    [\n      2,\n      \"tunl0\"\n    ],\n    [\n      3,\n      \"gre0\"\n    ],\n    [\n      4,\n      \"gretap0\"\n    ],\n    [\n      5,\n      \"erspan0\"\n    ],\n    [\n      6,\n      \"ip_vti0\"\n    ],\n    [\n      7,\n      \"ip6_vti0\"\n    ],\n    [\n      8,\n      \"sit0\"\n    ],\n    [\n      9,\n      \"ip6tnl0\"\n    ],\n    [\n      10,\n      \"ip6gre0\"\n    ]\n  ],\n  \"routes\": \"Iface\\tDestination\\tGateway \\tFlags\\tRefCnt\\tUse\\tMetric\\tMask\\t\\tMTU\\tWindow\\tIRTT                                                       \\n\"\n}\n",
+  "stderr": ""
+}

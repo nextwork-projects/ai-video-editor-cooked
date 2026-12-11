@@ -1,0 +1,13 @@
+{
+  "manifest": "/private/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/opencode/kembar-launch-00-final-_9ou6bo_/pack/manifest.json",
+  "files": 7,
+  "speech": {
+    "en": {
+      "status": "not_requested"
+    },
+    "id": {
+      "status": "not_requested"
+    }
+  },
+  "scope": "Private local diagnostic testing only; not customer or public media."
+}

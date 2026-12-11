@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="title.{{page}}">{{title}}</title>
+<meta name="description" content="kembar early access">
+<link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body data-page="{{page}}">
+<a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+<div class="app-shell">
+  {{shell-sidebar}}
+  <div class="wrap">
+    <main id="main" class="shell">
+{{content}}
+    </main>
+    {{shell-footer}}
+  </div>
+</div>
+<div id="toast" role="status" hidden></div>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>

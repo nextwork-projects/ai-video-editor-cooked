@@ -1,0 +1,14 @@
+{
+  "date": "2026-11-21",
+  "adopted_engine_baseline": "ffca7c70a0c9e5a8a2488d08a9e6860a0d13bcd9",
+  "baseline_object_available": true,
+  "scope": [
+    "plugins/ai-editor/skills/cut",
+    "plugins/ai-editor/skills/style-edit",
+    "plugins/ai-editor/remotion",
+    "plugins/creator-teardown",
+    "plugins/ai-editor/PRINCIPLES.md"
+  ],
+  "changed_since_adoption": [],
+  "current_worktree_engine_changes": []
+}

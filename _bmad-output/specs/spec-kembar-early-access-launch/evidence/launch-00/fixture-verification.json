@@ -1,0 +1,31 @@
+{
+  "date": "2026-11-21",
+  "head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "private_pack": "/private/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/opencode/launch-00-fixtures-verified-9ddpuk6r/pack",
+  "manifest_sha256": "44810cd1db8e9b7719cc058ed9536c195af1c943a45b5cea0838700588999c5c",
+  "command": [
+    "/Users/bryyzxm/.ai-video-editor/venv/bin/python",
+    "tests/launch_fixtures.py",
+    "verify",
+    "/private/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/opencode/launch-00-fixtures-verified-9ddpuk6r/pack"
+  ],
+  "exit_code": 0,
+  "seconds": 0.624,
+  "verification_log": "fixtures-parent-verify.txt",
+  "media_committed": false,
+  "speech_generated": {
+    "en": {
+      "status": "generated",
+      "voice": "Samantha (English (US))",
+      "executable": "/usr/bin/say",
+      "language_verified_by_asr": false
+    },
+    "id": {
+      "status": "generated",
+      "voice": "Damayanti (Indonesian (Indonesia))",
+      "executable": "/usr/bin/say",
+      "language_verified_by_asr": false
+    }
+  },
+  "scope": "Synthetic diagnostic fixture verification only; not ASR, editorial or hosted worker/browser acceptance."
+}

@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-21",
+  "head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "context": "desktop-linux",
+  "endpoint_is_local_unix": true,
+  "engine": {
+    "ServerVersion": "29.8.2",
+    "OSType": "linux",
+    "Architecture": "aarch64",
+    "NCPU": 10,
+    "MemTotal": 8319504384,
+    "Driver": "overlayfs",
+    "OperatingSystem": "Docker Desktop"
+  },
+  "scope": "Local diagnostic resource only; not selected production sizing or stack."
+}

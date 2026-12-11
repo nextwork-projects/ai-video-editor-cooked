@@ -1,0 +1,421 @@
+{
+  "date": "2026-11-22",
+  "image": [
+    "sha256:54e013fa249e2b4a8f66a40e47ff7c148ac804973fe5bbde7e21c2bbd6fe3739",
+    "3715596145"
+  ],
+  "docker": "29.8.2",
+  "source_bytes": 138838711,
+  "source_unchanged": true,
+  "fixture_id": "fixture-ea15153dcd0a",
+  "runs": {
+    "probe": {
+      "mode": "probe",
+      "exit_code": 0,
+      "seconds": 0.648,
+      "container_id": "acb9e0d7b30953d3a30f8d6488a1fb06cc5ed78c0ba86e2d72572536fd3cc2bd",
+      "run_label": "kembar-c910743e0ca0",
+      "container_removed": true,
+      "public_summary": {
+        "status": "ok",
+        "mode": "probe",
+        "provenance_verified": true,
+        "model_verified": true,
+        "sandbox_verified": true,
+        "versions": {
+          "ctranslate2": "4.8.2",
+          "faster_whisper": "1.2.1",
+          "node": "v22.23.5",
+          "npm": "10.9.9",
+          "python": "3.12.16",
+          "remotion": "4.0.530"
+        }
+      },
+      "stdout_was_single_json_line": true,
+      "worker_log": {
+        "bytes": 3649,
+        "lines": 24
+      },
+      "artifacts": {
+        "summary.json": {
+          "mode": "0o600",
+          "bytes": 259
+        },
+        "worker.log": {
+          "mode": "0o600",
+          "bytes": 3649
+        }
+      },
+      "attested_limits": {
+        "memory": 6442450944,
+        "memory_swap": 6442450944,
+        "nano_cpus": 4000000000,
+        "pids_limit": 512,
+        "network_mode": "none",
+        "read_only_rootfs": true,
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ],
+        "user": "501:20",
+        "shm_size": 268435456,
+        "oom_killed": false
+      }
+    },
+    "render": {
+      "mode": "render-smoke",
+      "exit_code": 0,
+      "seconds": 6.542,
+      "container_id": "a5fafcd0990c33175c73929fa236308054e52463659aec50fdefae77ed0f2147",
+      "run_label": "kembar-b2fb4ac9f91f",
+      "container_removed": true,
+      "public_summary": {
+        "status": "ok",
+        "mode": "render-smoke",
+        "render_validated": true,
+        "model_verified": true,
+        "synthetic_only": true,
+        "sandbox_verified": true,
+        "provenance_verified": true,
+        "frame_count": 30,
+        "versions": {
+          "ctranslate2": "4.8.2",
+          "faster_whisper": "1.2.1",
+          "node": "v22.23.5",
+          "npm": "10.9.9",
+          "python": "3.12.16",
+          "remotion": "4.0.530"
+        }
+      },
+      "stdout_was_single_json_line": true,
+      "worker_log": {
+        "bytes": 131,
+        "lines": 1
+      },
+      "artifacts": {
+        "summary.json": {
+          "mode": "0o600",
+          "bytes": 335
+        },
+        "synthetic.mp4": {
+          "mode": "0o600",
+          "bytes": 5928
+        },
+        "synthetic.probe.json": {
+          "mode": "0o600",
+          "bytes": 279
+        },
+        "worker.log": {
+          "mode": "0o600",
+          "bytes": 131
+        }
+      },
+      "attested_limits": {
+        "memory": 6442450944,
+        "memory_swap": 6442450944,
+        "nano_cpus": 4000000000,
+        "pids_limit": 512,
+        "network_mode": "none",
+        "read_only_rootfs": true,
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ],
+        "user": "501:20",
+        "shm_size": 268435456,
+        "oom_killed": false
+      }
+    },
+    "asr_1": {
+      "mode": "asr",
+      "exit_code": 0,
+      "seconds": 16.463,
+      "container_id": "d545e356f71bb058803d7821d1768626e28594ea7133dd8ede3b68654f1fb646",
+      "run_label": "kembar-f6092815d3d8",
+      "container_removed": true,
+      "public_summary": {
+        "status": "ok",
+        "mode": "asr",
+        "source_verified": true,
+        "model_verified": true,
+        "tokens_validated": true,
+        "sandbox_verified": true,
+        "provenance_verified": true,
+        "source_unchanged": true,
+        "event_count": 0,
+        "spacing_count": 31,
+        "word_count": 171,
+        "token_count": 202,
+        "versions": {
+          "ctranslate2": "4.8.2",
+          "faster_whisper": "1.2.1",
+          "node": "v22.23.5",
+          "npm": "10.9.9",
+          "python": "3.12.16",
+          "remotion": "4.0.530"
+        }
+      },
+      "stdout_was_single_json_line": true,
+      "worker_log": {
+        "bytes": 74,
+        "lines": 2
+      },
+      "artifacts": {
+        "source.probe.json": {
+          "mode": "0o600",
+          "bytes": 463
+        },
+        "summary.json": {
+          "mode": "0o600",
+          "bytes": 412
+        },
+        "timing.json": {
+          "mode": "0o600",
+          "bytes": 21
+        },
+        "words.raw.json": {
+          "mode": "0o600",
+          "bytes": 13077
+        },
+        "worker.log": {
+          "mode": "0o600",
+          "bytes": 74
+        }
+      },
+      "attested_limits": {
+        "memory": 6442450944,
+        "memory_swap": 6442450944,
+        "nano_cpus": 4000000000,
+        "pids_limit": 512,
+        "network_mode": "none",
+        "read_only_rootfs": true,
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ],
+        "user": "501:20",
+        "shm_size": 268435456,
+        "oom_killed": false
+      },
+      "transcript_was_private_only": true,
+      "engine_transcript_cache_created": false
+    },
+    "asr_2": {
+      "mode": "asr",
+      "exit_code": 0,
+      "seconds": 15.842,
+      "container_id": "3b3c7d17fc07bbdc8853f05bf1d6571d4e4908fcc89525e892f80f3bb0a4c747",
+      "run_label": "kembar-10c01532ea0c",
+      "container_removed": true,
+      "public_summary": {
+        "status": "ok",
+        "mode": "asr",
+        "provenance_verified": true,
+        "source_verified": true,
+        "source_unchanged": true,
+        "tokens_validated": true,
+        "model_verified": true,
+        "sandbox_verified": true,
+        "event_count": 0,
+        "token_count": 202,
+        "word_count": 171,
+        "spacing_count": 31,
+        "versions": {
+          "ctranslate2": "4.8.2",
+          "faster_whisper": "1.2.1",
+          "node": "v22.23.5",
+          "npm": "10.9.9",
+          "python": "3.12.16",
+          "remotion": "4.0.530"
+        }
+      },
+      "stdout_was_single_json_line": true,
+      "worker_log": {
+        "bytes": 74,
+        "lines": 2
+      },
+      "artifacts": {
+        "source.probe.json": {
+          "mode": "0o600",
+          "bytes": 463
+        },
+        "summary.json": {
+          "mode": "0o600",
+          "bytes": 412
+        },
+        "timing.json": {
+          "mode": "0o600",
+          "bytes": 21
+        },
+        "words.raw.json": {
+          "mode": "0o600",
+          "bytes": 13077
+        },
+        "worker.log": {
+          "mode": "0o600",
+          "bytes": 74
+        }
+      },
+      "attested_limits": {
+        "memory": 6442450944,
+        "memory_swap": 6442450944,
+        "nano_cpus": 4000000000,
+        "pids_limit": 512,
+        "network_mode": "none",
+        "read_only_rootfs": true,
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ],
+        "user": "501:20",
+        "shm_size": 268435456,
+        "oom_killed": false
+      },
+      "transcript_was_private_only": true,
+      "engine_transcript_cache_created": false
+    },
+    "negative_tampered_digest": {
+      "mode": "asr",
+      "exit_code": 1,
+      "seconds": 0.479,
+      "container_id": "434accbc80351bb4901e982f840f93689ecec04f1a54c85f085035394443e06d",
+      "run_label": "kembar-44078ba31fd7",
+      "container_removed": true,
+      "public_summary": {
+        "status": "error",
+        "code": "E_SOURCE",
+        "mode": "asr"
+      },
+      "stdout_was_single_json_line": true,
+      "worker_log": {
+        "bytes": 360,
+        "lines": 9
+      },
+      "artifacts": {
+        "summary.json": {
+          "mode": "0o600",
+          "bytes": 55
+        },
+        "worker.log": {
+          "mode": "0o600",
+          "bytes": 360
+        }
+      },
+      "attested_limits": {
+        "memory": 6442450944,
+        "memory_swap": 6442450944,
+        "nano_cpus": 4000000000,
+        "pids_limit": 512,
+        "network_mode": "none",
+        "read_only_rootfs": true,
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ],
+        "user": "501:20",
+        "shm_size": 268435456,
+        "oom_killed": false
+      }
+    },
+    "negative_over_limit": {
+      "mode": "asr",
+      "exit_code": 1,
+      "seconds": 0.391,
+      "container_id": "3b770f95eec801e6a1d0cf875c97ca8c151622ba424bab859bc03a488bc366b3",
+      "run_label": "kembar-3a59b74081b2",
+      "container_removed": true,
+      "public_summary": {
+        "status": "error",
+        "code": "E_CONFIG",
+        "mode": "asr"
+      },
+      "stdout_was_single_json_line": true,
+      "worker_log": {
+        "bytes": 457,
+        "lines": 10
+      },
+      "artifacts": {
+        "summary.json": {
+          "mode": "0o600",
+          "bytes": 55
+        },
+        "worker.log": {
+          "mode": "0o600",
+          "bytes": 457
+        }
+      },
+      "attested_limits": {
+        "memory": 6442450944,
+        "memory_swap": 6442450944,
+        "nano_cpus": 4000000000,
+        "pids_limit": 512,
+        "network_mode": "none",
+        "read_only_rootfs": true,
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ],
+        "user": "501:20",
+        "shm_size": 268435456,
+        "oom_killed": false
+      }
+    },
+    "negative_missing_raw": {
+      "mode": "asr",
+      "exit_code": 1,
+      "seconds": 0.4,
+      "container_id": "dedae5832181ab6fd2cbeb87363f1402f9277f875c013cbaaf45894f210d8f1f",
+      "run_label": "kembar-1cd5d1c46152",
+      "container_removed": true,
+      "public_summary": {
+        "status": "error",
+        "code": "E_SOURCE",
+        "mode": "asr"
+      },
+      "stdout_was_single_json_line": true,
+      "worker_log": {
+        "bytes": 1095,
+        "lines": 26
+      },
+      "artifacts": {
+        "summary.json": {
+          "mode": "0o600",
+          "bytes": 55
+        },
+        "worker.log": {
+          "mode": "0o600",
+          "bytes": 1095
+        }
+      },
+      "attested_limits": {
+        "memory": 6442450944,
+        "memory_swap": 6442450944,
+        "nano_cpus": 4000000000,
+        "pids_limit": 512,
+        "network_mode": "none",
+        "read_only_rootfs": true,
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ],
+        "user": "501:20",
+        "shm_size": 268435456,
+        "oom_killed": false
+      }
+    }
+  }
+}

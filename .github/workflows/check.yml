@@ -10,6 +10,20 @@ on:
     - cron: "0 9 * * 1"
 
 jobs:
+  hosted-python-min:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.9"
+      - name: Hosted checks on minimum Python
+        run: |
+          python hosted/entitlements.py demo
+          python hosted/access.py demo
+          python hosted/admission.py demo
+          python -m unittest -v hosted.test_projects hosted.test_uploads.UploadTests hosted.test_uploads.ValidatorTests hosted.test_style_drafts hosted.test_style_review hosted.test_named_styles hosted.test_cuts hosted.test_persistence hosted.test_edits hosted.test_learning
+
   # Manifests, skill and agent frontmatter, the shared contracts copy. Linux only: nothing OS-specific.
   plugins:
     runs-on: ubuntu-latest
@@ -53,6 +67,7 @@ jobs:
         run: brew install ffmpeg
       - name: Self-checks
         env:
+          HOSTED_CUT_REQUIRE_FFMPEG: ${{ runner.os != 'Windows' && '1' || '0' }}
           PYTHONUNBUFFERED: "1"   # a script that dies hard still shows what it printed
           PYTHONFAULTHANDLER: "1"
         run: tests/demos.sh
@@ -141,6 +156,28 @@ jobs:
         with:
           name: golden-out
           path: golden-out
+
+  # Browser review: Ubuntu installs Chromium and runs both real browser journeys. The fixtures use
+  # deterministic ASR/interpreter decisions and an FFmpeg renderer; this verifies browser/HTTP/UI/
+  # SQLite behavior, not production speech recognition or the Remotion renderer.
+  cut-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CHROME_BINARY: /usr/bin/chromium
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg chromium
+      - name: Browser cut review smoke
+        run: python -m hosted.browser_cut_smoke
+      - name: Browser edit approval and learning smoke
+        run: python -m hosted.browser_edit_smoke
 
   # Plugin evals (tests/run_evals.sh): real model calls, so manual only and only when the repo has
   # an ANTHROPIC_API_KEY secret. Without the secret the job is skipped.

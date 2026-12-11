@@ -1,0 +1,293 @@
+{
+  "schema_version": 1,
+  "created_utc": "2026-11-21T16:09:54.338182+00:00",
+  "generator": "tests/launch_fixtures.py",
+  "runtime": {
+    "python": "3.12.15",
+    "implementation": "CPython",
+    "system": "Darwin",
+    "release": "27.2.0",
+    "machine": "arm64"
+  },
+  "tools": {
+    "ffmpeg": {
+      "executable": "/opt/homebrew/bin/ffmpeg",
+      "version": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
+    },
+    "ffprobe": {
+      "executable": "/opt/homebrew/bin/ffprobe",
+      "version": "ffprobe version 9.0.2 Copyright (c) 2007-2026 the FFmpeg developers"
+    }
+  },
+  "rights": {
+    "purpose": "Private local diagnostic testing only; not customer or public media.",
+    "sources": "Original EN/ID scripts, FFmpeg test patterns, silence and sine wave.",
+    "speech": "Optional system-synthesized speech is local-test-only. Availability is not commercial clearance of system voices, runtime dependencies or models.",
+    "limitations": [
+      "Synthetic patterns and speech are not representative human-footage acceptance.",
+      "Scripts are synthesis inputs, not measured transcripts or word timings.",
+      "No speech recognition, editorial quality, reference analysis or rights review ran.",
+      "No deployed browser upload, storage, worker, rendering or 2 GB media was qualified.",
+      "Tool commands reproduce the recipe; byte identity across tool/voice versions is not promised."
+    ]
+  },
+  "boundary_tests": {
+    "exact_bytes": "hosted.test_uploads.UploadTests.test_decimal_boundary_streams_use_server_read_bytes",
+    "interruption": "hosted.test_uploads.UploadTests.test_exact_completion_and_read_errors_never_attach",
+    "scope": "Callable stream tests only. The exact 2,000,000,000-byte test uses a sparse sink and synthetic bytes, not a valid 2 GB video or real browser transfer."
+  },
+  "files": [
+    {
+      "path": "script-en.txt",
+      "role": "synthesis_script",
+      "bytes": 226,
+      "sha256": "72999fa59c0f8c7a0da613999efbfcf5fbc9553e6df1f5166f3df568268d6be2",
+      "language": "en",
+      "transcript": false
+    },
+    {
+      "path": "script-id.txt",
+      "role": "synthesis_script",
+      "bytes": 213,
+      "sha256": "252eef19728d2d6af098e2ef3e4288cb7e0dfb2885454d5e1701eec41979deda",
+      "language": "id",
+      "transcript": false
+    },
+    {
+      "path": "no-audio.mp4",
+      "role": "video_without_audio",
+      "bytes": 95239,
+      "sha256": "64996a8682f23b9bcde0c44b179b37657aa5df956f3e38d18e5574ef94c46c7d",
+      "evidence": {
+        "probe_ok": true,
+        "decode_ok": true,
+        "streams": [
+          {
+            "codec_type": "video",
+            "codec_name": "mpeg4",
+            "width": 180,
+            "height": 320,
+            "duration": "2.000000"
+          }
+        ],
+        "format": {
+          "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+          "duration": "2.000000",
+          "size": "95239"
+        }
+      }
+    },
+    {
+      "path": "silent-audio.mp4",
+      "role": "silent_audio",
+      "bytes": 96455,
+      "sha256": "3a40b9158fae7c68c0d8df22f562f8028dfef2010101e8180c59d0f4bfce8755",
+      "evidence": {
+        "probe_ok": true,
+        "decode_ok": true,
+        "streams": [
+          {
+            "codec_type": "video",
+            "codec_name": "mpeg4",
+            "width": 180,
+            "height": 320,
+            "duration": "2.000000"
+          },
+          {
+            "codec_type": "audio",
+            "codec_name": "aac",
+            "sample_rate": "16000",
+            "channels": 1,
+            "duration": "2.000000"
+          }
+        ],
+        "format": {
+          "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+          "duration": "2.000000",
+          "size": "96455"
+        },
+        "audio_samples": 16000,
+        "audio_peak_s16": 0
+      }
+    },
+    {
+      "path": "tone-audio.mp4",
+      "role": "tone_audio",
+      "bytes": 109326,
+      "sha256": "d4ce8a87f9dd397b002262958f6298cb7cd77391d76b8ad5ac346787dbfcb8d8",
+      "speech": false,
+      "evidence": {
+        "probe_ok": true,
+        "decode_ok": true,
+        "streams": [
+          {
+            "codec_type": "video",
+            "codec_name": "mpeg4",
+            "width": 180,
+            "height": 320,
+            "duration": "2.000000"
+          },
+          {
+            "codec_type": "audio",
+            "codec_name": "aac",
+            "sample_rate": "16000",
+            "channels": 1,
+            "duration": "2.000000"
+          }
+        ],
+        "format": {
+          "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+          "duration": "2.000000",
+          "size": "109326"
+        },
+        "audio_samples": 16000,
+        "audio_peak_s16": 4411
+      }
+    },
+    {
+      "path": "invalid.bin",
+      "role": "invalid_bytes",
+      "bytes": 38,
+      "sha256": "eaa8a7e6556c3eb7677a45d417e9ce76e575811de0845abe41199d3da775a3a6",
+      "evidence": {
+        "probe_ok": false,
+        "decode_ok": false
+      }
+    },
+    {
+      "path": "interrupted-transfer.mp4",
+      "role": "truncated_transfer",
+      "bytes": 64,
+      "sha256": "14a1dc7d7edaba3c7cbb69a9e639719988754a66d18d7699ec8da5844a714344",
+      "source": "tone-audio.mp4",
+      "declared_bytes": 109326,
+      "actual_bytes": 64,
+      "transport_evidence": false,
+      "evidence": {
+        "probe_ok": false,
+        "decode_ok": false
+      }
+    }
+  ],
+  "speech": {
+    "en": {
+      "status": "not_requested"
+    },
+    "id": {
+      "status": "not_requested"
+    }
+  },
+  "commands": [
+    [
+      "ffmpeg",
+      "-nostdin",
+      "-v",
+      "error",
+      "-n",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=180x320:rate=12",
+      "-map",
+      "0:v:0",
+      "-an",
+      "-c:v",
+      "mpeg4",
+      "-q:v",
+      "5",
+      "-threads",
+      "1",
+      "-pix_fmt",
+      "yuv420p",
+      "-t",
+      "2",
+      "-map_metadata",
+      "-1",
+      "-fflags",
+      "+bitexact",
+      "-flags:v",
+      "+bitexact",
+      "no-audio.mp4"
+    ],
+    [
+      "ffmpeg",
+      "-nostdin",
+      "-v",
+      "error",
+      "-n",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=180x320:rate=12",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=16000:cl=mono",
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:a:0",
+      "-c:v",
+      "mpeg4",
+      "-q:v",
+      "5",
+      "-threads",
+      "1",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "64k",
+      "-t",
+      "2",
+      "-map_metadata",
+      "-1",
+      "-fflags",
+      "+bitexact",
+      "-flags:v",
+      "+bitexact",
+      "silent-audio.mp4"
+    ],
+    [
+      "ffmpeg",
+      "-nostdin",
+      "-v",
+      "error",
+      "-n",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=180x320:rate=12",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:sample_rate=16000",
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:a:0",
+      "-c:v",
+      "mpeg4",
+      "-q:v",
+      "5",
+      "-threads",
+      "1",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "64k",
+      "-t",
+      "2",
+      "-map_metadata",
+      "-1",
+      "-fflags",
+      "+bitexact",
+      "-flags:v",
+      "+bitexact",
+      "tone-audio.mp4"
+    ]
+  ]
+}

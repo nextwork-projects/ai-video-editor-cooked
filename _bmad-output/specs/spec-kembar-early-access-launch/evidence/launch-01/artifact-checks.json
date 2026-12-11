@@ -1,0 +1,52 @@
+{
+  "closeout_date": "2026-11-22",
+  "head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "prior_fixture_code_preserved": {
+    "tests/demos.sh": true,
+    "tests/launch_fixtures.py": true,
+    "tests/test_launch_fixtures.py": true
+  },
+  "all_prior_log_entries_preserved": true,
+  "other_original_source_changes": [
+    "_bmad-output/specs/spec-kembar-early-access-launch/START-HERE.md"
+  ],
+  "original_handoff_body_preserved": true,
+  "reviewed_probe_and_runner_sha256": {
+    "container-core-probe.py": "68d759232753112338c27b6f90f1181da0b8260a73e5cd1d53bd7be0b71efa25",
+    "replay-core-preflight.py": "a2ab10dd7c7d268bedaa5298b10f566a3d7dd9cb0a90be7b02484909f14c1103"
+  },
+  "source_matches_reviewed_runs": true,
+  "historical_source_archives_match": {
+    "container-core-probe-initial.py": true,
+    "container-core-probe-pre-review.py": true,
+    "replay-core-preflight-initial.py": true
+  },
+  "broken_document_links": [],
+  "scoped_whitespace_findings": [],
+  "python_archives_compile": true,
+  "plugin_exit": 1,
+  "plugin_finding_count": 217,
+  "plugin_findings_match_launch_00": true,
+  "task_container_cleanup": [
+    {
+      "run_id": "kembar-launch-01-3ee7317f1b07",
+      "clear": true
+    },
+    {
+      "run_id": "kembar-launch-01-1701f8cd81d0",
+      "clear": true
+    },
+    {
+      "run_id": "kembar-core-reviewed-c1e5cc00afee",
+      "clear": true
+    },
+    {
+      "run_id": "kembar-core-reviewed-91695cf97918",
+      "clear": true
+    }
+  ],
+  "current_tracked_changes": [
+    "tests/demos.sh"
+  ],
+  "next_package_status": "LAUNCH-01 in progress; only local stdlib-core preflight verified; full media worker/browser acceptance open."
+}

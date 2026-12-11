@@ -40,13 +40,17 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from parallel import pmap
-import _progress  # noqa: E402
+if __package__:
+    from . import _progress
+    from .fetch import OUT_ROOT, count_line, pick, slug, ytdlp
+    from .parallel import pmap
+else:
+    from parallel import pmap
+    import _progress
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from fetch import OUT_ROOT, count_line, pick, slug, ytdlp  # noqa: E402
 
 DOWNLOAD, MEASURE = "Downloaded the top 5 and 2 median", "Measured cuts, zooms and camera moves"   # the page's PLAN
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fetch import OUT_ROOT, count_line, pick, slug, ytdlp  # noqa: E402
 
 SMALL = 108          # short side of the analysis frames, px
 BLOCK = 8            # block size for the median block difference
@@ -75,7 +79,7 @@ def probe(path):
 
 def gray_frames(path, w, h, fps=None):
     vf = (f"fps={fps}," if fps else "") + f"scale={w}:{h},format=gray"
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", vf,
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0", "-vf", vf,
                           "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
     a = np.frombuffer(raw, np.uint8)
     n = a.size // (w * h)
@@ -329,11 +333,15 @@ def sheets(path, out_dir, vid, w, h, dur, n=9, cols=3, tw=240):
     return [p]
 
 
-def measure_video(path, sheet_dir):
+def measure_video(path, sheet_dir, *, pacing_only=False):
     w, h, fps, dur = probe(path)
     sw, sh = (SMALL, round(SMALL * h / w / 2) * 2) if w <= h else (round(SMALL * w / h / 2) * 2, SMALL)
     F = gray_frames(path, sw, sh)
+    if not len(F):
+        raise ValueError("no frames decoded")
     cuts, zooms = analyse(F, fps)
+    if pacing_only:
+        return {"duration_s": round(dur, 2), "cuts": cuts}
     punch_at = {round(z["t"], 3) for z in zooms if z["kind"] == "punch" and z["on_cut"]}
     kinds = [cut_kind(F, round(c * fps), fps, round(c, 3) in punch_at) for c in cuts]
     for z in zooms:
@@ -566,6 +574,9 @@ def demo():
                         "-c:v", "libx264", "-crf", "18", str(mp4)], input=raw, check=True)
         r = measure_video(mp4, Path(d) / "sheets")
         assert r["cuts"] == [2.0, 6.0], r["cuts"]
+        pace = measure_video(mp4, sheet_dir=None, pacing_only=True)
+        assert pace["cuts"] == r["cuts"] and pace["duration_s"] == r["duration_s"], pace
+        assert "sheets" not in pace, pace
         punches = [z for z in r["zooms"] if z["kind"] == "punch"]
         pushes = [z for z in r["zooms"] if z["kind"] == "push"]
         assert len(punches) == 1 and abs(punches[0]["t"] - 4.0) < 0.05, r["zooms"]

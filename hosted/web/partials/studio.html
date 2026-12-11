@@ -1,0 +1,18 @@
+    <p id="edit-replacement" role="status" aria-live="polite" hidden></p>
+    <div class="studio">
+      <div class="studio-stage">
+        <div class="studio-frame">
+          <video id="edit-video" controls preload="metadata" playsinline aria-label="Styled edit preview video" data-i18n-label="proj.edit.video"></video>
+          <div id="edit-live" hidden></div>
+          <button id="edit-canvas-overlay" type="button" hidden aria-label="Move selected overlay"
+                  data-i18n-label="proj.studio.canvasMove"></button>
+          <button id="edit-resize-overlay" type="button" hidden aria-label="Resize selected overlay"
+                  data-i18n-label="proj.studio.canvasResize"></button>
+        </div>
+        <p id="edit-playback-error" role="status" hidden data-i18n="proj.edit.playback">Playback is unavailable or the link expired.</p>
+        <button id="edit-refresh-playback" type="button" class="secondary" hidden data-i18n="proj.edit.refresh">Refresh playback</button>
+      </div>
+      <div id="edit-transport" class="workspace-transport" hidden></div>
+      <p id="edit-canvas-status" class="meta" role="status"></p>
+      <div id="edit-timeline" class="editor-timeline" hidden></div>
+    </div>

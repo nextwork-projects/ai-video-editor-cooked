@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-21",
+  "head": "b3f1f3192f89847efe1fdc5ed0aa3634b67cd263",
+  "original_source_hash_changes": [],
+  "broken_new_document_links": [],
+  "whitespace_findings": [],
+  "generated_media_in_git_worktree": [],
+  "tracked_changes": [],
+  "plugin_failure_set_identical": true,
+  "plugin_failure_count": 217,
+  "new_python_sha256": {
+    "tests/launch_fixtures.py": "108fb3a9eb95f63a070dd6e0e5f74759f6f10f0eb80a4bfcfef9c13deec7bfe7",
+    "tests/test_launch_fixtures.py": "03f0af9a04f843bdd89a1d6eb25f25004f6566a27c65f5814ddd2ded60c5ca81"
+  },
+  "review_diff": "/private/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/opencode/kembar-launch-00-review-tc4xe_md/all-changes.diff"
+}

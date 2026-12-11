@@ -1,0 +1,112 @@
+{
+  "date": "2026-11-21",
+  "image_digest": "python@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df",
+  "source_sha256": {
+    "hosted/access.py": "fa5d03db1688f1de70775ad4ff359dbd69a84ed2aef2a5f4efe872e3d1048a8a",
+    "hosted/admission.py": "4478db55dd804a94e65e1dd0f5c6641ce0e9460a946e034bbca2353b91baef4e",
+    "hosted/entitlements.py": "068573a9dc49c28ad8a951ce84ec47f5a60763ac86e6c76d1ae5192ad8402398",
+    "hosted/projects.py": "97e3f6ab7633df0eeb91c69bd98d53d720e940d4be9b554ad38572523d1e5384",
+    "hosted/uploads.py": "bad4a9dfa5c8eadc96081c3b1fc0d5df43e048d6368af00da0e6a3ce11bf3166",
+    "hosted/test_projects.py": "7c334963daa1fa0b89e72f5e37f1e9deb73316cc6b1d4aa09afaaee4aa3b32a4",
+    "hosted/test_uploads.py": "f4483eef08041dd3151bea3a507f25ffdfc6a7196f7ff1a03967d33bbaa06f04",
+    "container-core-probe.py": "68d759232753112338c27b6f90f1181da0b8260a73e5cd1d53bd7be0b71efa25"
+  },
+  "runner_sha256": "a2ab10dd7c7d268bedaa5298b10f566a3d7dd9cb0a90be7b02484909f14c1103",
+  "positive_attempts": [
+    {
+      "container_id": "6bc2702e91e8da0eb4952c1558ff167a1ea0220a551dfad185483a572ca094bc",
+      "python": "3.12.16",
+      "demos_passed": 3,
+      "native_unit_summary": {
+        "tests_run": 70,
+        "skipped": 0,
+        "failures": 0,
+        "errors": 0,
+        "expected_failures": 0,
+        "unexpected_successes": 0
+      },
+      "child_resources": {
+        "user_cpu_seconds": 0.521887,
+        "system_cpu_seconds": 0.03693,
+        "cumulative_child_peak_rss_kib": 31244,
+        "scope": "Linux child-process high-water RSS, not container peak or production sizing."
+      }
+    },
+    {
+      "container_id": "b317941f4ec166f65fc993376f10066549060d756bdde9ddde5ca495b3ea8774",
+      "python": "3.12.16",
+      "demos_passed": 3,
+      "native_unit_summary": {
+        "tests_run": 70,
+        "skipped": 0,
+        "failures": 0,
+        "errors": 0,
+        "expected_failures": 0,
+        "unexpected_successes": 0
+      },
+      "child_resources": {
+        "user_cpu_seconds": 0.49063799999999996,
+        "system_cpu_seconds": 0.024409,
+        "cumulative_child_peak_rss_kib": 31072,
+        "scope": "Linux child-process high-water RSS, not container peak or production sizing."
+      }
+    }
+  ],
+  "fault_cases": [
+    {
+      "case": "unexpected_file",
+      "expected_failure_validated": true,
+      "stage": "snapshot_inventory",
+      "error": {
+        "type": "RuntimeError",
+        "message": "Unexpected hosted entries or symlink"
+      }
+    },
+    {
+      "case": "ancestor_symlink",
+      "expected_failure_validated": true,
+      "stage": "snapshot_inventory",
+      "error": {
+        "type": "RuntimeError",
+        "message": "Unexpected snapshot entries or symlink"
+      }
+    },
+    {
+      "case": "timeout",
+      "expected_failure_validated": true,
+      "stage": "check_2",
+      "error": {
+        "type": "TimeoutExpired",
+        "message": "Command '['/usr/local/bin/python', '-B', 'hosted/access.py', 'demo']' timed out after 90 seconds"
+      }
+    },
+    {
+      "case": "skip",
+      "expected_failure_validated": true,
+      "stage": "check_4",
+      "error": {
+        "type": "RuntimeError",
+        "message": "Command failed or contract test counts differ"
+      }
+    }
+  ],
+  "cleanup": [
+    {
+      "run_id": "kembar-launch-01-3ee7317f1b07",
+      "owned_containers_remaining": 0
+    },
+    {
+      "run_id": "kembar-launch-01-1701f8cd81d0",
+      "owned_containers_remaining": 0
+    },
+    {
+      "run_id": "kembar-core-reviewed-c1e5cc00afee",
+      "owned_containers_remaining": 0
+    },
+    {
+      "run_id": "kembar-core-reviewed-91695cf97918",
+      "owned_containers_remaining": 0
+    }
+  ],
+  "scope": "Local stdlib-core portability and probe reporting/rejection checks only; LAUNCH-01 media worker and browser acceptance remain open."
+}

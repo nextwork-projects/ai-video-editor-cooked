@@ -1,0 +1,28 @@
+{
+  "verified_files": 11,
+  "speech": {
+    "en": {
+      "status": "generated",
+      "voice": "Samantha (English (US))",
+      "executable": "/usr/bin/say",
+      "language_verified_by_asr": false
+    },
+    "id": {
+      "status": "generated",
+      "voice": "Damayanti (Indonesian (Indonesia))",
+      "executable": "/usr/bin/say",
+      "language_verified_by_asr": false
+    }
+  },
+  "scope": "Synthetic local diagnostics only; not release acceptance.",
+  "tools": {
+    "ffmpeg": {
+      "executable": "/opt/homebrew/bin/ffmpeg",
+      "version": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers"
+    },
+    "ffprobe": {
+      "executable": "/opt/homebrew/bin/ffprobe",
+      "version": "ffprobe version 9.0.2 Copyright (c) 2007-2026 the FFmpeg developers"
+    }
+  }
+}

@@ -17,6 +17,25 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 PATHS_LINE = "Paths: `${CLAUDE_SKILL_DIR}` means the folder containing this SKILL.md"
 errors = []
+
+# BMAD's installed workflows, planning artifacts and run state are not cooked. prose. They are
+# generated, vendored or operator scratch, so their punctuation and sample names are not ours to
+# police; cooked.'s own files keep the rules. Without this the checks fail on every fresh install.
+BMAD_OWNED = {"_bmad", "_bmad-output", ".bmad-loop"}
+BMAD_SKILL_PREFIXES = ("bmad-", "bmod-bmad-")
+
+
+def bmad_owned(rel):
+    parts = rel.parts
+    if not parts or parts[0] in BMAD_OWNED:
+        return bool(parts)
+    if len(parts) >= 3 and parts[:2] in ((".agents", "skills"), (".claude", "skills")) \
+            and parts[2].startswith(BMAD_SKILL_PREFIXES):
+        return True
+    if len(parts) >= 3 and parts[:2] == (".opencode", "commands") and parts[2].startswith("bmad-"):
+        return True
+    return False
+
 KEY_URLS = ("https://aistudio.google.com/apikey",
             "https://elevenlabs.io/app/settings/api-keys", "https://modal.com/signup")
 EVALS = [("plugins/ai-editor/evals/setup-window-first", "home.py serve"),
@@ -246,7 +265,7 @@ def main():
     for p in ROOT.rglob("*"):
         # Vendored third-party skills (their own LICENSE file next to SKILL.md) stay verbatim.
         vendored = any((q / "LICENSE").exists() and (q / "SKILL.md").exists() for q in p.parents)
-        if p.suffix in (".md", ".json", ".py", ".yml") and "node_modules" not in p.parts and ".git" not in p.parts and not vendored and "results" not in p.parts:
+        if p.suffix in (".md", ".json", ".py", ".yml") and "node_modules" not in p.parts and ".git" not in p.parts and ".playwright-mcp" not in p.parts and not vendored and "results" not in p.parts and not bmad_owned(p.relative_to(ROOT)):
             if chr(0x2014) in p.read_text(encoding="utf-8", errors="ignore"):
                 errors.append(f"{p}: contains an em dash")
 
@@ -256,7 +275,7 @@ def main():
     PRIVATE = {'8e3c16abe7053e2a', '73ea4d074e1e099e', '34517c83d2a1c75c', 'f2486dfd64f3a9a7', 'f68d9243b3f95c38', 'aef9b0cbd5d5c214', '9ba138bfd348ae5e', '085caa96e51d45cd', 'a4ba610f97acea14', '97599235748ff4a0', 'f5f9cc117d31860b'}
     REFERRAL = {'527a778497bd1a9c'}
     for p in ROOT.rglob("*"):
-        if p.suffix not in (".md", ".json", ".py", ".mjs", ".ts", ".tsx", ".yml") or "node_modules" in p.parts or ".git" in p.parts or p.name.endswith("lock.json"):
+        if p.suffix not in (".md", ".json", ".py", ".mjs", ".ts", ".tsx", ".yml") or "node_modules" in p.parts or ".git" in p.parts or ".playwright-mcp" in p.parts or p.name.endswith("lock.json") or bmad_owned(p.relative_to(ROOT)):
             continue
         text = p.read_text(encoding="utf-8", errors="ignore")
         # Nothing pipes a downloaded script into a shell (Claude Code's own installer excepted).

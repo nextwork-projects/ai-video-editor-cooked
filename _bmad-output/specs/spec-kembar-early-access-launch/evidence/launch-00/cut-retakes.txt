@@ -1,0 +1,5 @@
+1 candidates. Wrote /var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/tmp0gwatxrw/transcript.txt and /var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/tmp0gwatxrw/candidates.md: decide the cut from those and write spans.json.
+/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/tmpqt1qglce/visuals.json: 2 kept, 1 re-pointed, 1 dropped
+  dropped 'figma' (logo): its word was cut
+/var/folders/8y/c5tr4l3x2ds7l25n67tfv7mw0000gn/T/tmpqt1qglce/visuals.json: 2 kept, 0 re-pointed, 0 dropped
+all ok
