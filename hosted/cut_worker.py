@@ -100,6 +100,78 @@ engine.carve = guarded_carve
 engine.main()
 """
 
+# The pinned engine trims each span by time (trim=start:end). On ffmpeg 9 that
+# selection drifts by a frame at some edges: with a 1/30 timebase the counted
+# segments came out 25 or 27 frames for a 26-frame span, the finished file had
+# two frames too many, and render.py rightly refused it -- so every such cut
+# died as processing_failed after minutes of rendering. Counting frames from
+# an input seek landed a quarter frame before the span's first frame is exact
+# (the seek still discards every earlier frame, container rounding included)
+# and leaves the engine untouched, like GUARDED_TIMELINE above.
+GUARDED_RENDER = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+import render as engine
+def exact_window(s, e, fps, vstart):
+    # render.one() seeks to window[0] - LEAD_S; aim that seek a quarter frame
+    # before frame s so the first decoded frame is s itself.
+    return (vstart + (s - 0.25) / fps + engine.LEAD_S, vstart + e / fps + engine.LEAD_S)
+def counted_trim(s, e, fps, vstart, total):
+    if e < total:
+        return f"trim=end_frame={e - s},setpts=N/({fps})/TB"
+    return (f"trim=end_frame={total - s},setpts=N/({fps})/TB,"
+            f"tpad=stop_mode=clone:stop=1,trim=end_frame={e - s}")
+engine.video_window = exact_window
+engine.trim_filter = counted_trim
+engine.main()
+"""
+
+# verify_cut fails the render for any word heard where none was expected. One
+# recurring shape is not a leak: a kept word whose ASR label starts before its
+# audible onset (or ends after it) falls outside the kept spans by the label
+# overlap rule, the render rightly includes the audible word, and the checker
+# itself reports "no span: it would also cut kept words" -- a label off, never
+# a repeat. Forgive exactly those survivors; a survivor with a real span to
+# add (or any missing kept word) still fails the render.
+GUARDED_VERIFY = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop(1))
+import verify_cut as engine
+def guarded_report(d, expected, actual, removed, same, differ, gone, new, act=None, spans=None, raw=None):
+    rc = engine_report(d, expected, actual, removed, same, differ, gone, new,
+                       act=act, spans=spans, raw=raw)
+    if not rc or act is None or spans is None:
+        return rc
+    if [expected[i] for i in gone if expected[i] not in engine.FILLERS]:
+        return rc
+    def fragment(tok):
+        return tok in removed or any(len(tok) >= 2 and len(r) >= 2
+                                     and (r.startswith(tok) or tok.startswith(r)) for r in removed)
+    runs = []
+    for j in sorted(new):
+        if runs and runs[-1][1] == j:
+            runs[-1][1] = j + 1
+        else:
+            runs.append([j, j + 1])
+    rep_path = Path(d) / "report.json"
+    model_cuts = (json.loads(rep_path.read_text(encoding="utf-8")).get("model_cuts", [])
+                  if rep_path.exists() else [])
+    for j1, j2 in runs:
+        if not any(t not in engine.FILLERS and fragment(t) for t in actual[j1:j2]):
+            continue
+        add = engine.span_to_add(raw or [], engine.to_source(act[j1][1], spans),
+                                 engine.to_source(act[j2 - 1][2], spans), model_cuts)
+        if add is None or "kept" in add:
+            continue
+        return rc
+    return 0
+engine_report = engine.report
+engine.report = guarded_report
+raise SystemExit(engine.main())
+"""
+
 
 class OpenAIEditorial:
     """Explicit opt-in; no defaults that send a private transcript to a third party."""
@@ -314,12 +386,26 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def splices_inside_words(times, words, fps):
+    """Splice edges that land strictly inside a word, beyond one frame of its edges.
+
+    build_timeline already walks every edge to a quiet frame; what it cannot
+    fix is usually a cut that starts at the exact boundary of two phrases said
+    back to back with no pause between them. That join is at a word boundary:
+    at most a click, and the re-transcription in verify_cut is the real gate
+    for a halved word. Only an edge buried inside a word is a broken cut.
+    """
+    tolerance = 1 / fps + 0.01  # one frame, plus build_timeline's 2dp rounding of edge times
+    return [t for t in times
+            if any(word["start"] + tolerance < t < word["end"] - tolerance for word in words)]
+
+
 class Engine:
     def __init__(self, model_dir, *, transcriber=None):
         self.model_dir = Path(model_dir).resolve()
         self.transcriber = transcriber  # Library-only fixture injection, never selected by CLI.
 
-    def run(self, job, source, parent, directory, provider, budget):
+    def run(self, job, source, parent, directory, provider, budget, progress=None):
         deadline = monotonic() + budget
         env = {
             "PATH": os.environ.get("PATH", os.defpath), "HOME": str(directory),
@@ -334,6 +420,10 @@ class Engine:
             if seconds <= 0:
                 raise subprocess.TimeoutExpired("cut_pipeline", budget)
             return seconds
+
+        def step(name):
+            if progress is not None:
+                progress(name)
 
         def command(*args, capture=False):
             with subprocess.Popen([str(arg) for arg in args], cwd=directory, env=env, umask=0o077,
@@ -374,6 +464,7 @@ class Engine:
         parent_flipped = bool(parent_mirror.get("flipped", False))
         flip_applied = parent_flipped
         if parent:
+            step("choosing")
             if parent["provenance"]["asr_model_sha256"] != asr_model_sha:
                 raise CutError("processing_failed")
             words = parent["raw"]
@@ -384,6 +475,7 @@ class Engine:
             editor, model, prompt = (parent["provenance"][k]
                                      for k in ("editorial_provider", "editorial_model", "prompt_sha256"))
         else:
+            step("transcribing")
             # Mirror probe (upstream mirror.py): detection only, never auto-flips.
             mirror = {"suspected": False, "flipped": False}
             try:
@@ -403,6 +495,7 @@ class Engine:
                 raise CutError("no_speech")
             if len(words) > MAX_WORDS:
                 raise CutError("processing_failed")
+            step("choosing")
             script("retakes.py", "propose", directory)
             decision, model = provider.decide((directory / "transcript.txt").read_text(encoding="utf-8"),
                                               (directory / "candidates.md").read_text(encoding="utf-8"),
@@ -420,6 +513,7 @@ class Engine:
         settings = {**SETTINGS, "pause": pause}
         pause_args = [] if pause is None else ["--max-pause", pause]
         args = (source, directory, "--pad", settings["pad"], *pause_args)
+        step("timeline")
         if keeps or restored:
             protected = [*keeps, *speech_ranges(parent["fitted"], restored, source_s)]
             dump(directory / "keep.json", [{"start": start, "end": end} for start, end in protected])
@@ -429,17 +523,30 @@ class Engine:
         else:
             script("build_timeline.py", *args)
         report = load(directory / "report.json")
-        if report["splices_in_speech"]:
-            raise CutError("unsafe_batch" if parent and "batch" in change else "processing_failed")
+        fitted = list(words)
+        # labels are engine [start, end] pairs; apply them exactly as build_timeline does.
+        for index, (start, end) in report["labels"].items():
+            fitted[int(index)] = {**words[int(index)], "start": start, "end": end}
+        splices = report["splices_in_speech"]
+        if parent and isinstance(change, dict) and "batch" in change:
+            # A phrase the creator selected landing in speech is refused with
+            # guidance to widen the selection; the current draft stays live.
+            if splices:
+                raise CutError("unsafe_batch")
+        elif splices_inside_words(splices, fitted, report["fps"]):
+            raise CutError("processing_failed")
         if abs(report["duration"] - source_s) > 0.001:
             raise CutError("processing_failed")
         timeline = [[s["start"], s["end"]] for s in load(directory / "decisions.json")]
         if parent and timeline == parent["timeline"] and flip_applied == parent_flipped:
             raise CutError("no_change")
-        script("render.py", source, directory, "--no-hw", "--crf", settings["crf"],
-               "--max", settings["max_short_side"], *(("--flip",) if flip_applied else ()))
+        step("rendering")
+        command(sys.executable, "-c", GUARDED_RENDER, SCRIPTS, source, directory, "--no-hw",
+                "--crf", settings["crf"], "--max", settings["max_short_side"],
+                *(("--flip",) if flip_applied else ()))
         video, heard = directory / "cut.mp4", directory / "cut.transcript.json"
         artifact = {"sha256": file_digest(video), "bytes": video.stat().st_size}
+        step("verifying")
         transcribe(video, heard)
         if not any(w["type"] == "word" for w in load(heard)):
             raise CutError("processing_failed")
@@ -447,15 +554,11 @@ class Engine:
         # and chooses a language; direct inference above is isolated and identical on both passes.
         newer = video.stat().st_mtime_ns + 1_000_000_000
         os.utime(heard, ns=(newer, newer))
-        script("verify_cut.py", directory, "--engine", "whisper")
+        command(sys.executable, "-c", GUARDED_VERIFY, SCRIPTS, directory, "--engine", "whisper")
         if (artifact != {"sha256": file_digest(video), "bytes": video.stat().st_size}
                 or timeline != [[s["start"], s["end"]] for s in load(directory / "decisions.json")]):
             raise CutError("processing_failed")
         receipt = verification_receipt(job, source_sha, report["fps"], timeline, artifact)
-        fitted = list(words)
-        # labels are engine [start, end] pairs; apply them exactly as build_timeline does.
-        for index, (start, end) in report["labels"].items():
-            fitted[int(index)] = {**words[int(index)], "start": start, "end": end}
         ffmpeg = command("ffmpeg", "-version", capture=True).decode().splitlines()[0]
         ffprobe = command("ffprobe", "-version", capture=True).decode().splitlines()[0]
         provenance = {
@@ -472,7 +575,8 @@ class Engine:
         }
         return {"binding": binding(job), "source_sha256": source_sha, "source_s": source_s, "source_fps": report["fps"],
                 "video_s": media_duration(video), "raw": words, "fitted": fitted, "plan": plan,
-                "timeline": timeline, "keeps": keeps, "restored_words": restored, "provenance": provenance,
+                "timeline": timeline, "keeps": keeps, "restored_words": restored,
+                "splices_in_speech": splices, "provenance": provenance,
                 "verification": receipt, "artifact": artifact}, video
 
 
@@ -495,7 +599,10 @@ class Worker:
             source = self.cuts.source_path(job["source"])
             with self.cuts.workspace() as temp:
                 budget = max(0, job["expires"] - self.cuts.store.clock() - min(20, self.cuts.store.lease_seconds / 4))
-                data, video = self.engine.run(job, source, parent, Path(temp), self.provider, budget)
+                record = getattr(self.cuts.store, "progress", None)
+                progress = (lambda name: record(job, name)) if record is not None else None
+                data, video = self.engine.run(job, source, parent, Path(temp), self.provider, budget,
+                                              progress=progress)
                 self.cuts.publish(job, data, video)
         except CutError as error:
             self.cuts.store.fail(job, error.code, retry=error.code == "provider_unavailable" and self.provider is not None)

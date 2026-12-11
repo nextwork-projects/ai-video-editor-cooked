@@ -25,6 +25,9 @@ MAX_QUOTE_WORDS = 100
 MAX_QUOTE_CHARS = 4000
 PLAYBACK_SECONDS = 600
 KINDS = frozenset(("retake", "false_start", "filler", "meta", "alt_hook", "manual"))
+# The worker's pipeline stages, in order. The review surface names the current
+# one so a creator can see what Kembar is doing instead of staring at a spinner.
+PROGRESS_STEPS = ("transcribing", "choosing", "timeline", "rendering", "verifying")
 PROVENANCE = frozenset(("engine_commit", "engine_sha256", "runtime", "ffmpeg", "ffprobe", "dependency_lock_sha256",
                         "asr_engine", "asr_model_sha256",
                         "asr_runtime", "editorial_provider", "editorial_model", "prompt_sha256", "settings",
@@ -54,7 +57,8 @@ MESSAGES = {
     "no_speech": "We could not find usable speech in the video.",
     "provider_unavailable": "The editorial service is unavailable. Try again later.",
     "provider_decision_invalid": "The editorial service did not return a usable cut plan.",
-    "processing_failed": "The cut could not be rendered or verified. No new draft was published.",
+    "processing_failed": ("The cut could not be finished. No new draft was published and your "
+                          "previous draft is unchanged. Try again."),
     "attempts_exhausted": "Processing did not finish. Try again.",
     "no_change": "That correction did not change the cut.",
 }
@@ -513,12 +517,13 @@ def _verify_restorations(timeline, fps, ranges, *, speech=False):
 
 def validate_manifest(job, parent, data):
     """Validate all fields including cross-artifact consistency. Never trust a worker projection."""
-    if (set(data) - {"keeps", "restored_words"} !=
+    if (set(data) - {"keeps", "restored_words", "splices_in_speech"} !=
             {"binding", "source_sha256", "source_s", "source_fps", "video_s", "raw", "fitted",
              "plan", "timeline", "provenance", "verification", "artifact"}
             or data["binding"] != binding(job)):
         raise CutError("processing_failed")
     source_s, video_s, fps = data["source_s"], data["video_s"], data["source_fps"]
+    splices = data.get("splices_in_speech", [])
     raw, fitted, timeline, plan = (data[k] for k in ("raw", "fitted", "timeline", "plan"))
     keeps, restored = data.get("keeps", []), data.get("restored_words", [])
     provenance = data["provenance"]
@@ -533,6 +538,8 @@ def validate_manifest(job, parent, data):
                                              and _number(pair[0], 0, source_s)
                                              and _number(pair[1], pair[0], source_s) for pair in keeps)
              and type(restored) is list and all(type(i) is int and 0 <= i < len(raw) for i in restored)
+             and type(splices) is list and len(splices) <= 1024
+             and all(_number(t, 0, source_s) for t in splices)
              and (set(provenance) == PROVENANCE or set(provenance) == PROVENANCE - {"mirror"})
              and set(artifact) == {"bytes", "sha256"} and type(artifact["bytes"]) is int
              and 0 < artifact["bytes"] <= MAX_BYTES and bool(DIGEST.fullmatch(artifact["sha256"])))
@@ -607,7 +614,13 @@ def validate_manifest(job, parent, data):
     tokens = projection(fitted, timeline, source_s, plan)
     speech = [t for t in tokens if t["kind"] != "pause"]
     removed = {i for s in plan for i in range(s["first"], s["last"] + 1)}
-    if ({i for i, t in enumerate(speech) if t["kind"] == "removed"} != removed
+    projected_removed = {i for i, t in enumerate(speech) if t["kind"] == "removed"}
+    # Every planned removal must really be out of the timeline. The converse is
+    # not required: a kept word whose label only grazes a kept span (ASR labels
+    # stretch into the pauses around the audible onset) can project as removed
+    # with no plan span behind it, while the render audibly keeps it -- the
+    # re-transcription, not the label overlap, is the judge for that edge.
+    if (len(speech) != len(raw) or not removed <= projected_removed
             or len(removed) == len(raw)):
         raise CutError("processing_failed")
     return tokens
@@ -702,6 +715,8 @@ class Cuts:
                                 and not (job and job["state"] in ("queued", "running"))),
             "edit_in_progress": edit_busy,
             "state": "no_change" if no_change else job["state"] if job else "idle",
+            "progress": ((job or {}).get("progress") if job and job["state"] == "running"
+                         and (job or {}).get("progress") in PROGRESS_STEPS else None),
             "error": MESSAGES.get(job["error"]) if job and job["state"] == "failed" and not no_change else None,
             "review": None if manifest is None else {
                 "id": manifest["id"], "duration": manifest["video_s"], "source_duration": manifest["source_s"],
@@ -714,6 +729,9 @@ class Cuts:
                                       manifest["plan"])),
                 "playback": self._playback_grant(scope, manifest["id"]),
                 "approval": approval,
+                # Joins that landed at a word boundary inside speech: audible at most
+                # as a click, worth a listen, never a reason to withhold the draft.
+                "splices_in_speech": manifest.get("splices_in_speech", []),
             },
         }
 

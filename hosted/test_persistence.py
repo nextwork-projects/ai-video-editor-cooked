@@ -112,8 +112,9 @@ class PersistenceTests(unittest.TestCase):
         expected = ("001_initial", "002_style_pin_and_environment", "003_cut_review",
                     "004_cut_approvals", "005_styled_previews", "006_edit_revisions", "007_edit_approvals",
                     "008_learning_proposals", "009_stills_approval", "010_visual_prep",
-                    "011_visual_endpoint", "012_taste_preferences", "013_editor_timeline", "014_master_renders")
-        self.assertEqual(SCHEMA_VERSION, "014_master_renders")
+                    "011_visual_endpoint", "012_taste_preferences", "013_editor_timeline", "014_master_renders",
+                    "015_cut_progress")
+        self.assertEqual(SCHEMA_VERSION, "015_cut_progress")
         self.assertEqual(self.fixture.db.migrations(), expected)
         self.fixture.db.migrate()
         self.assertEqual(self.fixture.db.migrations(), expected)

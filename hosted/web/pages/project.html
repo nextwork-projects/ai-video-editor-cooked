@@ -132,6 +132,21 @@
       <section id="cut-panel" class="panel" hidden aria-labelledby="cut-title">
         <h2 id="cut-title" data-i18n="proj.cut.title">Initial cut</h2>
         <p id="cut-status" class="status" role="status" aria-live="polite"></p>
+        <div id="cut-progress" class="cut-progress" hidden>
+          <div class="cut-progress-head">
+            <h3 id="cut-progress-title">Kembar is preparing your cut</h3>
+            <span class="cut-progress-meta"><span id="cut-progress-state"></span><span id="cut-progress-elapsed" aria-hidden="true"></span></span>
+          </div>
+          <progress id="cut-progress-bar" aria-labelledby="cut-progress-title"></progress>
+          <ol class="cut-progress-steps" id="cut-progress-steps">
+            <li data-step="transcribing" data-state="pending"><span data-i18n="proj.cut.step.transcribing">Listening to your video and writing the transcript</span></li>
+            <li data-step="choosing" data-state="pending"><span data-i18n="proj.cut.step.choosing">Choosing retakes, false starts and dead air to remove</span></li>
+            <li data-step="timeline" data-state="pending"><span data-i18n="proj.cut.step.timeline">Laying the cut out on the timeline</span></li>
+            <li data-step="rendering" data-state="pending"><span data-i18n="proj.cut.step.rendering">Rendering the cut video</span></li>
+            <li data-step="verifying" data-state="pending"><span data-i18n="proj.cut.step.verifying">Re-listening to the render, word by word</span></li>
+          </ol>
+          <p class="cut-progress-leave meta" data-i18n="proj.cut.leave">You can leave this page — processing continues and the project stays in Saved work.</p>
+        </div>
         <button id="cut-start" type="button" hidden data-i18n="proj.cut.generate">Generate cut</button>
         <div id="cut-review" hidden>
           <div class="workspace-review-bar">
@@ -139,6 +154,7 @@
             <p id="cut-approval-status" role="status" aria-live="polite"></p>
           </div>
           <p id="cut-replacement" role="status" aria-live="polite" hidden></p>
+          <p id="cut-splices" class="meta cut-splices" role="status" hidden></p>
           <p id="cut-mirror" class="status" data-kind="blocked" role="status" hidden data-i18n="proj.cut.mirror">Text in this take looks mirrored. Flip the cut to read text correctly.</p>
           <button id="cut-flip" type="button" class="secondary" hidden data-i18n="proj.cut.flip">Flip this cut</button>
           <div id="cut-compare-stage" class="workspace-compare" hidden></div>
@@ -224,8 +240,9 @@
           <button id="note-pin-edit" data-workspace-for="edit" type="button" class="secondary" data-i18n="workspace.addNote">Add note here</button>
         </div>
         <ul id="notes-list" class="notes-list"></ul>
+        <p id="cut-notes-hint" class="meta" hidden data-i18n="proj.cut.notesHint">Correction notes unlock after the first draft is ready.</p>
       </section>
-      <div data-workspace-for="cut">
+      <div data-workspace-for="cut" id="cut-correction-wrap">
         <form id="cut-correction">
           <label for="cut-note" data-i18n="proj.cut.ask">Ask for a correction</label>
           <details class="workspace-help"><summary data-i18n="workspace.examples">Examples</summary>

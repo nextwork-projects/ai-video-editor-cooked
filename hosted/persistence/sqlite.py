@@ -52,7 +52,7 @@ from ..projects import (
 )
 
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
-SCHEMA_VERSION = "014_master_renders"
+SCHEMA_VERSION = "015_cut_progress"
 
 
 def _iso(value):
@@ -909,7 +909,7 @@ class SqliteCuts:
             if project is None:
                 raise CutError("not_found")
             latest = connection.execute(
-                "SELECT state, error, expires, attempt, queued_until FROM cut_jobs "
+                "SELECT state, error, expires, attempt, queued_until, progress FROM cut_jobs "
                 "WHERE project_id = ? ORDER BY rowid DESC LIMIT 1",
                 (project["id"],)).fetchone()
             job = dict(latest) if latest else None
@@ -1016,9 +1016,22 @@ class SqliteCuts:
             lease, expires = secrets.token_hex(16), now + self.lease_seconds
             connection.execute(
                 "UPDATE cut_jobs SET state = 'running', attempt = attempt + 1, lease = ?, expires = ?, "
-                "error = NULL WHERE id = ?", (lease, expires, row["id"]))
+                "error = NULL, progress = NULL WHERE id = ?", (lease, expires, row["id"]))
             return {**dict(row), "state": "running", "attempt": row["attempt"] + 1, "lease": lease,
                     "expires": expires, "error": None}
+
+    def progress(self, job, step):
+        """Record the worker's current pipeline step for the review surface.
+
+        The in-memory job snapshot is updated with the row, because `_current`
+        fences publish/fail on an exact snapshot match.
+        """
+        with self.db.transaction() as connection:
+            if self._current(connection, job) is None:
+                return False
+            connection.execute("UPDATE cut_jobs SET progress = ? WHERE id = ?", (step, job["id"]))
+            job["progress"] = step
+            return True
 
     def _current(self, connection, job):
         row = connection.execute("SELECT * FROM cut_jobs WHERE id = ?", (job["id"],)).fetchone()
@@ -1047,7 +1060,8 @@ class SqliteCuts:
                 return False
             state = "queued" if retry and job["attempt"] < self.max_attempts else "failed"
             connection.execute(
-                "UPDATE cut_jobs SET state = ?, error = ?, lease = NULL, expires = NULL WHERE id = ?",
+                "UPDATE cut_jobs SET state = ?, error = ?, lease = NULL, expires = NULL, progress = NULL "
+                "WHERE id = ?",
                 (state, error, job["id"]))
             return True
 

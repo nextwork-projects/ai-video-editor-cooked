@@ -70,7 +70,8 @@ API (JSON, `no-store`):
 | `GET /api/work` | session | project collection, project allowance, master allowance |
 | `POST /api/work` | session | `{command}` idempotency key; `created`, `replayed`, `denied` |
 | `GET /api/work/<id>` | session | one owned project, or `404` for missing/foreign/deleted |
-| `GET /api/styles` | session | the account's approved, named and current styles: `id`, `name`, `version` |
+| `GET /api/styles` | session | the account's approved, named and current styles: `id`, `name`, `version`; plus `builtin_styles` (the editor's shipped sample styles: `handle`, `name`, `aspect`, `format`, `about`, `about_id`, `style_id`, `version`, `added`) |
+| `POST /api/styles/builtins/<handle>` | session, same origin | empty JSON body; adds that built-in style to the caller's catalog (idempotent) and returns `{id, name, version}`; `404 unknown_style` for an unknown handle, `409 duplicate_name` when the account already owns a different style under the built-in's name |
 | `POST /api/work/<id>/source` | session, same origin | one raw footage upload as the binary request body, at most 2,000,000,000 bytes; attaches the project's only source |
 | `POST /api/work/<id>/style` | session, same origin | `{ "style_id": "...", "version": "...", "instructions": "..." }` (instructions optional); pins an approved named style during setup |
 | `POST /api/work/<id>/cut/start` | session, same origin | queue initial intent for a prepared project; JSON `{}` |

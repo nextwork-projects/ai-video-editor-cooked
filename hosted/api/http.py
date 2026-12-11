@@ -82,6 +82,7 @@ TASTE = re.compile(r"^/api/work/([0-9a-f]{32})/learning/preferences(?:/(save|for
 SOURCE_UPLOAD = re.compile(r"^/api/work/([0-9a-f]{32})/source$")
 STYLE_PIN = re.compile(r"^/api/work/([0-9a-f]{32})/style$")
 STYLE_BODY_FIELDS = {"style_id", "version", "instructions"}
+STYLE_BUILTIN = re.compile(r"^/api/styles/builtins/([a-z0-9][a-z0-9-]{0,63})$")
 STYLE_DRAFTS = re.compile(r"^/api/styles/drafts$")
 STYLE_DRAFT = re.compile(r"^/api/styles/drafts/([0-9a-f]{32})$")
 STYLE_DRAFT_COMMAND = re.compile(r"^/api/styles/drafts/([0-9a-f]{32})/(approve|save|correct|cancel)$")
@@ -537,6 +538,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/work":
                 principal = self._require_principal()
                 self._json(200, self.app.claim(principal, payload.get("command")))
+                return
+            if match := STYLE_BUILTIN.fullmatch(path):
+                principal = self._require_principal()
+                if payload != {}:
+                    raise Refused(400, "invalid_request",
+                                  "Send an empty request to add a built-in style.")
+                self._json(200, self.app.add_builtin_style(principal, match[1]))
                 return
             if match := STYLE_PIN.fullmatch(path):
                 principal = self._require_principal()

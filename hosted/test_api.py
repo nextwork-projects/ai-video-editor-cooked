@@ -329,7 +329,8 @@ class CutApiTests(unittest.TestCase):
         response = call("GET", base, cookie=owner)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         review = response.json()["review"]
-        self.assertEqual(set(review), {"id", "duration", "source_duration", "segments", "tokens", "playback", "approval"})
+        self.assertEqual(set(review), {"id", "duration", "source_duration", "segments", "tokens", "playback",
+                                       "approval", "splices_in_speech"})
         self.assertNotIn(str(fixture.root), response.text)
         self.assertNotIn("raw_", response.text)
         revision_path = base + "/" + review["id"]
@@ -1361,6 +1362,63 @@ class ReferenceStyleApiTests(unittest.TestCase):
         self.assertEqual(stored.status, 200, stored.body)
         self.assertEqual(stored.json()["outcome"], "stored")
         self.assertRegex(stored.json()["reference_id"], r"^ref_[0-9a-f]{32}$")
+
+    def test_builtin_styles_are_listed_added_and_pinnable(self):
+        from .builtin_styles import get as builtin_get
+
+        parts = self.fixture.composition
+        self.assertEqual(self.fixture.call("POST", "/api/styles/builtins/sample-card-edit",
+                                           body={}).status, 401)
+        catalog = self.fixture.call("GET", "/api/styles", cookie=self.owner).json()
+        builtins = {entry["handle"]: entry for entry in catalog["builtin_styles"]}
+        self.assertEqual(set(builtins), {"sample-50-50", "sample-card-edit", "sample-motion-design"})
+        self.assertEqual({entry["name"] for entry in builtins.values()},
+                         {"Card edit", "50/50", "Motion design"})
+        for entry in builtins.values():
+            self.assertRegex(entry["style_id"], r"^style_[0-9a-f]{32}$")
+            self.assertFalse(entry["added"])
+            self.assertNotIn("guidance", entry)
+        unknown = self.fixture.call("POST", "/api/styles/builtins/no-such-style",
+                                    body={}, cookie=self.owner)
+        self.assertEqual(unknown.status, 404, unknown.body)
+        self.assertEqual(unknown.json()["error"], "unknown_style")
+
+        # A name the account already owns refuses the built-in copy, without hiding the other two.
+        account = parts.access.accounts.by_address("creator@example.invalid").id
+        parts.style_catalog.add(account, parts.admission.program, "style_" + "e" * 32, "1", {},
+                                approved=True, name="Card edit")
+        refused = self.fixture.call("POST", "/api/styles/builtins/sample-card-edit",
+                                    body={}, cookie=self.owner)
+        self.assertEqual(refused.status, 409, refused.body)
+        self.assertEqual(refused.json()["error"], "duplicate_name")
+
+        fifty = builtins["sample-50-50"]
+        added = self.fixture.call("POST", "/api/styles/builtins/sample-50-50",
+                                  body={}, cookie=self.owner)
+        self.assertEqual(added.status, 200, added.body)
+        self.assertEqual(added.json()["style"],
+                         {"id": fifty["style_id"], "name": "50/50", "version": fifty["version"]})
+        again = self.fixture.call("POST", "/api/styles/builtins/sample-50-50",
+                                  body={}, cookie=self.owner)
+        self.assertEqual(again.json()["style"]["id"], fifty["style_id"])
+
+        catalog = self.fixture.call("GET", "/api/styles", cookie=self.owner).json()
+        self.assertIn(fifty["style_id"], {style["id"] for style in catalog["styles"]})
+        listed = {entry["handle"]: entry for entry in catalog["builtin_styles"]}
+        self.assertTrue(listed["sample-50-50"]["added"])
+        self.assertFalse(listed["sample-card-edit"]["added"])
+        other = self.fixture.call("GET", "/api/styles", cookie=self.other).json()
+        self.assertFalse({entry["handle"]: entry for entry in other["builtin_styles"]}
+                         ["sample-50-50"]["added"])
+
+        # The added built-in pins to a project through the ordinary setup route.
+        project = parts.projects.claim(
+            self.fixture.application.principal_for(self.owner), "builtin-edit").project
+        pinned = self.fixture.call("POST", f"/api/work/{project.id}/style", cookie=self.owner,
+                                   body={"style_id": fifty["style_id"], "version": fifty["version"]})
+        self.assertEqual(pinned.status, 200, pinned.body)
+        self.assertEqual(pinned.json()["project"]["style"]["id"], fifty["style_id"])
+        self.assertEqual(builtin_get("sample-50-50").style_id, fifty["style_id"])
 
     def test_reference_analysis_review_and_saved_style(self):
         ids = self.references(self.owner)

@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import timedelta, timezone
 from pathlib import Path
 
+from .. import builtin_styles
 from ..access import Access, AccessError, ELIGIBILITY_DENIED, Principal
 from ..admission import PRODUCTION, Admission
 from ..config import Config
@@ -458,8 +460,35 @@ class Application:
         result = self.parts.style_drafts.list_styles(principal)
         if result.outcome != "listed":
             raise _style_error(result)
+        mine = {style.id for style in result.styles}
         return {"styles": [{"id": style.id, "name": style.name, "version": style.version}
-                           for style in result.styles]}
+                           for style in result.styles],
+                "builtin_styles": [builtin_styles.public_view(builtin, added=builtin.style_id in mine)
+                                   for builtin in builtin_styles.load()]}
+
+    def add_builtin_style(self, principal, handle):
+        """Add one built-in style to the caller's own catalog. Idempotent: re-adding replays it."""
+        self._require(principal)
+        builtin = builtin_styles.get(handle)
+        if builtin is None:
+            raise ApiError(404, "unknown_style", STYLE_ERRORS["unknown_style"][1])
+        try:
+            decision = self.parts.admission.evaluate(principal)
+        except Exception:
+            raise ApiError(401, "no_identity_context", "Sign in to add a built-in style.") from None
+        if not decision.allowed:
+            raise ApiError(403, decision.state, decision.guidance)
+        try:
+            snapshot = self.parts.style_catalog.add(
+                decision.account, self.parts.admission.program, builtin.style_id, builtin.version,
+                builtin.guidance, approved=True, name=builtin.name)
+        except sqlite3.IntegrityError:
+            # The account already owns a different style under the built-in's name.
+            raise ApiError(409, "duplicate_name", STYLE_ERRORS["duplicate_name"][1]) from None
+        except Exception:
+            raise ApiError(503, "catalog_unavailable", STYLE_ERRORS["catalog_unavailable"][1]) from None
+        return {"outcome": "saved",
+                "style": {"id": snapshot.style_id, "name": builtin.name, "version": snapshot.version}}
 
     def select_style(self, principal, project_id, *, style_id, version, instructions=None):
         self._require(principal)

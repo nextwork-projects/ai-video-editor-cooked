@@ -20,7 +20,7 @@ from .admission import TEST_GRANT, GrantEvent
 from .api.app import Composition
 from .config import Config
 from .cut_worker import (MODEL_FILES, Engine, LocalEditorial, OpenAIEditorial, Worker,
-                         editorial_plan, load, worker_step)
+                         editorial_plan, load, splices_inside_words, worker_step)
 from .cuts import (CutError, binding, corrected_plan, correction_for, file_digest, media_duration,
                    projection, source_duration, verification_receipt)
 from .projects import StylePin
@@ -694,5 +694,38 @@ class CutsTests(unittest.TestCase):
 
         self.start()
         self.assertTrue(Worker(self.cuts, FixtureEditorial(), fixture_engine(self.directory, bad_verification)).run_once())
-        self.assertIn("rendered or verified", self.state()["error"])
+        self.assertIn("could not be finished", self.state()["error"])
+        self.assertIn("No new draft was published", self.state()["error"])
         self.assertIsNone(self.state()["review"])
+
+    def test_splices_inside_words_only_flags_mid_word_edges(self):
+        words = [{"start": 1.0, "end": 1.5}, {"start": 1.5, "end": 2.0}]
+        # A join at the boundary of two phrases said back to back, and edges
+        # within one frame of a boundary, are not inside a word.
+        self.assertEqual(splices_inside_words([1.5, 1.51, 1.47], words, 30), [])
+        self.assertEqual(splices_inside_words([1.25], words, 30), [1.25])
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+    def test_worker_reports_progress_and_publish_validates_splices(self):
+        video = fixture_video(self.directory)
+        self.project = attach_fixture(self.parts, self.owner, self.project, video)
+        self.start()
+        job = self.store.claim()
+        stale = copy.deepcopy(job)
+        self.assertTrue(self.store.progress(job, "timeline"))
+        self.assertEqual(self.state()["progress"], "timeline")
+        self.assertFalse(self.store.progress(stale, "rendering"))
+        live, parent = self.store.work_input(job)
+        self.assertTrue(live)
+        self.assertIsNone(parent)
+        stored = self.cuts.source_path(self.project.source)
+        steps = []
+        with tempfile.TemporaryDirectory(dir=self.directory) as attempt:
+            data, render = fixture_engine(self.directory).run(
+                job, stored, parent, Path(attempt), FixtureEditorial(), 60, progress=steps.append)
+            self.assertEqual(steps, ["transcribing", "choosing", "timeline", "rendering", "verifying"])
+            with self.assertRaisesRegex(CutError, "processing_failed"):
+                self.cuts.publish(job, {**data, "splices_in_speech": [data["source_s"] + 1]}, render)
+            self.assertTrue(self.cuts.publish(
+                job, {**data, "splices_in_speech": [WORDS[0]["start"]]}, render))
+        self.assertEqual(self.state()["review"]["splices_in_speech"], [WORDS[0]["start"]])

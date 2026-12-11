@@ -682,6 +682,13 @@ if saved.outcome == "saved":
     )
 ```
 
+Built-in styles (`builtin_styles.py`, served by the API layer, not the draft core) are the editor's
+shipped sample styles from `plugins/ai-editor/presets/styles/`, translated into hosted guidance.
+`GET /api/styles` lists them next to the account's own styles with an `added` flag;
+`POST /api/styles/builtins/<handle>` registers one in the caller's catalog through the same
+saved-style catalog, so pinning, styling and learning treat it exactly like a style saved from
+references. Adding requires current editing admission and is idempotent per handle.
+
 An in-memory project store binds to the first `Projects` environment that uses it and rejects
 composition in another environment. Within one environment, live projects remain scoped by
 account and program. The style store enforces environment scope even when shared.

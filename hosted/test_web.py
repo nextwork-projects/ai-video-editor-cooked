@@ -112,6 +112,12 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertIn("Your files are private", page)
         self.assertIn('type="file" accept="video/*" multiple', page)
         self.assertLess(page.index('id="saved-styles"'), page.index('id="reference-grid"'))
+        self.assertLess(page.index('id="builtin-styles"'), page.index('id="saved-styles"'))
+        for identifier in ("builtin-styles-grid", "builtin-status"):
+            self.assertIn(f'id="{identifier}"', page, identifier)
+        self.assertIn('data-i18n="ref.builtin.title"', page)
+        self.assertIn('data-i18n="ref.builtin.note"', page)
+        self.assertIn("/api/styles/builtins/", script)
         self.assertNotIn("Nothing is uploaded", page + script)
         self.assertNotIn('id="reference-captions"', page)
         self.assertNotIn('id="reference-pacing"', page)
@@ -154,6 +160,27 @@ class SourceInventoryTests(unittest.TestCase):
                         'result.state === "no_change"', "node.textContent !== message"):
             self.assertIn(snippet, script)
         self.assertNotIn("innerHTML", script)
+
+    def test_cut_playback_recovers_from_an_expired_grant_on_a_dark_player(self):
+        # Regression: the cut preview froze once its ten-minute playback grant
+        # expired, and its recovery words were --ink on --film (the same
+        # #0c0a09 in the light theme), so the refresh button read as an
+        # empty outline on the black player.
+        css = (STATIC / "app.css").read_text(encoding="utf-8")
+        for selector in (r"\.workspace-main \.cut-player #cut-playback-error \{([^}]*)\}",
+                         r"\.workspace-main \.cut-player #cut-refresh-playback \{([^}]*)\}"):
+            block = re.search(selector, css)
+            self.assertIsNotNone(block, selector)
+            self.assertIn("color: #f2f0eb", block.group(1))
+            self.assertNotIn("var(--ink)", block.group(1))
+        script = (STATIC / "app.js").read_text(encoding="utf-8").split("function startCutReview", 1)[1]
+        script = script.split("/*", 1)[0]
+        for snippet in ("schedulePlaybackRenewal(draft)", "expires * 1000 - Date.now() - 30000",
+                        "setTimeout(() => {", "playbackRecoveryAt", 'addEventListener("loadeddata"',
+                        "lastKnownTime", "Math.min(resumeAt, video.duration)"):
+            self.assertIn(snippet, script)
+        recovery = script.split("function showPlaybackError()", 1)[1].split("video.addEventListener", 1)[0]
+        self.assertIn("refresh(null, true)", recovery)
 
     def test_project_and_editor_share_a_single_workspace(self):
         for name in ("project", "editor"):

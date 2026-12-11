@@ -656,6 +656,71 @@ progress::-webkit-progress-bar { background: var(--line); border-radius: var(--p
 progress::-webkit-progress-value { background: var(--sky); border-radius: var(--pill); }
 progress::-moz-progress-bar { background: var(--sky); border-radius: var(--pill); }
 
+/* ---------------------------------------------------------- cut progress */
+
+.cut-progress {
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  padding: var(--space-inline) 20px;
+  margin-top: var(--space-inline);
+}
+.cut-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-inline);
+  flex-wrap: wrap;
+}
+.cut-progress-head h3 { margin: 0; }
+.cut-progress-meta {
+  display: inline-flex;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.cut-progress progress { margin: 12px 0 4px; }
+.cut-progress-steps {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.cut-progress-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+}
+.cut-progress-steps li::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid var(--ring);
+}
+.cut-progress-steps li[data-state="done"] { color: var(--body); }
+.cut-progress-steps li[data-state="done"]::before { border-color: var(--sky); background: var(--sky); }
+.cut-progress-steps li[data-state="active"] { color: var(--ink); font-weight: 600; }
+.cut-progress-steps li[data-state="active"]::before {
+  border-color: var(--sky);
+  background: var(--sky);
+  animation: cut-progress-pulse 1.2s ease-in-out infinite;
+}
+@keyframes cut-progress-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .cut-progress-steps li[data-state="active"]::before { animation: none; }
+}
+.cut-progress-leave { margin: 12px 0 0; }
+.cut-splices { margin-top: var(--space-tight); }
+
 /* ---------------------------------------------------------- saved work */
 
 .allowances {
@@ -888,10 +953,11 @@ button.approved:disabled {
 #cut-transcript {
   margin-top: var(--space-inline);
   font-size: 15px;
-  line-height: 1.7;
+  line-height: 1.6;
+  text-align: left;
   overflow-wrap: anywhere;
 }
-#cut-transcript p { margin: 0 0 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+#cut-transcript p { margin: 0 0 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 #cut-transcript del { color: var(--quiet); text-decoration-color: var(--ring); }
 #cut-transcript .secondary {
   height: 30px;
@@ -1848,7 +1914,6 @@ body:is([data-page="project"], [data-page="editor"]) .shell {
 }
 .workspace-style-card:has(input:checked) { border-color: var(--sky); background: var(--panel); }
 .workspace-style-card strong { display: block; overflow-wrap: anywhere; }
-.workspace-style-card small { display: block; margin-top: 4px; color: var(--muted); }
 .workspace-setup-checks { list-style: none; margin: 8px 0; padding: 0; color: var(--ok-text); }
 .workspace-setup-checks:not(:has(li:not([hidden]))) { display: none; }
 .workspace-setup-checks li { margin-bottom: 8px; }
@@ -1933,9 +1998,30 @@ body:is([data-page="project"], [data-page="editor"]) .shell {
   display: grid;
   justify-items: center;
   align-content: center;
+  align-self: start;
+  gap: 8px;
+  padding-block: 8px;
   min-width: 0;
   background: var(--film);
   border-radius: 12px;
+}
+/* The player is film-dark in every theme, so its error words must stay light
+   in every theme too: --ink on --film is the same #0c0a09 by day, which left
+   the message and this button reading as an empty outline. */
+.workspace-main .cut-player #cut-playback-error {
+  margin: 0;
+  padding-inline: 16px;
+  text-align: center;
+  color: #f2f0eb;
+}
+.workspace-main .cut-player #cut-refresh-playback {
+  color: #f2f0eb;
+  background: rgba(242, 240, 235, 0.10);
+  border-color: rgba(242, 240, 235, 0.55);
+}
+.workspace-main .cut-player #cut-refresh-playback:hover:not(:disabled) {
+  background: rgba(242, 240, 235, 0.20);
+  border-color: #f2f0eb;
 }
 .workspace-main #cut-video {
   width: 100%;
@@ -1955,8 +2041,38 @@ body:is([data-page="project"], [data-page="editor"]) .shell {
   margin: 0;
   padding: 12px 8px;
   overflow: auto;
+  /* The transcript's scrollable overflow otherwise propagates to the document
+     scroller in Chrome, leaving thousands of px of empty scrollable space
+     below the cut layout. Layout containment clips the overflow area to this
+     box without changing its size or internal scrolling. */
+  contain: layout;
 }
 .workspace-main .cut-portrait #cut-transcript { max-height: max(180px, calc(100svh - 380px)); }
+/* Quiet inline chips inside the transcript flow: the seek timecode and the
+   pause-restore actions read as annotations, not competing buttons, and at
+   24px tall they no longer inflate the text line-height. */
+#cut-transcript .transcript-timecode,
+#cut-transcript .transcript-pause-restore {
+  height: auto;
+  min-height: 24px;
+  padding: 0 8px;
+  margin: 0 1px;
+  font-size: 12px;
+  font-weight: 500;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+#cut-transcript .transcript-timecode {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+#cut-transcript .transcript-pause { white-space: nowrap; color: var(--quiet); }
+#cut-transcript .transcript-pause-label {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
 #cut-transcript .transcript-word[aria-current="true"] { background: var(--ink); color: var(--on-ink); }
 #cut-transcript .transcript-removal {
   display: grid;
@@ -2115,6 +2231,11 @@ body:is([data-page="project"], [data-page="editor"]) .shell {
 .project-card .actions { flex-direction: row; flex-wrap: nowrap; align-items: center; padding-top: 4px; }
 .project-card .actions .button-link, .project-card .actions button { width: auto; min-height: 36px; }
 .project-card .actions .danger { margin-inline-start: auto; border-color: transparent; }
+
+#builtin-styles .cv-card p { margin: 0; }
+#builtin-styles .builtin-about { color: var(--muted); font-size: 13px; line-height: 1.45; }
+#builtin-styles .cv-card button { align-self: flex-start; margin-top: auto; }
+#builtin-status { margin-top: var(--space-panel); }
 
 #saved-styles .saved-grid { display: block; margin-top: 12px; }
 #saved-styles .cv-card {

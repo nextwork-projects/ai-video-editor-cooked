@@ -57,7 +57,7 @@ const SERVER_ID = {
   "We could not find usable speech in the video.": "Kami tidak menemukan ucapan yang dapat dipakai di video.",
   "The editorial service is unavailable. Try again later.": "Layanan editorial tidak tersedia. Coba lagi nanti.",
   "The editorial service did not return a usable cut plan.": "Layanan editorial tidak mengembalikan rencana potongan yang dapat dipakai.",
-  "The cut could not be rendered or verified. No new draft was published.": "Potongan tidak dapat dirender atau diverifikasi. Draf baru tidak diterbitkan.",
+  "The cut could not be finished. No new draft was published and your previous draft is unchanged. Try again.": "Potongan gagal selesai dibuat. Draf baru tidak diterbitkan dan draf sebelumnya tidak berubah. Coba lagi.",
   "Processing did not finish. Try again.": "Pemrosesan tidak selesai. Coba lagi.",
   "That correction did not change the cut.": "Koreksi itu tidak mengubah potongan.",
   "The selected gap has no measurable length in the source.": "Celah yang dipilih tidak punya panjang yang terukur di sumber.",
@@ -190,6 +190,8 @@ const SERVER_ID = {
   "Reload saved styles and review the version before selecting it.": "Muat ulang style tersimpan dan tinjau versi sebelum memilihnya.",
   "Review and approve the current style proposal.": "Tinjau dan setujui proposal style saat ini.",
   "Choose another name for this style.": "Pilih nama lain untuk style ini.",
+  "Sign in to add a built-in style.": "Masuk untuk menambahkan style bawaan.",
+  "Send an empty request to add a built-in style.": "Kirim permintaan kosong untuk menambahkan style bawaan.",
   "Enter up to 4,000 characters of video instructions or leave them out.": "Masukkan instruksi video maksimal 4.000 karakter atau kosongkan.",
   "Enter a name of 1-100 characters without control characters.": "Masukkan nama 1-100 karakter tanpa karakter kontrol.",
   "Enter a name of 1–100 characters without control characters.": "Masukkan nama 1–100 karakter tanpa karakter kontrol.",
@@ -600,6 +602,13 @@ const ID_TEXT = {
   "proj.cut.ask": "Minta koreksi",
   "proj.cut.help": "Kutip transkripnya, misalnya Keep “kalimat ini” atau Hapus “kalimat ini”. Hitung kutipan berulang dari awal transkrip lengkap, termasuk kata yang dihapus, lalu tambahkan “occurrence 2” atau “kemunculan 2”. Gunakan “Restore removal 2” / “Kembalikan potongan 2” atau “Restore pause 2” / “Kembalikan jeda 2” dengan nomor yang ditampilkan. Untuk mengatur tempo, coba “leave longer pauses” / “panjangkan jeda” atau “tighten pauses” / “persingkat jeda”.",
   "proj.cut.send": "Kirim permintaan koreksi",
+  "proj.cut.step.transcribing": "Mendengarkan videomu dan membuat transkrip",
+  "proj.cut.step.choosing": "Memilih pengambilan ulang, awal yang salah, dan jeda mati untuk dibuang",
+  "proj.cut.step.timeline": "Menyusun potongan di timeline",
+  "proj.cut.step.rendering": "Merender video potongan",
+  "proj.cut.step.verifying": "Mendengarkan ulang hasil render, kata per kata",
+  "proj.cut.leave": "Kamu boleh meninggalkan halaman ini — pemrosesan berlanjut dan proyek tetap tersimpan di Karya tersimpan.",
+  "proj.cut.notesHint": "Catatan koreksi aktif setelah draf pertama selesai.",
   "proj.edit.title": "Pratinjau edit",
   "proj.visual.consent": "Gunakan AI untuk memilih visual",
   "proj.visual.help": "Cuplikan transkrip dari potongan yang disetujui dikirim ke",
@@ -663,6 +672,8 @@ const ID_TEXT = {
   "ref.save": "Simpan style",
   "ref.saved.title": "Style kamu",
   "ref.saved.note": "Pilih gaya tersimpan saat menyiapkan proyek.",
+  "ref.builtin.title": "Style bawaan",
+  "ref.builtin.note": "Mulai dari style bawaan. Tambahkan satu untuk dipakai saat kamu menyiapkan proyek.",
   "skip": "Lewati ke konten",
   "brand.home": "Beranda kembar",
   "rail.collapse": "Ciutkan sidebar",
@@ -725,7 +736,6 @@ const ID_DYN = {
   "Retry initial cut": "Buat ulang potongan awal",
   "Start styling": "Mulai styling",
   "Retry styling": "Ulangi styling",
-  "Version ": "Versi ",
   "The project could not be started.": "Proyek tidak dapat dimulai.",
   "Starting…": "Memulai…",
   "New project": "Proyek baru",
@@ -767,7 +777,12 @@ const ID_DYN = {
   "Not pinned": "Belum dipin",
   "Loading approved styles…": "Memuat style yang disetujui…",
   "No approved styles available": "Tidak ada style yang disetujui",
-  "No approved styles are available on this account yet. A style must be reviewed and approved before it can be pinned.": "Belum ada style yang disetujui di akun ini. Style harus ditinjau dan disetujui sebelum dapat dipin.",
+  "No approved styles are available on this account yet. Add a built-in style from References, or review and approve a style from your references, before one can be pinned.": "Belum ada style yang disetujui di akun ini. Tambahkan style bawaan dari Referensi, atau tinjau dan setujui style dari referensimu, sebelum satu dapat dipin.",
+  "Add to my styles": "Tambahkan ke styleku",
+  "In your styles": "Sudah ada di styleku",
+  "Adding…": "Menambahkan…",
+  "The built-in style could not be added.": "Style bawaan tidak dapat ditambahkan.",
+  "Added to your styles. It is now available when you set up a project.": "Ditambahkan ke stylemu. Sekarang tersedia saat kamu menyiapkan proyek.",
   "Styles could not be loaded": "Style tidak dapat dimuat",
   "The style list could not be loaded. Reload this page to try again.": "Daftar style tidak dapat dimuat. Muat ulang halaman ini untuk mencoba lagi.",
   "Choose one footage file first.": "Pilih satu file rekaman dulu.",
@@ -1892,11 +1907,11 @@ function startSetup(projectId, project, setSetup) {
       styleChoice.replaceChildren();
       if (!styles.length) {
         styleChoice.append(el("option", { value: "", text: t("No approved styles available") }));
-        setStatus(styleStatus, t("No approved styles are available on this account yet. A style must be reviewed and approved before it can be pinned."), "muted");
+        setStatus(styleStatus, t("No approved styles are available on this account yet. Add a built-in style from References, or review and approve a style from your references, before one can be pinned."), "muted");
         return;
       }
       for (const style of styles) {
-        styleChoice.append(el("option", { value: style.id, text: style.name + " (v" + style.version + ")" }));
+        styleChoice.append(el("option", { value: style.id, text: style.name }));
       }
       if (styles.some(style => style.id === preferred)) styleChoice.value = preferred;
       styleLibrary.replaceChildren(...styles.map(style => {
@@ -1904,8 +1919,7 @@ function startSetup(projectId, project, setSetup) {
         radio.checked = style.id === styleChoice.value;
         radio.addEventListener("change", () => { if (radio.checked) styleChoice.value = style.id; });
         return el("label", { class: "workspace-style-card" }, radio,
-          el("span", {}, el("strong", { text: style.name }),
-            el("small", { text: t("Version ") + style.version })));
+          el("span", {}, el("strong", { text: style.name })));
       }));
       styleChoice.hidden = true;
       styleLibrary.hidden = false;
@@ -2272,6 +2286,14 @@ function draftComparison(endpoint, panel, stage, pauseMain) {
 function startCutReview(endpoint, confirmStage) {
   const panel = document.getElementById("cut-panel");
   const status = document.getElementById("cut-status");
+  const progressCard = document.getElementById("cut-progress");
+  const progressTitle = document.getElementById("cut-progress-title");
+  const progressState = document.getElementById("cut-progress-state");
+  const progressElapsed = document.getElementById("cut-progress-elapsed");
+  const progressSteps = [...document.querySelectorAll("#cut-progress-steps li")];
+  const splicesNote = document.getElementById("cut-splices");
+  const correctionWrap = document.getElementById("cut-correction-wrap");
+  const notesHint = document.getElementById("cut-notes-hint");
   const start = document.getElementById("cut-start");
   const review = document.getElementById("cut-review");
   const version = document.getElementById("cut-version");
@@ -2398,8 +2420,14 @@ function startCutReview(endpoint, confirmStage) {
   const flipButton = document.getElementById("cut-flip");
   let visibleRevision = null;
   let spokenWords = [], spokenWord;
+  // Playback grants live ten minutes (cuts.py PLAYBACK_SECONDS): renew the src
+  // before its grant expires, and recover once from a failed load, instead of
+  // leaving a frozen frame the play button can no longer start. lastKnownTime
+  // survives a failed load resetting currentTime to 0.
+  let playbackTimer = null, playbackRecoveryAt = 0, lastKnownTime = 0;
   video.addEventListener("timeupdate", () => {
     const time = video.currentTime;
+    lastKnownTime = time;
     const next = spokenWords.find(word => word.start <= time && time < word.end)?.button;
     if (next === spokenWord) return;
     spokenWord?.removeAttribute("aria-current");
@@ -2425,6 +2453,48 @@ function startCutReview(endpoint, confirmStage) {
     return String(Math.floor(whole / 60)).padStart(2, "0") + ":" + String(whole % 60).padStart(2, "0");
   }
 
+  const CUT_STEPS = ["transcribing", "choosing", "timeline", "rendering", "verifying"];
+  let busySince = null;
+  let progressTimer = null;
+
+  function stopProgressTimer() {
+    if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+    busySince = null;
+  }
+
+  // The worker reports its current pipeline step; until it claims the job the
+  // honest state is queued. Steps before the reported one are done.
+  function updateProgress(result) {
+    const busy = result.state === "queued" || result.state === "running";
+    if (!busy) {
+      progressCard.hidden = true;
+      stopProgressTimer();
+      return;
+    }
+    progressCard.hidden = false;
+    if (busySince === null) busySince = Date.now();
+    if (!progressTimer) {
+      progressTimer = setInterval(() => {
+        progressElapsed.textContent = timecode((Date.now() - busySince) / 1000);
+      }, 1000);
+    }
+    progressElapsed.textContent = timecode((Date.now() - busySince) / 1000);
+    progressTitle.textContent = result.review
+      ? bi("Kembar is preparing a new draft", "Kembar sedang menyiapkan draf baru")
+      : bi("Kembar is preparing your first cut", "Kembar sedang menyiapkan potongan pertamamu");
+    progressState.textContent = result.state === "queued"
+      ? bi("Waiting for a free slot on the server", "Menunggu giliran di server")
+      : bi("Working on it now", "Sedang dikerjakan sekarang");
+    const current = CUT_STEPS.indexOf(result.progress);
+    progressSteps.forEach((li, i) => {
+      const state = result.state === "running" && current >= 0
+        ? (i < current ? "done" : i === current ? "active" : "pending") : "pending";
+      li.dataset.state = state;
+      if (state === "active") li.setAttribute("aria-current", "step");
+      else li.removeAttribute("aria-current");
+    });
+  }
+
   // Announce a live-region change only when the visible text actually changes.
   function live(node, message, kind) {
     if (!node) return;
@@ -2448,6 +2518,23 @@ function startCutReview(endpoint, confirmStage) {
     for (const button of transcript.querySelectorAll("[data-cut-restore]")) button.disabled = locked;
   }
 
+  // Renew the playback grant half a minute before it expires, while the
+  // listener is still working. A grant already past that point per this
+  // clock (skew) is left to the recovery path in showPlaybackError, so a
+  // wrong client clock cannot spin refreshes.
+  function schedulePlaybackRenewal(draft) {
+    clearTimeout(playbackTimer);
+    playbackTimer = null;
+    const expires = Number((draft.playback || "").split(".")[0]);
+    if (!Number.isFinite(expires) || expires <= 0) return;
+    const delay = expires * 1000 - Date.now() - 30000;
+    if (delay <= 0) return;
+    playbackTimer = setTimeout(() => {
+      playbackTimer = null;
+      if (!submitting) refresh(null, true);
+    }, delay);
+  }
+
   function draw(draft, reloadPlayback) {
     const changed = visibleRevision !== draft.id;
     if (!changed && !reloadPlayback) return;
@@ -2460,8 +2547,19 @@ function startCutReview(endpoint, confirmStage) {
     track.addEventListener("error", () => {
       if (video.contains(track)) showPlaybackError();
     });
+    // A reload of this same draft (grant renewal or recovery) keeps the
+    // listener's place; a new draft starts at the beginning, as before.
+    const resumeAt = changed ? 0 : Math.max(video.currentTime || 0, lastKnownTime || 0);
+    const resumePlaying = !changed && !video.paused;
     video.replaceChildren(track);
     video.src = resource + "/video" + grant;
+    schedulePlaybackRenewal(draft);
+    if (resumeAt > 0 || resumePlaying) {
+      video.addEventListener("loadedmetadata", () => {
+        if (video.duration > 0 && video.currentTime < resumeAt) video.currentTime = Math.min(resumeAt, video.duration);
+        if (resumePlaying) video.play().catch(() => {});
+      }, { once: true });
+    }
     if (!changed) return;
     // Only clear text the creator actually submitted and that was applied.
     if (submittedCorrection && submittedCorrection.revision === visibleRevision
@@ -2480,7 +2578,7 @@ function startCutReview(endpoint, confirmStage) {
     bindCutRange(draft);
     const lines = document.createDocumentFragment();
     function restore(label) {
-      const button = el("button", { type: "button", class: "secondary", text: label,
+      const button = el("button", { type: "button", class: "secondary transcript-pause-restore", text: label,
         "data-cut-restore": "" });
       button.addEventListener("click", () => {
         if (!button.disabled && visibleRevision === draft.id && !submitting) {
@@ -2494,6 +2592,7 @@ function startCutReview(endpoint, confirmStage) {
     let removal = null;
     let removalWords = null;
     let wordOrdinal = 0;
+    let inLine = 0;
     spokenWords = [];
     for (const [i, token] of draft.tokens.entries()) {
       if (token.kind === "removed") {
@@ -2517,15 +2616,16 @@ function startCutReview(endpoint, confirmStage) {
       }
       else if (token.kind === "pause") {
         removalWords = null;
-        line.append(el("span", { text: bi("[Pause " + token.pause + " · trimmed: " + token.seconds + " s] ",
-          "[Jeda " + token.pause + " · dipangkas: " + token.seconds + " dtk] ") }),
-          restore(t("Restore pause ") + token.pause), " ");
+        line.append(el("span", { class: "transcript-pause" },
+          el("span", { class: "transcript-pause-label", text: bi("[Pause " + token.pause + " · trimmed: " + token.seconds + " s]",
+            "[Jeda " + token.pause + " · dipangkas: " + token.seconds + " dtk]") }),
+          " ", restore(t("Restore pause ") + token.pause)), " ");
       }
       else {
         removalWords = null;
         if (!hasTime) {
           const at = timecode(token.time);
-          const seek = el("button", { type: "button", class: "secondary", text: at,
+          const seek = el("button", { type: "button", class: "secondary transcript-timecode", text: at,
             "aria-label": bi("Seek draft to " + at, "Loncat ke " + at + " di draf") });
           seek.addEventListener("click", () => { video.currentTime = token.time; });
           line.append(seek, " ");
@@ -2538,16 +2638,36 @@ function startCutReview(endpoint, confirmStage) {
         });
         line.append(word, " ");
       }
-      if (i % 32 === 31) {
+      // Paragraphs follow sentence boundaries (with a length cap) so a break
+      // never lands mid-sentence the way a fixed token count did.
+      inLine += 1;
+      const endsSentence = token.kind !== "pause" && /[.!?…]$/.test(token.text || "");
+      if ((inLine >= 24 && endsSentence) || inLine >= 64) {
         lines.append(line);
         line = el("p");
         hasTime = false;
         removal = null;
         removalWords = null;
+        inLine = 0;
       }
     }
     if (line.hasChildNodes()) lines.append(line);
     transcript.replaceChildren(lines);
+    const splices = draft.splices_in_speech || [];
+    if (splicesNote && splices.length) {
+      const times = splices.slice(0, 3).map((t) => timecode(t)).join(", ");
+      splicesNote.textContent = bi(
+        splices.length + (splices.length === 1 ? " join landed inside speech at " : " joins landed inside speech at ")
+          + times + (splices.length > 3 ? "…" : "")
+          + ". Listen around there — it can sound like a click.",
+        splices.length + (splices.length === 1 ? " sambungan mengenai ucapan di " : " sambungan mengenai ucapan di ")
+          + times + (splices.length > 3 ? "…" : "")
+          + ". Dengarkan di titik itu — bisa terdengar seperti klik.");
+      splicesNote.hidden = false;
+    } else if (splicesNote) {
+      splicesNote.hidden = true;
+      splicesNote.textContent = "";
+    }
     review.hidden = false;
   }
 
@@ -2560,6 +2680,7 @@ function startCutReview(endpoint, confirmStage) {
       const result = await api(endpoint);
       if (request !== generation) return;
       const busy = result.state === "queued" || result.state === "running";
+      updateProgress(result);
       document.getElementById("project-stage").textContent = stageLabel(result.stage);
       start.hidden = !result.can_start || busy;
       start.disabled = false;
@@ -2577,6 +2698,8 @@ function startCutReview(endpoint, confirmStage) {
       continueToEdit.hidden = !approved || !!result.edit_in_progress;
       approve.hidden = approved;
       lockCorrections(busy || !result.can_correct);
+      if (correctionWrap) correctionWrap.hidden = !result.review;
+      if (notesHint) notesHint.hidden = !!result.review;
       approve.disabled = busy || result.edit_in_progress || !reviewable || approved;
       approve.classList.toggle("approved", approved);
       approve.textContent = approved ? t("Approved") : t("Approve cut");
@@ -2594,9 +2717,10 @@ function startCutReview(endpoint, confirmStage) {
       lastFailure = null;
       if (requestError) live(status, requestError, "error");
       else if (busy) {
-        live(status, notice || (result.review
-          ? t("Correction queued or processing. The previous preview is still available.")
-          : t("Preparing your draft. You can leave and return to this project.")), "muted");
+        // The progress card carries the state; keep the slim status line
+        // only for submit notices that are not part of it.
+        if (notice) live(status, notice, "muted");
+        else { status.hidden = true; status.textContent = ""; }
       } else if (result.state === "no_change") {
         live(status, t("The request did not change the cut. Your current draft is unchanged."), "muted");
       } else if (result.error) {
@@ -2618,11 +2742,15 @@ function startCutReview(endpoint, confirmStage) {
     } catch (error) {
       if (request !== generation) return;
       if (error.status === 401) { toSignIn(); return; }
+      progressCard.hidden = true;
+      stopProgressTimer();
       start.disabled = true;
       approve.disabled = true;
       lockCorrections(true);
       if (error.status === 404) {
         review.hidden = true;
+        clearTimeout(playbackTimer);
+        playbackTimer = null;
         video.removeAttribute("src");
         video.replaceChildren();
         video.load();
@@ -2630,6 +2758,8 @@ function startCutReview(endpoint, confirmStage) {
         replacement.hidden = true;
         start.hidden = true;
         approvalStatus.textContent = "";
+        if (correctionWrap) correctionWrap.hidden = true;
+        if (notesHint) notesHint.hidden = false;
         live(status, t("This cut is not available."), "error");
         return;
       }
@@ -2670,8 +2800,19 @@ function startCutReview(endpoint, confirmStage) {
   function showPlaybackError() {
     playbackError.hidden = false;
     refreshPlayback.hidden = false;
+    // An expired or invalidated grant is the usual cause, and it is fixable
+    // without asking the listener to hunt for a button: fetch a fresh one
+    // and reload this draft at the same place. Throttled so a load that
+    // keeps failing retries at most occasionally, and reset by loadeddata
+    // once playback works again.
+    const now = Date.now();
+    if (!submitting && now - playbackRecoveryAt > 5000) {
+      playbackRecoveryAt = now;
+      refresh(null, true);
+    }
   }
   video.addEventListener("error", () => { if (video.error && video.hasAttribute("src")) showPlaybackError(); });
+  video.addEventListener("loadeddata", () => { playbackRecoveryAt = 0; });
   refreshPlayback.addEventListener("click", () => { if (!submitting) refresh(null, true); });
   start.addEventListener("click", () => submit("start", {}));
   approve.addEventListener("click", () => {
@@ -2705,6 +2846,8 @@ function startCutReview(endpoint, confirmStage) {
     if (event.detail.pending) {
       ++generation;
       clearTimeout(timer);
+      progressCard.hidden = true;
+      stopProgressTimer();
       start.disabled = true;
       approve.disabled = true;
       lockCorrections(true);
@@ -4675,23 +4818,69 @@ function startReferences(onSaved) {
 
   async function loadSavedStyles() {
     if (!savedSection || !savedGrid) return;
+    const builtinSection = document.getElementById("builtin-styles");
+    const builtinGrid = document.getElementById("builtin-styles-grid");
+    const builtinStatus = document.getElementById("builtin-status");
     try {
       const catalog = await api("/api/styles");
       const styles = (catalog && catalog.styles) || [];
       savedGrid.replaceChildren();
-      if (!styles.length) { savedSection.hidden = true; return; }
-      for (const style of styles) {
-        const version = String(style.version || "");
-        const shortVersion = version.slice(0, 8);
-        savedGrid.append(el("div", { class: "cv-card" },
-          el("div", {},
-            el("b", { text: style.name || t("Untitled style") }),
-            el("p", { class: "cv-meta", title: version, text: t("Version ") + shortVersion }))));
+      if (!styles.length) { savedSection.hidden = true; }
+      else {
+        for (const style of styles) {
+          savedGrid.append(el("div", { class: "cv-card" },
+            el("div", {},
+              el("b", { text: style.name || t("Untitled style") }))));
+        }
+        savedSection.hidden = false;
       }
-      savedSection.hidden = false;
+      if (builtinSection && builtinGrid) {
+        const builtins = (catalog && catalog.builtin_styles) || [];
+        builtinGrid.replaceChildren();
+        if (!builtins.length) { builtinSection.hidden = true; }
+        else {
+          for (const builtin of builtins) {
+            const added = !!builtin.added;
+            const button = el("button", { type: "button", class: "secondary",
+              text: added ? t("In your styles") : t("Add to my styles") });
+            if (added) button.disabled = true;
+            button.addEventListener("click", async () => {
+              button.disabled = true;
+              button.textContent = t("Adding…");
+              if (builtinStatus) clearStatus(builtinStatus);
+              try {
+                const result = await api("/api/styles/builtins/" + encodeURIComponent(builtin.handle),
+                  { method: "POST", body: {} });
+                if (builtinStatus) setStatus(builtinStatus,
+                  t("Added to your styles. It is now available when you set up a project."), "ok");
+                await loadSavedStyles();
+                onSaved?.((result && result.style) || { name: builtin.name });
+              } catch (error) {
+                if (error.status === 401) { toSignIn(); return; }
+                button.disabled = false;
+                button.textContent = t("Add to my styles");
+                const message = (error.payload && error.payload.message)
+                  || t("The built-in style could not be added.");
+                const guidance = error.payload && error.payload.guidance ? " " + error.payload.guidance : "";
+                if (builtinStatus) setStatus(builtinStatus, message + guidance, "error");
+              }
+            });
+            const meta = [builtin.aspect, builtin.format].filter(Boolean).join(" · ");
+            const about = currentLang === "id" && builtin.about_id ? builtin.about_id : builtin.about;
+            const head = [el("b", { text: builtin.name || t("Untitled style") })];
+            if (meta) head.push(el("p", { class: "cv-meta", text: meta }));
+            const card = [el("div", {}, ...head)];
+            if (about) card.push(el("p", { class: "builtin-about", text: about }));
+            card.push(button);
+            builtinGrid.append(el("div", { class: "cv-card" }, ...card));
+          }
+          builtinSection.hidden = false;
+        }
+      }
     } catch (error) {
       if (error.status === 401) { toSignIn(); return; }
       savedSection.hidden = true;
+      if (builtinSection) builtinSection.hidden = true;
     }
   }
 
