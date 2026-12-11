@@ -87,6 +87,7 @@ MESSAGES = {
     "style_unavailable": "The saved style catalog is unavailable. Reload saved styles and select the named style again.",
     "playback_expired": "This playback link expired. Refresh the preview to continue.",
     "overlay_bounds": "Choose a width and vertical position within the overlay guides.",
+    "editor_option_invalid": "Choose valid settings and a position inside the video.",
     "overlay_time": "Keep the overlay within the video and give it at least 1.2 seconds.",
     "overlay_overlap": "Choose a time that does not overlap another editable overlay.",
     "stills_rejected": "The stills were rejected. Start styling again to review new stills.",
@@ -295,7 +296,11 @@ def guidance_for_operations(guidance, operations):
     out = copy.deepcopy(guidance or {})
     for operation in operations or []:
         if operation.get("target") == "captions":
-            out = guidance_with_operation(out, operation["action"])
+            if operation["action"] == "editor_captions":
+                from .editor_options import caption_guidance
+                out["captions"] = caption_guidance(out, operation["guidance"])
+            else:
+                out = guidance_with_operation(out, operation["action"])
     return out
 
 
@@ -915,20 +920,81 @@ class Edits:
 
     def timeline(self, principal, project_id, revision):
         from .editor_timeline import MIN_OVERLAY_SECONDS
+        from .editor_options import SOUND_CUES, caption_looks
         scope = self._scope(principal, project_id)
         if not isinstance(revision, str) or not ID.fullmatch(revision):
             raise EditError("not_found")
-        timeline = self.store.editor_timeline(scope, revision)
+        timeline = self._editor_timeline(scope, revision)
         if timeline:
-            timeline = {**timeline, "duration": round(timeline["duration"], 3),
-                        "minimum_overlay_seconds": MIN_OVERLAY_SECONDS}
+            timeline = {**timeline, "duration": timeline["duration"] if timeline.get("scene") else round(timeline["duration"], 3),
+                        "minimum_overlay_seconds": MIN_OVERLAY_SECONDS,
+                        "caption_looks": caption_looks(), "sound_cues": SOUND_CUES}
         return {"timeline": timeline}
+
+    def _editor_timeline(self, scope, revision):
+        from .editor_preview import composition
+        from .editor_scene import clips_from_cut
+        from .editor_timeline import timeline_from_plan
+
+        timeline = self.store.editor_timeline(scope, revision, source_spans=True)
+        spans = timeline.pop("source_spans") if timeline else []
+        if timeline and "footage" not in timeline:
+            # Existing revisions carry the exact plan in their approved archive.
+            try:
+                plan = composition(self, scope, revision)["plan"]
+            except EditError:
+                plan = None
+            if plan:
+                derived = timeline_from_plan(plan)
+                if (footage := derived.get("footage")) and "clips" not in footage:
+                    footage["clips"] = clips_from_cut(spans, footage["fps"], footage["source_duration"])
+                timeline = {**derived, "segments": timeline.get("segments", [])}
+        return timeline
 
     def overlay(self, principal, project_id, revision, index, width, top, *, timing=None):
         item = {"index": index, "width": width, "top": top}
         if timing is not None:
             item.update(start=timing[0], end=timing[1])
         return self.overlays(principal, project_id, revision, [item], single=True)
+
+    def editor_options(self, principal, project_id, revision, action, values):
+        from types import SimpleNamespace
+        from .editor_options import EDITOR_MODEL, operation
+        scope = self._scope(principal, project_id)
+        if not self.admission.evaluate(principal).allowed:
+            raise EditError("edit_not_allowed")
+        if not isinstance(revision, str) or not ID.fullmatch(revision):
+            raise EditError("stale_revision")
+        context = self.store.revise_context(scope, revision)
+        change = operation(action, values, context["detail"], context["guidance"])
+        from .editor_scene import ACTION as CLIP_ACTION, validate_clip
+        if action == CLIP_ACTION:
+            from .editor_preview import composition
+            timeline = self._editor_timeline(scope, revision)
+            if not timeline or not (footage := timeline.get("footage")) or not composition(self, scope, revision)["plan"]:
+                raise EditError("unsupported_revision")
+            validate_clip(values, footage["clips"], footage["fps"], footage["source_duration"])
+        if action in ("editor_sound", "editor_text"):
+            timeline = self._editor_timeline(scope, revision)
+            if not timeline or values["time"] >= timeline["duration"] or (
+                    action == "editor_text" and values["time"] + 0.5 > timeline["duration"] + 0.001):
+                raise EditError("editor_option_invalid")
+            if action == "editor_sound" and any(
+                    cue["label"] == values["cue"] and abs(cue["start"] - values["time"]) < 0.001
+                    for cue in timeline["lanes"].get("audio", [])):
+                raise EditError("no_change")
+        request = {
+            "editor_captions": "Set captions for this video",
+            "editor_sound": "Add a sound for this video",
+            "editor_text": "Add text for this video",
+            CLIP_ACTION: "Edit footage on the timeline",
+            "music_on": "Turn on music for this video",
+            "music_off": "Turn off music for this video",
+            "sfx_off": "Clear sound effects for this video",
+            "sfx_on": "Turn on sound effects for this video",
+        }[action]
+        decision = SimpleNamespace(digest=canonical({"action": action, "values": values}))
+        return self.store.revise(scope, revision, request, decision, change, EDITOR_MODEL, canonical(EDITOR_MODEL))
 
     def overlays(self, principal, project_id, revision, items, *, single=False):
         from types import SimpleNamespace
@@ -940,17 +1006,18 @@ class Edits:
             raise EditError("stale_revision")
         fields = {"index", "width", "top"}
         if (not isinstance(items, list) or not 1 <= len(items) <= 50 or
-                any(type(item) is not dict or set(item) not in (fields, fields | {"start", "end"}) or
+                any(type(item) is not dict or set(item) - {"center"} not in (fields, fields | {"start", "end"}) or
+                    ("center" in item and not _number(item["center"], 0, 100)) or
                     type(item["index"]) is not int for item in items) or
                 len({item["index"] for item in items}) != len(items)):
             raise EditError("overlay_bounds")
         context = self.store.revise_context(scope, revision)
-        timeline = self.store.editor_timeline(scope, revision)
+        timeline = self._editor_timeline(scope, revision)
         entries = {card["index"]: card for card in timeline["lanes"]["cards"] if card["box"]} if timeline else {}
         changes = []
         for item in sorted(items, key=lambda item: item["index"]):
             card = entries.get(item["index"], {})
-            change = overlay_change(card, item["width"], item["top"])
+            change = overlay_change(card, item["width"], item["top"], item.get("center"))
             if change is None:
                 raise EditError("overlay_bounds")
             same_box = all(abs(a - b) < 0.002 for a, b in zip(card["box"], change["box"]))

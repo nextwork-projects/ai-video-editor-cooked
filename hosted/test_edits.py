@@ -685,7 +685,7 @@ class EditsTests(unittest.TestCase):
             connection.execute("UPDATE edit_revisions SET editor_timeline=? WHERE id=?",
                                (json.dumps(timeline_from_plan(plan)), preview))
         first = {"index": 0, "width": 60, "top": 16, "start": 2, "end": 4}
-        second = {"index": 1, "width": 50, "top": 18, "start": 0, "end": 2}
+        second = {"index": 1, "width": 50, "top": 18, "center": 40, "start": 0, "end": 2}
         with self.assertRaises(EditError) as error:
             self.edits.overlays(self.owner, self.project.id, preview, [first])
         self.assertEqual(error.exception.code, "overlay_overlap")
@@ -698,6 +698,63 @@ class EditsTests(unittest.TestCase):
         apply_operation(plan, json.loads(job["operation"]), self.directory, [])
         self.assertEqual([(card["start"], card["end"], card["box"][1]) for card in plan["cards"]],
                          [(2, 4, 16), (0, 2, 18)])
+        self.assertEqual(plan["cards"][1]["box"][0], 15)
+
+    def test_footage_actions_validate_and_replay_against_the_visible_revision(self):
+        from .editor_timeline import timeline_from_plan
+
+        cut, manifest = self.seed_cut()
+        self.register_style()
+        preview = self.publish_preview(cut)
+        plan = {"durationInFrames": 300, "fps": 30, "captions": {"chunks": []}, "cards": []}
+        with self.parts.database.transaction() as connection:
+            connection.execute("UPDATE cut_revisions SET manifest=? WHERE id=?",
+                               (json.dumps({**manifest, "timeline": [[0, 4], [10, 16]]}), cut))
+            connection.execute("UPDATE edit_revisions SET editor_timeline=? WHERE id=?",
+                               (json.dumps(timeline_from_plan(plan)), preview))
+        self.assertEqual(self.edits.timeline(self.owner, self.project.id, preview)["timeline"]["footage"]["clips"],
+                         [{"start": 0, "end": 4, "in": 0}, {"start": 4, "end": 10, "in": 4}])
+        with patch("hosted.editor_preview.composition", return_value={"plan": plan}):
+            for invalid in ({"op": "split", "index": 0, "time": 4},
+                            {"op": "trim", "index": 1, "edge": "start", "by": -1},
+                            {"op": "remove", "index": 9}):
+                with self.assertRaises(EditError) as caught:
+                    self.edits.editor_options(self.owner, self.project.id, preview, "editor_clip", invalid)
+                self.assertEqual(caught.exception.code, "editor_option_invalid")
+            self.assertIsNone(self.store.claim())
+            values = {"op": "split", "index": 1, "time": 5}
+            args = (self.owner, self.project.id, preview, "editor_clip", values)
+            job_id, replay = self.edits.editor_options(*args)
+            self.assertFalse(replay)
+            self.assertEqual(self.edits.editor_options(*args), (job_id, True))
+            self.assertEqual(json.loads(self.store.claim()["operation"])["guidance"], values)
+
+    @unittest.skipUnless(HAS_FFMPEG, "FFmpeg runtime required")
+    def test_scene_edits_project_the_same_footage_and_layer_times_for_playback(self):
+        from .editor_scene import build_scene
+        from .editor_timeline import timeline_from_plan
+
+        directory = self.directory
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "testsrc2=s=180x320:r=30:d=2", str(directory / "cut.mp4")], check=True)
+        plan = {"video": "cut.mp4", "width": 180, "height": 320, "fps": 30, "durationInFrames": 60,
+                "cards": [], "captions": {"chunks": [
+                    {"start": .6, "end": .9, "words": [{"text": "removed", "start": .65, "end": .87}]},
+                    {"start": 1.1, "end": 1.4, "words": [{"text": "kept", "start": 1.15, "end": 1.37}]},
+                ]}}
+        ops = [{"action": "editor_clip", "guidance": {"op": "split", "index": 0, "time": .5}},
+               {"action": "editor_clip", "guidance": {"op": "remove", "index": 1}},
+               {"action": "editor_text", "guidance": {"text": "Manual edit", "look": "outline",
+                                                    "time": .6, "duration": .5, "size_pct": 7, "y_pct": 40}},
+               {"action": "editor_clip", "guidance": {"op": "trim", "index": 1, "edge": "end", "by": -.2}}]
+        plan["hostedScene"] = build_scene(directory, plan, {"timeline": [[0, 1], [2, 3]]}, ops)
+        timeline = timeline_from_plan(plan)
+        self.assertEqual(timeline["footage"]["clips"],
+                         [{"start": 0, "end": .5, "in": 0}, {"start": .5, "end": 1.3, "in": 1}])
+        self.assertEqual(timeline["duration"], 1.3)
+        self.assertEqual(timeline["lanes"]["text"], [{"start": .6, "end": 1.1, "label": "Manual edit"}])
+        self.assertEqual([caption["label"] for caption in timeline["lanes"]["captions"]], ["kept"])
+        self.assertAlmostEqual(timeline["lanes"]["captions"][0]["start"], .6)
 
     def test_supported_revision_replays_fences_and_publishes_a_parent_link(self):
         revision, _ = self.seed_cut()

@@ -36,9 +36,23 @@ if (first.length !== 32 || !(await evaluate(`${id("edit-stage-header")}.textCont
 }
 const mode = name => `document.querySelector('[data-workspace-mode="${name}"]')`;
 const tool = name => `document.querySelector('[data-workspace-tool="${name}"]')`;
+const properties = 'document.querySelector(\'[data-workspace-asset="properties"]\')';
 const path = await evaluate("location.pathname");
+await evaluate(`${mode("setup")}.click()`);
+await waitFor(`!${id("workspace-setup")}.hidden && !${id("workspace-source-ready")}.hidden
+  && !${id("workspace-style-ready")}.hidden && ${mode("setup")}.classList.contains("is-complete")`);
+await waitFor(`${properties}.getClientRects().length > 0 && !${properties}.disabled`);
+await evaluate(`${properties}.click()`);
+await waitFor(`document.querySelector("#workspace").dataset.mode === "edit"
+  && ${properties}.getAttribute("aria-expanded") === "true"
+  && !${id("workspace-properties")}.hidden
+  && ${id("workspace-assets")}.getBoundingClientRect().right <= document.querySelector(".workspace-main").getBoundingClientRect().left
+  && !${id("notes-panel")}.closest("[data-context]").hidden`);
+await evaluate(`${id("workspace-assets-close")}.click()`);
+await waitFor(`${id("workspace-assets")}.hidden && document.activeElement === ${properties}`);
 await evaluate(`${mode("cut")}.click()`);
 await waitFor(`!document.querySelector("#workspace-cut").hidden && ${video}.readyState >= 2`);
+await waitFor(`${properties}.getClientRects().length > 0`);
 await evaluate(`${tool("notes")}.click(); ${video}.currentTime = 0.5;`);
 await waitFor(`!${id("note-pin-cut")}.disabled && ${video}.currentTime === 0.5`);
 await evaluate(`${id("note-pin-cut")}.click();
@@ -52,6 +66,11 @@ if ((await evaluate("location.pathname")) !== path) throw Error("Switching stage
 await send("Page.navigate", {url: `${origin}${path}/editor`});
 await waitFor(`document.body.dataset.page === "editor" && ${editVideo}?.readyState >= 2
   && ${id("edit-timeline")}.querySelectorAll(".timeline-segment").length > 0`);
+await evaluate('document.querySelector(\'[data-workspace-asset="media"]\').click()');
+await waitFor(`!${id("workspace-assets")}.hidden && ${id("workspace-assets-body")}.querySelectorAll("button").length > 1`);
+await evaluate(`${id("workspace-assets-body")}.querySelectorAll("button")[1].click()`);
+await waitFor(`${editVideo}.currentTime > 0`);
+await evaluate(`${id("workspace-assets-close")}.click()`);
 if (!(await evaluate(`(() => {
   const canvas = document.querySelector(".studio-stage").getBoundingClientRect();
   const timeline = ${id("edit-timeline")}.getBoundingClientRect();
@@ -109,8 +128,11 @@ await waitFor(`${editResult}.textContent !== ${JSON.stringify(first)} && !${edit
 const second = await evaluate(`${editResult}.textContent`);
 await waitFor(`${id("edit-timeline")}.querySelectorAll(".timeline-segment").length > 0`);
 await evaluate(`${tool("drafts")}.click()`);
-await waitFor(`${id("edit-history")}.querySelectorAll("video[src]").length === 2`);
-await evaluate(`${tool("drafts")}.click()`);
+await waitFor(`${id("edit-compare-stage")}.querySelectorAll("video[src]").length === 2`);
+await evaluate(`${id("edit-history")}.querySelector('[aria-controls="edit-compare-stage"]').click()`);
+await waitFor(`!${id("edit-compare-stage")}.hidden && ${id("edit-compare-stage")}.querySelectorAll("video[src]").length === 2`);
+await evaluate(`${tool("notes")}.click()`);
+await waitFor(`${id("edit-compare-stage")}.hidden`);
 // A second same-page publication races the visible unapproved revision: clicking cannot approve the child.
 await evaluate(`api(${JSON.stringify(editEndpoint + "/revise")}, {method: "POST",
   body: {revision: ${JSON.stringify(second)}, text: "bigger captions", consent: true}})`);
@@ -205,11 +227,11 @@ if (!(await evaluate(`${editNote}.value === ${JSON.stringify(unsent)}`))) throw 
 await evaluate(`${approve}.click()`);
 await waitFor(`!${id("edit-start")}.hidden && !${id("edit-start")}.disabled`);
 await evaluate(`${id("cut-continue")}.click()`);
-await waitFor(`!document.querySelector("#workspace-edit").hidden`);
+await waitFor(`!${id("workspace-styling")}.hidden && ${id("workspace-edit")}.hidden`);
 const beforeRegeneration = await evaluate(`${editResult}.textContent`);
 await evaluate(`${id("edit-start")}.click()`);
 await waitFor(`${editResult}.textContent !== ${JSON.stringify(beforeRegeneration)} && !${editApprove}.disabled
-  && ${editVideo}.readyState >= 2`);
+  && ${editVideo}.readyState >= 2 && !${id("workspace-edit")}.hidden`);
 await evaluate(`${editApprove}.click()`);
 await waitFor(`${editApproval}.textContent === "This draft is approved."`);
 

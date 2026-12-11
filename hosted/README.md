@@ -19,7 +19,9 @@ Build the browser player from the installed Cooked renderer before starting the 
 python3 -c 'import sys; sys.path.insert(0, "plugins/ai-editor/skills/style-edit/scripts"); import preview; preview.build_bundle()'
 ```
 
-Open a saved project at `/work/<project>` to resume in Setup, Cut, or Edit. Existing `/work/<project>/editor` links open the same workspace. Use the side panel to inspect overlay properties, seek to a timestamped note, compare drafts, or export the approved edit. Notes are stored in the browser.
+Open a saved project at `/work/<project>` to resume in Setup, Cut review, Styling, or Edit preview. Existing `/work/<project>/editor` links open the same workspace. Setup can open reference analysis in the side panel and select the saved style when it returns. The edit rail opens Media, Text, Captions, Properties, and Sounds. Notes and Drafts share the feedback panel. Draft comparison plays in the centre of the workspace. Notes are stored in the browser.
+
+The workspace layout follows NextWork's MIT-licensed [Cooked review window](https://github.com/nextwork-projects/ai-video-editor-cooked/blob/9ac7daf/plugins/ai-editor/lib/ai_editor/review.html) and [style picker](https://github.com/nextwork-projects/ai-video-editor-cooked/blob/9ac7daf/plugins/ai-editor/lib/ai_editor/home.html).
 
 The editor uses the revision's archived render plan and authenticated media for live playback. Overlay moves, size and timing changes stay in the current browser session until **Render changes** queues a revision. The resulting revision goes through stills review, edit approval and master render. Older drafts without a plan archive, or installations without the browser bundle, play the rendered MP4.
 

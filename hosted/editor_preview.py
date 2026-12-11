@@ -53,7 +53,7 @@ def composition(edits, scope, revision, name=None):
                 return {"plan": json.loads(raw)}
             member = PurePosixPath(name)
             kind = MEDIA_TYPES.get(member.suffix.lower())
-            if (len(member.parts) < 2 or member.parts[0] not in ("images", ".sfx") or
+            if (len(member.parts) < 2 or member.parts[0] not in ("images", ".sfx", "media") or
                     ".." in member.parts or name != member.as_posix() or not kind):
                 raise EditError("not_found")
             info = source.getinfo(name)

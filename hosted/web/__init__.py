@@ -65,9 +65,11 @@ def render(page, *, signed_in):
         raise KeyError(f"unknown page {page!r}")
     workspace = page in ("project", "editor")
     content = (PAGES / ("project.html" if workspace else f"{page}.html")).read_text(encoding="utf-8")
-    if workspace:
-        for name in ("edit-stills", "studio", "studio-approval", "studio-inspector"):
-            content = content.replace("{{" + name + "}}", (PARTIALS / f"{name}.html").read_text(encoding="utf-8"))
+    partials = ("edit-stills", "studio", "studio-approval", "studio-inspector", "reference-analysis") if workspace else ()
+    if page == "references":
+        partials = ("reference-analysis",)
+    for name in partials:
+        content = content.replace("{{" + name + "}}", (PARTIALS / f"{name}.html").read_text(encoding="utf-8"))
     layout = LAYOUT.read_text(encoding="utf-8")
     for name in ("shell-sidebar", "shell-footer"):
         layout = layout.replace("{{" + name + "}}", "" if workspace else

@@ -1,31 +1,107 @@
-<header class="workspace-header">
+<div class="workspace-shell" id="workspace-shell">
+<nav class="workspace-rail" aria-label="Kembar">
   <a class="workspace-brand" href="/work" aria-label="kembar home" data-i18n-label="brand.home">
-    <img src="/brand/mark.svg" alt="" width="28" height="28">
+    <img src="/brand/mark.svg" alt="" width="32" height="32">
   </a>
-  <a class="workspace-back" href="/work" data-i18n="nav.work">Saved work</a>
-  <h1 id="project-title" data-i18n="proj.title">Project</h1>
-  <button type="button" id="theme-toggle" class="workspace-theme" data-i18n="workspace.theme">Theme</button>
-  <nav class="workspace-modes" aria-label="Editing stage" data-i18n-label="workspace.stage">
-    <button type="button" data-workspace-mode="setup" aria-controls="workspace-setup" aria-pressed="false" data-i18n="workspace.setup">Setup</button>
-    <button type="button" data-workspace-mode="cut" aria-controls="workspace-cut" aria-pressed="false" data-i18n="workspace.cut">Cut</button>
-    <button type="button" data-workspace-mode="edit" aria-controls="workspace-edit" aria-pressed="false" data-i18n="workspace.edit">Edit</button>
-  </nav>
+  <button type="button" id="new-project" class="workspace-rail-new">
+    <span data-workspace-icon="new" aria-hidden="true"></span><span data-i18n="workspace.new">New</span>
+  </button>
+  <a href="/work">
+    <span data-workspace-icon="videos" aria-hidden="true"></span><span data-i18n="nav.work">Saved work</span>
+  </a>
+  <a href="/references">
+    <span data-workspace-icon="styles" aria-hidden="true"></span><span data-i18n="ref.saved.title">Your styles</span>
+  </a>
   <div class="workspace-tools" id="workspace-tools" hidden role="group" aria-label="Project tools" data-i18n-label="workspace.tools">
-    <button type="button" data-workspace-tool="properties" aria-controls="workspace-context" aria-expanded="false" data-i18n="proj.studio.properties">Properties</button>
-    <button type="button" data-workspace-tool="notes" aria-controls="workspace-context" aria-expanded="false" data-i18n="workspace.notes">Notes</button>
-    <button type="button" data-workspace-tool="drafts" aria-controls="workspace-context" aria-expanded="false" data-i18n="workspace.drafts">Drafts</button>
-    <button type="button" data-workspace-tool="details" aria-controls="workspace-context" aria-expanded="false" data-i18n="workspace.details">Details</button>
+    <button type="button" data-transcript-toggle aria-expanded="true" aria-controls="workspace-transcript">
+      <span data-workspace-icon="transcript" aria-hidden="true"></span><span data-i18n="workspace.transcript">Transcript</span>
+    </button>
+    <button type="button" data-workspace-asset="media" aria-expanded="false" aria-controls="workspace-assets">
+      <span data-workspace-icon="media" aria-hidden="true"></span><span data-i18n="workspace.media">Media</span>
+    </button>
+    <button type="button" data-workspace-asset="text" aria-expanded="false" aria-controls="workspace-assets">
+      <span data-workspace-icon="text" aria-hidden="true"></span><span data-i18n="workspace.text">Text</span>
+    </button>
+    <button type="button" data-workspace-asset="captions" aria-expanded="false" aria-controls="workspace-assets">
+      <span data-workspace-icon="captions" aria-hidden="true"></span><span data-i18n="workspace.captions">Captions</span>
+    </button>
+    <button type="button" data-workspace-asset="properties" aria-controls="workspace-assets" aria-expanded="false" disabled>
+      <span data-workspace-icon="properties" aria-hidden="true"></span><span data-i18n="proj.studio.properties">Properties</span>
+    </button>
+    <button type="button" data-workspace-asset="audio" aria-expanded="false" aria-controls="workspace-assets">
+      <span data-workspace-icon="audio" aria-hidden="true"></span><span data-i18n="workspace.audio">Sounds</span>
+    </button>
   </div>
-  <button type="button" class="workspace-export secondary" data-workspace-tool="export" aria-controls="workspace-context" aria-expanded="false" disabled data-i18n="workspace.export">Export</button>
+  <button type="button" id="theme-toggle" class="workspace-theme">
+    <span data-workspace-icon="theme" aria-hidden="true"></span><span data-i18n="workspace.theme">Theme</span>
+  </button>
+</nav>
+
+<div class="workspace-app">
+<header class="workspace-header">
+  <div class="workspace-identity">
+    <a class="workspace-back" href="/work"><span aria-hidden="true">‹</span> <span data-i18n="nav.work">Saved work</span></a>
+    <span aria-hidden="true">/</span>
+    <h1 id="project-title" data-i18n="proj.title">Project</h1>
+  </div>
+  <nav class="workspace-modes" aria-label="Editing stage" data-i18n-label="workspace.stage">
+    <button type="button" data-workspace-mode="setup" aria-controls="workspace-setup" aria-pressed="false" disabled>
+      <span class="stage-number" aria-hidden="true">1</span><span data-i18n="workspace.setup">Setup</span>
+    </button>
+    <button type="button" data-workspace-mode="cut" aria-controls="workspace-cut" aria-pressed="false" disabled>
+      <span class="stage-number" aria-hidden="true">2</span><span data-i18n="workspace.cut">Cut review</span>
+    </button>
+    <button type="button" data-workspace-mode="styling" aria-controls="workspace-styling" aria-pressed="false" disabled>
+      <span class="stage-number" aria-hidden="true">3</span><span data-i18n="workspace.styling">Styling</span>
+    </button>
+    <button type="button" data-workspace-mode="edit" aria-controls="workspace-edit" aria-pressed="false" disabled>
+      <span class="stage-number" aria-hidden="true">4</span><span data-i18n="workspace.edit">Edit preview</span>
+    </button>
+  </nav>
+  <div class="workspace-actions">
+    <button type="button" data-workspace-tool="details" class="workspace-icon-button secondary" aria-controls="workspace-context"
+            aria-expanded="false" aria-label="Project details" title="Project details" data-i18n-label="workspace.details" data-i18n-title="workspace.details">
+      <span data-workspace-icon="more" aria-hidden="true"></span>
+    </button>
+    <div data-workspace-action="cut" hidden>
+      <button id="cut-approve" type="button" data-i18n="proj.cut.approve" disabled>Approve cut</button>
+      <button id="cut-continue" type="button" hidden data-i18n="workspace.continue">Continue to styling</button>
+    </div>
+    <div data-workspace-action="edit" hidden>{{studio-approval}}</div>
+    <button type="button" class="workspace-export secondary" data-workspace-tool="export" aria-controls="workspace-context" aria-expanded="false" hidden disabled>
+      <span data-workspace-icon="export" aria-hidden="true"></span><span data-i18n="workspace.export">Export</span>
+    </button>
+    <button type="button" class="workspace-icon-button secondary" id="workspace-feedback" aria-label="Feedback panel" title="Feedback panel"
+            data-i18n-label="workspace.feedback" data-i18n-title="workspace.feedback" aria-controls="workspace-context" aria-expanded="false" hidden>
+      <span data-workspace-icon="notes" aria-hidden="true"></span>
+    </button>
+  </div>
 </header>
 
 <div id="project-status" class="status workspace-notice" role="status" aria-live="polite" data-i18n="proj.loading">Loading this project…</div>
 <div class="workspace-grid" id="workspace" hidden>
+  <aside id="workspace-assets" class="workspace-assets" aria-labelledby="workspace-assets-title" hidden>
+    <header>
+      <div class="workspace-assets-heading">
+        <span id="workspace-assets-icon" aria-hidden="true"></span>
+        <h2 id="workspace-assets-title"></h2>
+      </div>
+      <button type="button" id="workspace-assets-close" class="workspace-icon-button secondary" aria-label="Close panel"
+              data-i18n-label="workspace.close"><span data-workspace-icon="close" aria-hidden="true"></span></button>
+    </header>
+    <div id="workspace-assets-body"></div>
+    <div id="workspace-properties" hidden>{{studio-inspector}}</div>
+  </aside>
   <div class="workspace-main">
     <div id="workspace-setup" data-workspace-view="setup" hidden>
       <section id="setup-panel" class="panel" hidden aria-labelledby="setup-title">
         <h2 id="setup-title" data-i18n="proj.setup.title">Project setup</h2>
         <p class="meta" data-i18n="proj.setup.meta">Attach one source video and pin a style to start.</p>
+        <ul id="workspace-setup-checks" class="workspace-setup-checks">
+          <li id="workspace-source-ready" hidden><span aria-hidden="true">✓</span> <span data-i18n="workspace.footageReady">Footage attached</span></li>
+          <li id="workspace-style-ready" hidden><span aria-hidden="true">✓</span> <span data-i18n="workspace.styleReady">Style selected</span></li>
+        </ul>
+        <button id="workspace-review-cut" type="button" hidden data-i18n="workspace.goCut">Go to cut review</button>
         <form id="source-form">
           <div class="field">
             <label for="source-file" data-i18n="proj.setup.file">Footage file</label>
@@ -37,9 +113,11 @@
         </form>
         <form id="style-form">
           <div class="field">
-            <label for="style-choice" data-i18n="proj.setup.style">Style</label>
+            <label id="workspace-style-label" for="style-choice" data-i18n="proj.setup.style">Style</label>
             <select id="style-choice" required></select>
-            <a href="/references" data-i18n="workspace.references">Manage styles</a>
+            <div id="workspace-style-library" role="group" aria-labelledby="workspace-style-label" hidden></div>
+            <button type="button" class="secondary" data-workspace-tool="references" aria-controls="workspace-context"
+                    aria-expanded="false" data-i18n="ref.choose">Create a style</button>
           </div>
           <div class="field">
             <label for="style-instructions" data-i18n="proj.setup.instructions">Instructions for this video (optional)</label>
@@ -59,19 +137,18 @@
           <div class="workspace-review-bar">
             <h3 id="cut-version" data-i18n="proj.cut.version">Current draft</h3>
             <p id="cut-approval-status" role="status" aria-live="polite"></p>
-            <button id="cut-approve" type="button" data-i18n="proj.cut.approve" disabled>Approve cut</button>
-              <button id="cut-continue" type="button" hidden data-i18n="workspace.continue">Continue to edit</button>
           </div>
           <p id="cut-replacement" role="status" aria-live="polite" hidden></p>
           <p id="cut-mirror" class="status" data-kind="blocked" role="status" hidden data-i18n="proj.cut.mirror">Text in this take looks mirrored. Flip the cut to read text correctly.</p>
           <button id="cut-flip" type="button" class="secondary" hidden data-i18n="proj.cut.flip">Flip this cut</button>
+          <div id="cut-compare-stage" class="workspace-compare" hidden></div>
           <div class="cut-grid">
             <div class="cut-player">
               <video id="cut-video" controls playsinline preload="metadata" width="360" aria-label="Current draft video" data-i18n-label="proj.cut.video"></video>
               <p id="cut-playback-error" role="status" hidden data-i18n="proj.cut.playback">Playback is unavailable or the link expired.</p>
               <button id="cut-refresh-playback" type="button" class="secondary" hidden data-i18n="proj.cut.refresh">Refresh playback</button>
             </div>
-            <div class="cut-side">
+            <div class="cut-side" id="workspace-transcript">
               <h3 data-i18n="workspace.transcript">Transcript</h3>
               <div id="cut-transcript"></div>
               <div class="actions">
@@ -81,16 +158,52 @@
               </div>
             </div>
           </div>
+          <div id="cut-transport" class="workspace-transport" hidden></div>
           <div id="cut-timeline" class="editor-timeline" hidden></div>
         </div>
+      </section>
+    </div>
+    <div id="workspace-styling" data-workspace-view="styling" hidden>
+      <section id="styling-panel" class="panel" aria-labelledby="styling-title">
+        <h2 id="styling-title" data-i18n="workspace.styling">Styling</h2>
+        <figure class="workspace-styling-cut">
+          <video id="styling-cut-video" controls playsinline preload="metadata"
+                 aria-label="Approved cut" data-i18n-label="workspace.approvedCut"></video>
+          <figcaption data-i18n="workspace.approvedCut">Approved cut</figcaption>
+        </figure>
+        {{edit-stills}}
       </section>
     </div>
     <div id="workspace-edit" data-workspace-view="edit" hidden>
       <section id="edit-panel" class="panel" hidden aria-labelledby="edit-title">
         <h2 id="edit-title" data-i18n="proj.edit.title">Edit preview</h2>
         <p class="stage-header visually-hidden" id="edit-stage-header" role="status" aria-live="polite" data-i18n="proj.edit.stage">Edit preview · loading…</p>
+        <p id="edit-preview-status" class="status" role="status" aria-live="polite" hidden></p>
+        <div id="edit-review" hidden>
+          <div class="workspace-review-bar">
+            <h3 id="edit-version" data-i18n="proj.edit.version">Edit preview</h3>
+          </div>
+          <div id="edit-compare-stage" class="workspace-compare" hidden></div>
+          {{studio}}
+        </div>
+      </section>
+    </div>
+  </div>
+  <aside class="workspace-context" id="workspace-context" hidden>
+    <div id="workspace-side-size" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Feedback panel width"
+         data-i18n-label="workspace.sideSize" aria-controls="workspace-context" aria-valuemin="264" aria-valuemax="440" aria-valuenow="320"></div>
+    <header class="workspace-context-head">
+      <div class="workspace-context-tabs" role="group" aria-label="Feedback" data-i18n-label="workspace.feedback">
+        <button type="button" data-workspace-tool="notes" aria-controls="workspace-context" aria-expanded="false" data-i18n="workspace.notes">Notes</button>
+        <button type="button" data-workspace-tool="drafts" aria-controls="workspace-context" aria-expanded="false" data-i18n="workspace.drafts">Drafts</button>
+      </div>
+      <button type="button" id="workspace-close" class="workspace-icon-button secondary" aria-label="Close panel"
+              data-i18n-label="workspace.close"><span data-workspace-icon="close" aria-hidden="true"></span></button>
+    </header>
+    <section data-context="styling" hidden aria-labelledby="workspace-styling-context-title">
+      <h2 id="workspace-styling-context-title" data-i18n="workspace.styling">Styling</h2>
         <p id="edit-status" class="status" role="status" aria-live="polite"></p>
-        {{edit-stills}}
+        <progress id="workspace-styling-progress" aria-labelledby="workspace-styling-context-title" hidden></progress>
         <div id="edit-visual-option" hidden>
           <label for="edit-visual-consent" class="check"><input id="edit-visual-consent" type="checkbox"
             aria-describedby="edit-visual-help">
@@ -99,23 +212,9 @@
             <strong id="edit-visual-provider"></strong>. <span data-i18n="proj.visual.media">The video and audio stay on this server.</span></p>
         </div>
         <button id="edit-start" type="button" hidden data-i18n="proj.edit.start">Start styling</button>
-        <div id="edit-review" hidden>
-          <div class="workspace-review-bar">
-            <h3 id="edit-version" data-i18n="proj.edit.version">Edit preview</h3>
-            {{studio-approval}}
-          </div>
-          {{studio}}
-        </div>
-      </section>
-    </div>
-  </div>
-  <aside class="workspace-context" id="workspace-context" hidden>
-    <div class="workspace-context-close">
-      <button type="button" id="workspace-close" class="secondary" data-i18n="workspace.close">Close panel</button>
-    </div>
-    <div data-context="properties" hidden>
-      {{studio-inspector}}
-    </div>
+        <button id="workspace-see-edit" type="button" class="secondary" hidden data-i18n="workspace.seeEdit">Open edit preview</button>
+    </section>
+    <div data-context="references" hidden>{{reference-analysis}}</div>
     <div data-context="notes" hidden>
       <section id="notes-panel" class="panel" aria-labelledby="notes-title">
         <h2 id="notes-title" data-i18n="workspace.notes">Notes</h2>
@@ -151,9 +250,12 @@
           <ol id="edit-turns" class="turns" hidden></ol>
           <form id="edit-revision">
             <label for="edit-note" data-i18n="proj.conv.ask">Ask for a change</label>
+            <details class="workspace-help">
+              <summary data-i18n="workspace.examples">Examples</summary>
             <p id="edit-note-help" class="field-note" data-i18n="proj.conv.help">Describe one thing to change in plain English or
               Indonesian, for example “make the captions bigger”, “no zoom”, “add music” or
               “matikan efek suara”. Only that aspect changes in the next preview.</p>
+            </details>
             <textarea id="edit-note" name="revision" required maxlength="200"
                       aria-describedby="edit-note-help edit-clarification"></textarea>
             <label for="edit-consent" class="check"><input id="edit-consent" name="consent" type="checkbox">
@@ -185,6 +287,7 @@
         <button id="master-start" type="button" hidden disabled data-i18n="proj.master.start">Render master</button>
         <button id="master-refresh" type="button" class="secondary" hidden data-i18n="proj.master.refresh">Refresh master status</button>
         <ul id="master-ready"></ul>
+        <a id="edit-download" class="button-link secondary" href="/work" download hidden data-i18n="workspace.downloadPreview">Download preview</a>
       </section>
     </div>
     <div data-context="details" hidden>
@@ -255,4 +358,6 @@
       </section>
     </div>
   </aside>
+</div>
+</div>
 </div>

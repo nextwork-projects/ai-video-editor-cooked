@@ -133,7 +133,7 @@ if (!pendingState.disabled || pendingState.src !== first
 }
 await waitFor(`!${transcript}.textContent.includes("[Removed: Wait,]")`);
 await evaluate(`${id("cut-history")}.open = true`);
-await waitFor(`${id("cut-history")}.querySelectorAll("video[src]").length === 2`);
+await waitFor(`${id("cut-compare-stage")}.querySelectorAll("video[src]").length === 2`);
 await evaluate(`${id("cut-history")}.open = false`);
 await waitFor(`${video}.readyState >= 2`);
 await evaluate(`${video}.textTracks[0].mode = "hidden"`);

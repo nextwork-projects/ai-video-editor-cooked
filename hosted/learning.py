@@ -6,7 +6,8 @@ import json
 import re
 from types import SimpleNamespace
 
-from .edits import ID, DIGEST, EditError, canonical, guidance_dict, resolve_action
+from .edits import ID, DIGEST, EditError, canonical, guidance_dict, guidance_for_operations, resolve_action
+from .editor_options import EDITOR_ACTIONS, EDITOR_MODEL, operation
 
 VERSION = 1
 CONFIG = {"version": VERSION, "analyzer": "local-effective-settings-v1", "max_changes": 200}
@@ -109,6 +110,10 @@ def validate_evidence(value):
                 from .editor_timeline import overlay_items
                 _require(op["target"] == "visuals" and op["detail"] == current
                          and overlay_items(op["guidance"]) and change["model"] == "local-overlay-v1")
+            elif op["action"] in EDITOR_ACTIONS:
+                _require(change["model"] == EDITOR_MODEL)
+                _require(op == operation(op["action"], op["guidance"], current, guidance))
+                guidance = guidance_for_operations(guidance, [op])
             else:
                 expected = resolve_action(SimpleNamespace(action=op["action"]), current, guidance)
                 _require(op == expected)

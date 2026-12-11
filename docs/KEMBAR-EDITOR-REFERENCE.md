@@ -61,7 +61,21 @@ Pemeriksaan frame tetap punya tempat di pipeline. Referensi Cooked menjalankanny
 2. Benahi kanvas dan linimasa. Pakai ritme 4 px, panel Properti yang bisa ditutup, label ringkas, timecode tabular, dan kontrol 32–36 px. Pastikan jalur dan pegangannya muat pada tinggi masing-masing. Di layar sempit, beri video ruang utama dan buka panel saat dipilih.
 3. Sambungkan operasi klip ke komposisi tersimpan. Mulai dari segmen rekaman, trim, split, undo, dan penyelarasan caption sebelum membawa perubahan manual ke draf AI berikutnya. Pastikan pratinjau dan master membaca versi yang sama.
 
-Ruang kerja sekarang terbuka dari Karya pada tahap proyek yang aktif. Potongan dan Edit berbagi panel Catatan, Draf, dan Ekspor. Jalur Video di Edit menunjukkan segmen dari revisi potongan yang dipakai oleh draf itu. Penyesuaian langsung masih memakai operasi overlay. Trim dan split klip rekaman masuk dalam tahap komposisi tersimpan.
+Ruang kerja sekarang terbuka dari Karya pada tahap proyek yang aktif. Bilah atas memuat Penyiapan, Tinjauan potongan, Styling, dan Pratinjau edit. Analisis referensi bisa dibuka di Penyiapan. Tinjauan potongan menampilkan pemutar dan transkrip. Styling mempertahankan pratinjau potongan dan menampilkan lembar frame saat siap ditinjau. Pratinjau edit menempatkan alat edit di kiri, kanvas dan linimasa di tengah, serta Catatan dan Draf di kanan. Perbandingan draf memakai area kanvas.
+
+Jalur Video di Pratinjau edit menunjukkan segmen dari revisi potongan yang dipakai oleh draf itu. Untuk plan yang didukung Cooked Scene, klip bisa dipilih, dibagi di posisi putar, dipangkas dengan menarik tepinya, atau dihapus. Perubahan mengantrekan revisi dan mengikuti persetujuan lembar frame yang sudah ada. Pratinjau draf hasil revisi dan render master memakai scene yang sama dari arsip revisi. Overlay bisa digeser pada kedua sumbu di kanvas atau lewat Properti.
+
+## Cakupan hosted pada commit acuan
+
+| Bagian | Sumber Cooked | Status Kembar hosted |
+| --- | --- | --- |
+| Proyek, pustaka, dan referensi | `home.html`, `home.py`, `references.py`, `creator-teardown` | Ada unggah rekaman, pustaka proyek, analisis sampel, dan pemilihan gaya. Impor tautan sebagai sumber proyek, teardown dari profil, folder B-roll, serta pengaturan pustaka desktop belum setara. |
+| Tinjauan potongan | `cut`, `review.html`, `review.py` | Ada transkrip, potong dan pulihkan kata, koreksi, serta persetujuan. Scene hosted memakai segmen dari MP4 potongan yang disetujui. Bagian yang dibuang dari rekaman mentah tetap dipulihkan lewat tahap Potongan. |
+| Linimasa dan kanvas | `review-scene.js`, `scene.py`, `SCENE.md` | Ada split, trim, hapus klip, zoom linimasa, dan pengeditan overlay. Belum ada autosave operasi scene, undo lintas revisi, multi-pilih, clipboard, duplikasi linimasa, kontrol track, keyframe, atau penyuntingan audio per klip. |
+| Media, teks, caption, dan suara | `review-scene.js`, `review.py`, `SceneEdit.tsx` | Ada daftar item draf, penambahan teks dan efek suara bawaan, pengaturan gaya caption, serta musik. Unggah media per linimasa, sunting kata caption per halaman, dan pustaka suara pengguna belum tersedia. |
+| Catatan dan revisi | `review.py`, `SCENE.md`, `taste` | Ada catatan bertanda waktu, perbandingan draf, koreksi, dan pembelajaran preferensi. Riwayat operasi AI per item, versi paralel, dan penyimpanan catatan lintas perangkat belum setara. |
+| Ekspor | `scene.py`, `review.py`, `export_nle.py`, `post` | Master MP4 terikat pada revisi yang disetujui. Ekspor proyek NLE, pilihan render cloud Cooked, dan publikasi terjadwal tidak tersedia dari hosted. |
+| Alur video lain | `clips`, `trial-reels`, `product-video`, `broll-reel` | Skill desktop tersedia di repo fork. Alur mandirinya belum tersedia dari workspace hosted. |
 
 ## Uji penerapan pertama
 

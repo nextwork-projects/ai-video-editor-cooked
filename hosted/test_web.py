@@ -89,7 +89,7 @@ class SourceInventoryTests(unittest.TestCase):
 
     def test_form_controls_are_labelled_and_announced(self):
         for name in ("access.html", "work.html", "project.html", "references.html"):
-            text = (ROOT / "pages" / name).read_text(encoding="utf-8")
+            text = render(name.removesuffix(".html"), signed_in=True)
             for field in re.finditer(r"<(input|textarea)[^>]*id=\"([^\"]+)\"", text):
                 identifier = field.group(2)
                 self.assertIn(f'for="{identifier}"', text, f"{name}: {identifier}")
@@ -107,7 +107,7 @@ class SourceInventoryTests(unittest.TestCase):
             self.assertIn("<svg", path.read_text(encoding="utf-8").lower())
 
     def test_reference_page_connects_local_analysis_and_keeps_instagram_honest(self):
-        page = (ROOT / "pages" / "references.html").read_text(encoding="utf-8")
+        page = render("references", signed_in=True)
         script = (STATIC / "app.js").read_text(encoding="utf-8")
         self.assertIn("Your files are private", page)
         self.assertIn('type="file" accept="video/*" multiple', page)
@@ -158,11 +158,12 @@ class SourceInventoryTests(unittest.TestCase):
     def test_project_and_editor_share_a_single_workspace(self):
         for name in ("project", "editor"):
             page = render(name, signed_in=True)
-            for identifier in ("workspace", "workspace-context", "setup-panel", "cut-panel", "edit-panel",
+            for identifier in ("workspace", "workspace-context", "workspace-assets", "setup-panel", "cut-panel", "styling-panel", "edit-panel",
                                "edit-live", "edit-timeline", "edit-overlay", "cut-history", "edit-history",
                                "notes-panel", "master-panel", "edit-conversation", "learning-panel"):
                 self.assertEqual(page.count(f'id="{identifier}"'), 1, identifier)
             self.assertNotIn('id="rail-toggle"', page)
+            self.assertEqual(re.findall(r'data-workspace-mode="([^"]+)"', page), ["setup", "cut", "styling", "edit"])
 
     def test_edit_preview_has_stage_header_labelled_player_and_no_autoplay(self):
         page = render("project", signed_in=True)
@@ -182,7 +183,7 @@ class SourceInventoryTests(unittest.TestCase):
         self.assertIn("edit preview, not an approved master", page.lower())
         self.assertIn("final render allowance and your saved style are unchanged", page.lower())
         script = (STATIC / "app.js").read_text(encoding="utf-8")
-        self.assertIn("function startEditReview(endpoint, openProperties)", script)
+        self.assertIn("function startEditReview(endpoint, openProperties, confirmStage, showAssets, openStyling)", script)
         self.assertIn('startEditReview("/api/work/" + encodeURIComponent(projectId) + "/edit",', script)
         flow = script.split("function startEditReview", 1)[1]
         for snippet in ("request !== generation", "setTimeout(() => refresh(), 2000)",

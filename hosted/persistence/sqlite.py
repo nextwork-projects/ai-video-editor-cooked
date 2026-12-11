@@ -1465,7 +1465,7 @@ class SqliteEdits:
                 raise EditError("not_found")
             return _draft_history(connection, "edit_revisions", scope[2], project["edit_revision"], before)
 
-    def editor_timeline(self, scope, revision):
+    def editor_timeline(self, scope, revision, *, source_spans=False):
         with self.db.transaction() as connection:
             if self._live(connection, *scope) is None:
                 raise EditError("not_found")
@@ -1483,6 +1483,13 @@ class SqliteEdits:
             if row["cut_spans"]:
                 spans = json.loads(row["cut_spans"])
                 timeline["segments"] = [round(end - start, 3) for start, end in spans]
+            else:
+                spans = []
+            if (footage := timeline.get("footage")) and "clips" not in footage:
+                from ..editor_scene import clips_from_cut
+                footage["clips"] = clips_from_cut(spans, footage["fps"], footage["source_duration"])
+            if source_spans:
+                timeline["source_spans"] = spans
             return timeline
 
     def revision(self, scope, revision):

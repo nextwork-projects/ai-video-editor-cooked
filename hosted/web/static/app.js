@@ -31,6 +31,7 @@ const SERVER_ID = {
   "The approved edit changed before the master was ready.": "Edit yang disetujui berubah sebelum master siap.",
   "A cut would land inside speech. Try selecting a wider phrase that ends at a pause.": "Salah satu potongan akan mengenai ucapan. Pilih frasa yang lebih panjang hingga jeda.",
   "Choose a width and vertical position within the overlay guides.": "Pilih lebar dan posisi vertikal di dalam batas overlay.",
+  "Choose valid settings and a position inside the video.": "Pilih pengaturan yang valid dan posisi di dalam video.",
   "Keep the overlay within the video and give it at least 1.2 seconds.": "Atur overlay di dalam durasi video dengan panjang minimal 1,2 detik.",
   "Choose a time that does not overlap another editable overlay.": "Pilih waktu yang tidak bertumpuk dengan overlay lain.",
   "Model-assisted visual selection is unavailable. Start styling with local visuals.": "Pemilihan visual dengan AI sedang tidak tersedia. Mulai styling dengan visual lokal.",
@@ -493,10 +494,23 @@ let currentLang = "en";
 
 const ID_TEXT = {
   "workspace.stage": "Tahap edit",
-  "workspace.setup": "Persiapan",
-  "workspace.cut": "Potongan",
-  "workspace.edit": "Edit",
-  "workspace.continue": "Lanjut ke edit",
+  "workspace.setup": "Penyiapan",
+  "workspace.cut": "Tinjauan potongan",
+  "workspace.styling": "Styling",
+  "workspace.edit": "Pratinjau edit",
+  "workspace.continue": "Lanjut ke styling",
+  "workspace.new": "Baru",
+  "workspace.feedback": "Panel masukan",
+  "workspace.sideSize": "Lebar panel masukan",
+  "workspace.media": "Media",
+  "workspace.text": "Teks",
+  "workspace.captions": "Caption",
+  "workspace.audio": "Suara",
+  "workspace.goCut": "Buka tinjauan potongan",
+  "workspace.seeEdit": "Buka pratinjau edit",
+  "workspace.approvedCut": "Potongan yang disetujui",
+  "workspace.footageReady": "Rekaman terpasang",
+  "workspace.styleReady": "Gaya dipilih",
   "workspace.export": "Ekspor",
   "workspace.tools": "Alat proyek",
   "workspace.details": "Detail",
@@ -526,14 +540,17 @@ const ID_TEXT = {
   "proj.studio.feedback": "Masukan",
   "proj.studio.export": "Render master",
   "proj.studio.properties": "Properti",
-  "proj.studio.select": "Pilih overlay di linimasa untuk mengeditnya.",
-  "proj.studio.canvasMove": "Geser overlay terpilih ke atas atau ke bawah",
+  "proj.studio.select": "Pilih klip atau overlay di linimasa.",
+  "proj.studio.trimStart": "Pangkas awal hingga posisi putar",
+  "proj.studio.trimEnd": "Pangkas akhir hingga posisi putar",
+  "proj.studio.canvasMove": "Geser overlay terpilih",
   "proj.studio.canvasResize": "Ubah ukuran overlay terpilih",
   "proj.studio.apply": "Render perubahan",
   "proj.edit.details": "Detail pratinjau",
   "proj.overlay.card": "Overlay",
   "proj.overlay.width": "Lebar (% bingkai)",
   "proj.overlay.top": "Jarak dari atas (% bingkai)",
+  "proj.overlay.center": "Titik tengah horizontal (% bingkai)",
   "proj.overlay.start": "Mulai (detik)",
   "proj.overlay.end": "Selesai (detik)",
   "proj.overlay.reset": "Batalkan perubahan",
@@ -1351,20 +1368,219 @@ function notifyReview(source, pending = false) {
   document.dispatchEvent(new CustomEvent("project-review-change", { detail: { source, pending } }));
 }
 
+const WORKSPACE_ICONS = {
+  new: "M12 5v14M5 12h14",
+  videos: "M3 5h18v14H3zM10 9l5 3-5 3z",
+  styles: "m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5",
+  transcript: "M4 6h16M4 12h16M4 18h10",
+  media: "M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M16 8h.01",
+  text: "M4 6h16M12 6v13M9 19h6M4 6v3m16-3v3",
+  captions: "M3 5h18v14H3zM7 10h4m3 0h3M7 14h10",
+  properties: "M4 6h8m4 0h4M4 12h3m4 0h9M4 18h11m4 0h1M14 4v4m-5 2v4m8 2v4",
+  audio: "M9 18V5l11-2v12M9 18c0 1.1-1.3 2-3 2s-3-.9-3-2 1.3-2 3-2 3 .9 3 2Zm11-3c0 1.1-1.3 2-3 2s-3-.9-3-2 1.3-2 3-2 3 .9 3 2Z",
+  theme: "M20 15a8 8 0 0 1-11-11A8 8 0 1 0 20 15Z",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  export: "M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
+  notes: "M21 11.5a8 8 0 0 1-8 8h-2l-6 2v-5a8 8 0 1 1 16-5ZM8 11h8m-8 4h5",
+  close: "m6 6 12 12M18 6 6 18"
+};
+
+const SOUND_LABELS = {
+  "whoosh-in": () => bi("Whoosh in", "Sapuan masuk"),
+  pop: () => "Pop",
+  zoom: () => "Zoom",
+  hit: () => bi("Hit", "Ketukan"),
+  impact: () => bi("Impact", "Dentuman"),
+  "whoosh-out": () => bi("Whoosh out", "Sapuan keluar")
+};
+
+function drawWorkspaceOptions(kind, settings) {
+  const { apply, time, caption, looks, cues, music, hasEffects, previewSound } = settings;
+  const status = el("p", { class: "workspace-option-status status", role: "status" });
+  const form = el("form", { class: "workspace-options", "data-options-kind": kind });
+  const action = (text, callback, type = "button") => {
+    const button = el("button", { type, text, class: type === "submit" ? "" : "secondary" });
+    if (callback) button.addEventListener("click", callback);
+    return button;
+  };
+  async function commit(option, values) {
+    const controls = [...form.elements].filter(control => !control.disabled);
+    controls.forEach(control => { control.disabled = true; });
+    setStatus(status, bi("Queuing changes…", "Mengantre perubahan…"), "muted");
+    try {
+      await apply(option, values);
+      setStatus(status, bi("Changes queued", "Perubahan masuk antrean"), "ok");
+    } catch (error) {
+      setStatus(status, error.message, "error");
+    } finally {
+      controls.forEach(control => { control.disabled = false; });
+    }
+  }
+  function field(label, input, unit) {
+    return el("label", { class: "workspace-option-field" }, el("span", { text: label }),
+      unit ? el("span", { class: "workspace-number" }, input,
+        el("span", { class: "workspace-unit", text: unit })) : input);
+  }
+  function pair(...fields) {
+    return el("div", { class: "workspace-option-pair" }, ...fields);
+  }
+  function tiles(entries, selected, changed) {
+    const choices = entries.map(([key, title]) => {
+      const radio = el("input", { type: "radio", name: "look", value: key });
+      radio.checked = key === selected;
+      radio.addEventListener("change", () => changed?.(key));
+      return el("label", { class: "workspace-look", "data-look": key },
+        radio, el("span", { class: "workspace-look-preview", "aria-hidden": "true" },
+          el("span", { class: "workspace-look-sample", text: "Aa" })),
+        el("span", { text: title }));
+    });
+    return el("fieldset", { class: "workspace-look-set" },
+      el("legend", { text: bi("Style", "Gaya") }), el("div", { class: "workspace-look-grid" }, ...choices));
+  }
+  function number(name, value, min, max, step) {
+    const input = el("input", { name, type: "number", min, max, step, required: true });
+    const bounded = Math.min(max, Math.max(min, value));
+    input.value = step === 1 ? Math.round(bounded) : bounded.toFixed(1);
+    return input;
+  }
+  function color(name, value) {
+    return el("input", { name, type: "color", value: /^#[0-9a-f]{6}$/i.test(value || "") ? value : "#ffffff" });
+  }
+  let submit;
+  if (kind === "captions") {
+    const size = number("size_pct", caption.size_pct ?? 6, 2, 12, 0.1);
+    const position = number("y_pct", caption.y_pct ?? 70, 15, 85, 0.1);
+    const words = number("words_per_caption", caption.words_per_caption ?? 3, 1, 12, 1);
+    const ink = color("color", caption.color);
+    const highlight = color("highlight_color", caption.highlight_color || caption.color);
+    const names = { plain: bi("Plain", "Polos"), bold: bi("Bold", "Tebal"),
+      karaoke: "Karaoke", minimal: "Minimal" };
+    const selected = caption.present === false ? "hidden" : caption.style;
+    const choices = [["current", bi("Current", "Saat ini")], ...Object.keys(looks).map(key => [key, names[key] || key]),
+      ["hidden", bi("Off", "Mati")]];
+    form.append(tiles(choices, choices.some(([key]) => key === selected) ? selected : "current", key => {
+        const look = looks[key];
+        if (!look) return;
+        size.value = look.size_pct ?? size.value;
+        words.value = look.words_per_caption ?? words.value;
+        ink.value = look.color ?? "#ffffff";
+        highlight.value = look.highlight_color ?? ink.value;
+      }),
+      pair(field(bi("Size", "Ukuran"), size, "%"), field(bi("From top", "Dari atas"), position, "%")),
+      field(bi("Words at a time", "Kata per caption"), words),
+      pair(field(bi("Color", "Warna"), ink), field(bi("Highlight", "Sorotan"), highlight)));
+    submit = data => {
+      const look = data.get("look");
+      const values = { size_pct: size.valueAsNumber, y_pct: position.valueAsNumber,
+        words_per_caption: words.valueAsNumber, color: ink.value, highlight_color: highlight.value };
+      if (look !== "current" && look !== "hidden") values.look = look;
+      return commit("editor_captions", look === "hidden" ? { present: false } : values);
+    };
+    form.append(action(bi("Apply captions", "Terapkan caption"), null, "submit"));
+  } else if (kind === "audio") {
+    const sounds = el("select", {}, ...cues.map(cue => {
+      return el("option", { value: cue, text: SOUND_LABELS[cue]?.() || cue });
+    }));
+    form.append(el("h3", { text: bi("Background music", "Musik latar") }),
+      action(music ? bi("Turn off music", "Matikan musik") : bi("Turn on music", "Nyalakan musik"),
+        () => commit(music ? "music_off" : "music_on", {})),
+      el("h3", { class: "workspace-option-divider", text: bi("Sound effects", "Efek suara") }),
+      field(bi("Choose a sound", "Pilih suara"), sounds));
+    if (previewSound) form.append(action(bi("Listen", "Dengarkan"), async () => {
+      try { await previewSound(sounds.value); clearStatus(status); }
+      catch (error) { setStatus(status, bi("This sample could not be played.", "Sampel suara ini gagal diputar."), "error"); }
+    }));
+    form.append(action(bi("Add at playhead", "Tambahkan di playhead"), null, "submit"));
+    if (hasEffects) {
+      const clear = action(bi("Clear sound effects", "Hapus semua efek suara"), () => commit("sfx_off", {}));
+      clear.className = "danger";
+      form.append(clear);
+    }
+    submit = () => commit("editor_sound", { cue: sounds.value, time: time() });
+  } else {
+    const content = el("textarea", { name: "text", rows: 2, maxlength: 120, required: true,
+      placeholder: bi("Enter text…", "Tulis teks untuk video…") });
+    const size = number("size_pct", 7, 2, 16, 0.1);
+    const position = number("y_pct", 40, 10, 90, 1);
+    const duration = number("duration", 3, 0.5, 15, 0.1);
+    form.append(tiles([["plain", bi("Plain", "Polos")], ["outline", bi("Outline", "Garis tepi")],
+      ["box", bi("Box", "Kotak")], ["block", bi("Block", "Balok")]], "outline"),
+      field(bi("Text", "Teks"), content), field(bi("Duration", "Durasi"), duration, bi("sec", "dtk")),
+      pair(field(bi("Size", "Ukuran"), size, "%"), field(bi("From top", "Dari atas"), position, "%")),
+      action(bi("Add at playhead", "Tambahkan di playhead"), null, "submit"));
+    submit = data => commit("editor_text", { text: content.value.trim(), look: data.get("look"), time: time(),
+      duration: duration.valueAsNumber, size_pct: size.valueAsNumber, y_pct: position.valueAsNumber });
+  }
+  form.addEventListener("submit", event => { event.preventDefault(); submit(new FormData(form)); });
+  form.append(status);
+  return form;
+}
+
 function startProject() {
   const status = document.getElementById("project-status");
   const body = document.getElementById("project-body");
+  const shell = document.getElementById("workspace-shell");
   const workspace = document.getElementById("workspace");
   const projectId = window.location.pathname.split("/")[2];
   const context = document.getElementById("workspace-context");
+  const contextSize = document.getElementById("workspace-side-size");
   const closeContext = document.getElementById("workspace-close");
+  const feedback = document.getElementById("workspace-feedback");
+  const exportButton = document.querySelector(".workspace-export");
   const modes = [...document.querySelectorAll("[data-workspace-mode]")];
   const tools = [...document.querySelectorAll("[data-workspace-tool]")];
+  const assetTools = [...document.querySelectorAll("[data-workspace-asset]")];
+  const propertiesTool = assetTools.find(button => button.dataset.workspaceAsset === "properties");
   const views = document.querySelectorAll("[data-workspace-view]");
+  const actions = document.querySelectorAll("[data-workspace-action]");
   const panels = context.querySelectorAll("[data-context]");
   const cutVideo = document.getElementById("cut-video");
-  const editVideo = document.getElementById("edit-video");
-  let mode, tool, editPlayback;
+  const stylingVideo = document.getElementById("styling-cut-video");
+  const transcript = document.getElementById("workspace-transcript");
+  const transcriptToggle = document.querySelector("[data-transcript-toggle]");
+  const assetPanel = document.getElementById("workspace-assets");
+  const assetTitle = document.getElementById("workspace-assets-title");
+  const assetIcon = document.getElementById("workspace-assets-icon");
+  const assetBody = document.getElementById("workspace-assets-body");
+  const properties = document.getElementById("workspace-properties");
+  const assetClose = document.getElementById("workspace-assets-close");
+  const reviewCut = document.getElementById("workspace-review-cut");
+  const seeEdit = document.getElementById("workspace-see-edit");
+  let mode, tool, asset, returnAsset, editPlayback, setup, referencesStarted = false;
+  let pickedStage = false, setupReady = false, hasCut = false, cutApproved = false;
+  let hasEdit = false, editCurrent = false, editApproved = false, stylingBusy = false, editConfirmed = false;
+  let assets = {};
+
+  for (const slot of shell.querySelectorAll("[data-workspace-icon]")) {
+    slot.append(svgIcon(WORKSPACE_ICONS[slot.dataset.workspaceIcon], 18));
+  }
+  wireNewProject();
+
+  function setContextWidth(width) {
+    const size = Math.max(264, Math.min(440, Math.round(width)));
+    workspace.style.setProperty("--workspace-side-width", size + "px");
+    contextSize.setAttribute("aria-valuenow", String(size));
+    try { localStorage.setItem("kembar-workspace-side-width", size); } catch (error) { /* optional setting */ }
+  }
+  try {
+    const stored = Number(localStorage.getItem("kembar-workspace-side-width"));
+    if (stored > 0) setContextWidth(stored);
+  } catch (error) { /* optional setting */ }
+  contextSize.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    contextSize.setPointerCapture(event.pointerId);
+  });
+  contextSize.addEventListener("pointermove", event => {
+    if (contextSize.hasPointerCapture(event.pointerId)) {
+      setContextWidth(context.getBoundingClientRect().right - event.clientX);
+    }
+  });
+  contextSize.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    setContextWidth(context.clientWidth + (event.key === "ArrowLeft" ? 16 : -16));
+  });
 
   function showTool(next) {
     tool = next;
@@ -1373,77 +1589,190 @@ function startProject() {
     for (const button of tools) {
       button.setAttribute("aria-expanded", String(button.dataset.workspaceTool === tool));
     }
+    feedback.setAttribute("aria-expanded", String(!!tool));
+    closeContext.hidden = tool === "styling";
     for (const panel of panels) panel.hidden = panel.dataset.context !== tool;
     document.getElementById("cut-history").open = tool === "drafts" && mode === "cut";
     document.getElementById("edit-history").open = tool === "drafts" && mode === "edit";
+    if (tool === "references" && !referencesStarted) {
+      referencesStarted = true;
+      startReferences(style => setup.loadStyles(style.id));
+    }
+  }
+
+  function drawAssets() {
+    if (!asset || asset === "properties") return;
+    const rows = assets[asset] || [];
+    assetBody.replaceChildren();
+    if (assets.options && ["captions", "audio", "text"].includes(asset)) {
+      assetBody.append(drawWorkspaceOptions(asset, assets.options));
+    }
+    if (!rows.length) {
+      if (assets.options && asset !== "media") return;
+      assetBody.append(el("p", { class: "meta workspace-sidebar-empty",
+        text: bi("No items in this draft", "Belum ada item di draf ini") }));
+      return;
+    }
+    assetBody.append(el("ul", { class: "workspace-asset-list" }, ...rows.map(item => {
+      const seek = el("button", { type: "button", class: "secondary" },
+        el("span", { class: "workspace-asset-time", text: editorClock(item.start) }),
+        el("span", { class: "workspace-asset-label", text: item.label }));
+      seek.addEventListener("click", () => item.open ? item.open() : (editPlayback.currentTime = item.start));
+      return el("li", {}, seek);
+    })));
+  }
+
+  function showAssets(next) {
+    assets.options?.stopSample?.();
+    asset = next;
+    assetPanel.hidden = !asset;
+    properties.hidden = asset !== "properties";
+    assetBody.hidden = asset === "properties";
+    workspace.classList.toggle("has-assets", !!asset);
+    for (const button of assetTools) {
+      const expanded = button.dataset.workspaceAsset === asset;
+      button.setAttribute("aria-expanded", String(expanded));
+      if (expanded) {
+        assetTitle.textContent = button.textContent.trim();
+        assetIcon.replaceChildren(svgIcon(WORKSPACE_ICONS[asset], 17));
+      }
+    }
+    drawAssets();
+  }
+
+  function defaultTool(next) {
+    if (next === "styling") return "styling";
+    return window.matchMedia("(min-width: 841px)").matches && (next === "cut" || next === "edit") ? "notes" : null;
   }
 
   function showMode(next) {
-    const previouslyPlaying = mode === "cut" ? cutVideo : mode === "edit" ? editPlayback?.player : null;
-    if (mode !== next) previouslyPlaying?.pause();
+    const changed = mode !== next;
+    const previous = mode === "cut" ? cutVideo : mode === "edit" ? editPlayback?.player : null;
+    if (changed) previous?.pause();
+    if (changed && mode === "styling") stylingVideo.pause();
+    if (changed && status.dataset.kind === "ok") clearStatus(status);
     mode = next;
-    workspace.dataset.mode = mode;
+    shell.dataset.mode = workspace.dataset.mode = mode;
     for (const view of views) view.hidden = view.dataset.workspaceView !== mode;
+    for (const action of actions) action.hidden = action.dataset.workspaceAction !== mode;
     for (const button of modes) {
-      button.setAttribute("aria-pressed", String(button.dataset.workspaceMode === mode));
+      const active = button.dataset.workspaceMode === mode;
+      button.setAttribute("aria-pressed", String(active));
+      if (active) button.setAttribute("aria-current", "step");
+      else button.removeAttribute("aria-current");
     }
     for (const section of context.querySelectorAll("[data-workspace-for]")) {
       section.hidden = section.dataset.workspaceFor !== mode;
     }
+    const review = mode === "cut" || mode === "edit";
+    feedback.hidden = !review;
+    transcriptToggle.hidden = mode !== "cut";
+    exportButton.hidden = mode !== "edit";
+    for (const button of assetTools) button.hidden = button !== propertiesTool && mode !== "edit";
     for (const button of tools) {
-      if (button.dataset.workspaceTool === "properties") button.hidden = mode !== "edit";
-      if (["notes", "drafts"].includes(button.dataset.workspaceTool)) button.hidden = mode === "setup";
+      if (["notes", "drafts"].includes(button.dataset.workspaceTool)) button.hidden = !review;
     }
-    showTool((mode === "setup" && ["notes", "drafts"].includes(tool)) ||
-      (mode !== "edit" && tool === "properties") ? null : tool);
+    if (mode !== "edit") showAssets(null);
+    if (mode === "styling" && cutVideo.src && stylingVideo.src !== cutVideo.src) stylingVideo.src = cutVideo.src;
+    if (changed) showTool(defaultTool(mode));
+  }
+
+  function syncStages() {
+    const stageState = {
+      setup: { available: true, done: setupReady },
+      cut: { available: setupReady || hasCut, done: cutApproved },
+      styling: { available: cutApproved || stylingBusy || editCurrent, done: editCurrent },
+      edit: { available: hasEdit, done: editApproved }
+    };
+    for (const [index, button] of modes.entries()) {
+      const stage = stageState[button.dataset.workspaceMode];
+      button.disabled = !stage.available;
+      button.classList.toggle("is-complete", stage.done);
+      button.querySelector(".stage-number").textContent = stage.done ? "✓" : index + 1;
+    }
+    propertiesTool.disabled = !stageState.edit.available;
+    document.querySelector('[data-workspace-action="cut"]').hidden = mode !== "cut" || !hasCut;
+    document.querySelector('[data-workspace-action="edit"]').hidden = mode !== "edit" || !hasEdit;
+    reviewCut.hidden = !setupReady;
+    seeEdit.hidden = !editCurrent || stylingBusy;
   }
 
   function setSetup(view) {
     const ready = view.has_source && !!view.style;
-    for (const button of modes) {
-      const setup = button.dataset.workspaceMode === "setup";
-      button.hidden = setup && ready;
-      button.disabled = !setup && !ready;
+    const justFinished = !setupReady && ready && mode === "setup";
+    setupReady = ready;
+    document.getElementById("workspace-source-ready").hidden = !view.has_source;
+    document.getElementById("workspace-style-ready").hidden = !view.style;
+    if (!mode || !ready) {
+      hasEdit = !!view.edit_revision;
+      stylingBusy = view.stage === "styling";
+      showMode(ready ? stylingBusy ? "styling" : view.stage === "edit_review" && hasEdit ? "edit" : "cut" : "setup");
     }
-    if (!ready || mode === "setup" || !mode) {
-      const hasEdit = view.stage === "styling" || view.stage === "edit_review";
-      showMode(ready ? hasEdit ? "edit" : "cut" : "setup");
-    }
+    if (justFinished && tool === "references") showTool(null);
+    syncStages();
   }
 
-  for (const button of modes) button.addEventListener("click", () => showMode(button.dataset.workspaceMode));
+  function openStage(next) {
+    const button = modes.find(item => item.dataset.workspaceMode === next);
+    if (button.disabled) return;
+    if (next !== "styling") returnAsset = null;
+    pickedStage = true;
+    showMode(next);
+  }
+
+  for (const button of modes) button.addEventListener("click", () => openStage(button.dataset.workspaceMode));
+  reviewCut.addEventListener("click", () => openStage("cut"));
+  seeEdit.addEventListener("click", () => openStage("edit"));
+  document.getElementById("cut-continue").addEventListener("click", () => {
+    openStage("styling");
+    modes.find(button => button.dataset.workspaceMode === "styling").focus();
+  });
+  transcriptToggle.addEventListener("click", () => {
+    transcript.hidden = !transcript.hidden;
+    transcriptToggle.setAttribute("aria-expanded", String(!transcript.hidden));
+  });
+  feedback.addEventListener("click", () => showTool(tool ? null : "notes"));
   for (const button of tools) {
     button.addEventListener("click", () => {
       const next = button.dataset.workspaceTool;
-      showTool(next === tool ? null : next);
-      if (tool && window.matchMedia("(max-width: 840px)").matches) {
-        closeContext.focus({ preventScroll: true });
-      }
+      showTool(next === tool && !context.contains(button) ? (mode === "styling" ? "styling" : null) : next);
+      if (tool && window.matchMedia("(max-width: 840px)").matches) closeContext.focus({ preventScroll: true });
     });
   }
-  const continueToEdit = document.getElementById("cut-continue");
+  for (const button of assetTools) {
+    button.addEventListener("click", () => {
+      const next = button.dataset.workspaceAsset;
+      if (next === "properties" && mode !== "edit") openStage("edit");
+      showAssets(next === asset ? null : next);
+      if (asset && window.matchMedia("(max-width: 840px)").matches) assetClose.focus({ preventScroll: true });
+    });
+  }
   function closeTool() {
-    const trigger = tools.find(button => button.dataset.workspaceTool === tool);
-    showTool(null);
-    trigger?.focus();
+    const trigger = tools.find(button => button.dataset.workspaceTool === tool && !context.contains(button));
+    showTool(mode === "styling" ? "styling" : null);
+    (trigger || feedback).focus({ preventScroll: true });
+  }
+  function closeAssets() {
+    const trigger = assetTools.find(button => button.dataset.workspaceAsset === asset);
+    showAssets(null);
+    trigger?.focus({ preventScroll: true });
   }
   closeContext.addEventListener("click", closeTool);
   context.addEventListener("keydown", event => {
     if (event.key === "Escape" && !event.defaultPrevented) closeTool();
   });
-  continueToEdit.addEventListener("click", () => {
-    showMode("edit");
-    modes.find(button => button.dataset.workspaceMode === "edit").focus();
+  assetClose.addEventListener("click", closeAssets);
+  assetPanel.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.defaultPrevented) closeAssets();
   });
 
   function openDeepLink() {
     const hash = window.location.hash;
-    if (hash === "#master-panel") showTool("export");
-    if (mode === "setup") return;
-    if (["#edit-timeline", "#edit-panel", "#edit-history", "#edit-conversation"].includes(hash)) showMode("edit");
-    if (hash === "#cut-panel" || hash === "#cut-history") showMode("cut");
-    if (hash.endsWith("-history")) showTool("drafts");
-    if (hash === "#edit-conversation" || hash === "#notes-panel") showTool("notes");
+    if (hash === "#master-panel" && hasEdit) { openStage("edit"); showTool("export"); }
+    if (["#edit-timeline", "#edit-panel", "#edit-history", "#edit-conversation"].includes(hash)) openStage("edit");
+    if (hash === "#cut-panel" || hash === "#cut-history") openStage("cut");
+    if (hash.endsWith("-history") && (mode === "cut" || mode === "edit")) showTool("drafts");
+    if ((hash === "#edit-conversation" || hash === "#notes-panel") && (mode === "cut" || mode === "edit")) showTool("notes");
   }
 
   async function load() {
@@ -1460,12 +1789,38 @@ function startProject() {
       setSetup(project);
       workspace.hidden = false;
       document.getElementById("workspace-tools").hidden = false;
-      document.querySelector(".workspace-export").disabled = false;
-      startSetup(projectId, project, setSetup);
-      startCutReview("/api/work/" + encodeURIComponent(projectId) + "/cut");
-      editPlayback = startEditReview("/api/work/" + encodeURIComponent(projectId) + "/edit", () => showTool("properties"));
+      exportButton.disabled = false;
+      setup = startSetup(projectId, project, setSetup);
+      startCutReview("/api/work/" + encodeURIComponent(projectId) + "/cut", result => {
+        hasCut = !!result.review;
+        cutApproved = !!result.review?.approval;
+        syncStages();
+        if (!pickedStage && mode === "cut" && cutApproved && !hasEdit) showMode("styling");
+        if (mode === "styling" && hasCut && stylingVideo.src !== cutVideo.src) stylingVideo.src = cutVideo.src;
+      });
+      editPlayback = startEditReview("/api/work/" + encodeURIComponent(projectId) + "/edit", () => showAssets("properties"),
+        data => {
+          const wasBusy = stylingBusy;
+          const wasCurrent = editCurrent;
+          hasEdit = !!data.review;
+          editCurrent = hasEdit && !data.review.stale;
+          editApproved = editCurrent && !!data.approval_usable;
+          stylingBusy = ["queued", "running", "stills_ready"].includes(data.state);
+          if (data.state === "stills_ready") stylingVideo.pause();
+          syncStages();
+          if (mode === "styling" && (wasBusy || !wasCurrent) && !stylingBusy && editCurrent && data.state !== "failed") {
+            showMode("edit");
+            if (returnAsset) showAssets(returnAsset);
+            returnAsset = null;
+          }
+          if (!editConfirmed) { editConfirmed = true; openDeepLink(); }
+        }, data => { assets.options?.stopSample?.(); assets = data; drawAssets(); },
+        () => {
+          returnAsset = asset;
+          openStage("styling");
+        });
       startMaster("/api/work/" + encodeURIComponent(projectId) + "/master");
-      wireNotes(projectId, () => mode, { cut: cutVideo, edit: editPlayback }, showMode);
+      wireNotes(projectId, () => mode, { cut: cutVideo, edit: editPlayback }, openStage);
       openDeepLink();
       window.addEventListener("hashchange", openDeepLink);
     } catch (error) {
@@ -1490,6 +1845,7 @@ function startSetup(projectId, project, setSetup) {
   const sourceStatus = document.getElementById("source-status");
   const styleForm = document.getElementById("style-form");
   const styleChoice = document.getElementById("style-choice");
+  const styleLibrary = document.getElementById("workspace-style-library");
   const styleInstructions = document.getElementById("style-instructions");
   const stylePin = document.getElementById("style-pin");
   const styleStatus = document.getElementById("style-status");
@@ -1504,9 +1860,9 @@ function startSetup(projectId, project, setSetup) {
   }
 
   function drawVisibility(view) {
-    panel.hidden = !!view.has_source && !!view.style;
+    panel.hidden = false;
     sourceForm.hidden = !!view.has_source;
-    styleForm.hidden = !!view.style;
+    styleForm.hidden = !view.has_source || !!view.style;
   }
 
   function draw(view) {
@@ -1524,8 +1880,10 @@ function startSetup(projectId, project, setSetup) {
     return view;
   }
 
-  async function loadStyles() {
+  async function loadStyles(preferred = styleChoice.value) {
     styleChoice.disabled = true;
+    styleChoice.hidden = false;
+    styleLibrary.hidden = true;
     stylePin.disabled = true;
     styleChoice.replaceChildren(el("option", { value: "", text: t("Loading approved styles…") }));
     try {
@@ -1540,6 +1898,17 @@ function startSetup(projectId, project, setSetup) {
       for (const style of styles) {
         styleChoice.append(el("option", { value: style.id, text: style.name + " (v" + style.version + ")" }));
       }
+      if (styles.some(style => style.id === preferred)) styleChoice.value = preferred;
+      styleLibrary.replaceChildren(...styles.map(style => {
+        const radio = el("input", { type: "radio", name: "workspace-style", value: style.id });
+        radio.checked = style.id === styleChoice.value;
+        radio.addEventListener("change", () => { if (radio.checked) styleChoice.value = style.id; });
+        return el("label", { class: "workspace-style-card" }, radio,
+          el("span", {}, el("strong", { text: style.name }),
+            el("small", { text: t("Version ") + style.version })));
+      }));
+      styleChoice.hidden = true;
+      styleLibrary.hidden = false;
       styleChoice.disabled = false;
       stylePin.disabled = false;
       clearStatus(styleStatus);
@@ -1643,6 +2012,7 @@ function startSetup(projectId, project, setSetup) {
   drawStyle(project.style || null);
   drawVisibility(project);
   if (!project.style) loadStyles();
+  return { loadStyles };
 }
 
 function editorClock(seconds) {
@@ -1663,7 +2033,7 @@ class EditorPlayback extends EventTarget {
   constructor(player) {
     super();
     this.forward = event => this.dispatchEvent(new Event(event.type));
-    this.events = ["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended"];
+    this.events = ["loadedmetadata", "durationchange", "timeupdate", "play", "pause", "ended", "volumechange", "ratechange"];
     this.use(player);
   }
   use(player) {
@@ -1675,6 +2045,67 @@ class EditorPlayback extends EventTarget {
   get currentTime() { return this.player.currentTime; }
   set currentTime(time) { this.player.currentTime = time; }
   get duration() { return this.player.duration; }
+}
+
+function wireTransport(container, currentPlayer, eventSource, fullscreenTarget) {
+  const play = el("button", { type: "button", class: "secondary workspace-icon-button" });
+  const time = el("output", { class: "workspace-clock" });
+  const back = el("button", { type: "button", class: "secondary", text: "−5s",
+    "aria-label": bi("Back five seconds", "Mundur lima detik") });
+  const forward = el("button", { type: "button", class: "secondary", text: "+5s",
+    "aria-label": bi("Forward five seconds", "Maju lima detik") });
+  const rates = [0.5, 1, 1.25, 1.5, 2];
+  const speed = el("select", { "aria-label": bi("Playback speed", "Kecepatan putar") },
+    ...rates.map(rate => el("option", { value: rate, text: rate + "×" })));
+  const sound = el("button", { type: "button", class: "secondary" });
+  const full = el("button", { type: "button", class: "secondary",
+    text: bi("Full screen", "Layar penuh") });
+  const left = el("div", { class: "workspace-transport-group" }, play, back, forward, time);
+  const right = el("div", { class: "workspace-transport-group" }, speed, sound, full);
+  container.append(left, right);
+  function draw() {
+    const player = currentPlayer();
+    const ready = Number.isFinite(player.duration) && player.duration > 0;
+    const label = player.paused ? bi("Play", "Putar") : bi("Pause", "Jeda");
+    const mark = player.paused ? "M8 5l12 7-12 7z" : "M9 5v14m6-14v14";
+    if (play.getAttribute("aria-label") !== label) {
+      play.setAttribute("aria-label", label);
+      play.title = label;
+      play.replaceChildren(svgIcon(mark, 16));
+    }
+    time.textContent = editorClock(player.currentTime) + " / " + (ready ? editorClock(player.duration) : "0:00");
+    sound.textContent = player.muted ? bi("Unmute", "Nyalakan suara") : bi("Mute", "Bisukan");
+    sound.setAttribute("aria-pressed", String(player.muted));
+    speed.value = player.playbackRate || 1;
+    for (const control of [play, back, forward, speed, sound, full]) control.disabled = !ready;
+    full.hidden = typeof fullscreenTarget.requestFullscreen !== "function";
+  }
+  async function toggle() {
+    const player = currentPlayer();
+    if (play.disabled) return;
+    if (!player.paused) { player.pause(); return; }
+    if (player.currentTime >= player.duration) player.currentTime = 0;
+    await player.play().catch(() => {});
+  }
+  function step(seconds) {
+    const player = currentPlayer();
+    player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + seconds));
+  }
+  play.addEventListener("click", toggle);
+  back.addEventListener("click", () => step(-5));
+  forward.addEventListener("click", () => step(5));
+  speed.addEventListener("change", () => { currentPlayer().playbackRate = Number(speed.value); });
+  sound.addEventListener("click", () => { const player = currentPlayer(); player.muted = !player.muted; draw(); });
+  full.addEventListener("click", () => fullscreenTarget.requestFullscreen().catch(() => {}));
+  fullscreenTarget.addEventListener("click", event => {
+    if (event.target.tagName === "VIDEO") toggle();
+  });
+  for (const name of ["timeupdate", "durationchange", "play", "pause", "ended", "volumechange", "ratechange"]) {
+    eventSource.addEventListener(name, draw);
+  }
+  container.hidden = false;
+  draw();
+  return left;
 }
 
 function drawEditorTimeline(node, video, duration, lanes, editor) {
@@ -1716,11 +2147,13 @@ function drawEditorTimeline(node, video, duration, lanes, editor) {
     const track = el("div", { class: "timeline-track", "data-lane": lane });
     for (const segment of segments) {
       const label = segment.kind?.replaceAll("_", " ") || name;
-      const button = el("button", { type: "button", class: "timeline-segment", tabindex: segment.box ? 0 : -1,
+      const button = el("button", { type: "button", class: "timeline-segment", tabindex: segment.box || segment.clip ? 0 : -1,
         "aria-label": label + " · " + editorClock(segment.start), title: label + " · " + editorClock(segment.start) });
       paintTimelineSegment(button, segment, duration);
       if (segment.box && editor) {
         editor.bind(button, track, segment, label);
+      } else if (segment.clip && editor) {
+        editor.bindClip(button, track, segment, label);
       } else {
         button.addEventListener("click", () => { video.currentTime = segment.start; });
         if (editor && segment.kind) button.append(el("span", { class: "timeline-clip-name", text: label }));
@@ -1737,12 +2170,15 @@ function paintTimelineSegment(button, { start, end }, duration) {
   button.style.width = 100 * (end - start) / duration + "%";
 }
 
-function draftComparison(endpoint, panel) {
+function draftComparison(endpoint, panel, stage, pauseMain) {
   const select = el("select", { "aria-label": bi("Previous draft", "Draf sebelumnya") });
   const status = el("p", { class: "meta", role: "status" });
   const older = el("button", { type: "button", class: "secondary",
     text: bi("Load older drafts", "Muat draf lebih lama"), hidden: true });
-  const view = el("div", { class: "draft-compare", hidden: true });
+  const toggle = el("button", { type: "button", class: "secondary", hidden: true,
+    text: bi("Compare", "Bandingkan"), "aria-expanded": "false", "aria-controls": stage.id });
+  const watch = el("button", { type: "button", class: "secondary", text: bi("Watch draft", "Tonton draf") });
+  const view = el("div", { class: "draft-compare" });
   const currentPlayer = el("video", { controls: true, playsinline: true, preload: "metadata",
     "aria-label": bi("Current draft", "Draf saat ini") });
   const previousPlayer = el("video", { muted: true, playsinline: true, preload: "metadata",
@@ -1750,17 +2186,27 @@ function draftComparison(endpoint, panel) {
   previousPlayer.muted = true;
   view.append(el("div", {}, el("p", { text: bi("Current draft", "Draf saat ini") }), currentPlayer),
     el("div", {}, el("p", { text: bi("Previous draft", "Draf sebelumnya") }), previousPlayer));
-  panel.append(status, select, older, view);
+  stage.append(watch, view);
+  panel.append(status, select, toggle, older);
   select.hidden = true;
   let rows = [], active = null, generation = 0;
+  function compare(open) {
+    stage.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = open ? bi("Watch draft", "Tonton draf") : bi("Compare", "Bandingkan");
+    if (open) pauseMain();
+    else { currentPlayer.pause(); previousPlayer.pause(); }
+  }
+  watch.addEventListener("click", () => { compare(false); toggle.focus(); });
+  toggle.addEventListener("click", () => compare(stage.hidden));
   function syncTime() {
-    if (view.hidden || previousPlayer.readyState < 1) return;
+    if (stage.hidden || previousPlayer.readyState < 1) return;
     const time = Math.min(currentPlayer.currentTime, previousPlayer.duration);
     if (Math.abs(previousPlayer.currentTime - time) > 0.12) previousPlayer.currentTime = time;
   }
   function syncPlayback() {
     syncTime();
-    if (view.hidden || currentPlayer.paused || currentPlayer.currentTime >= previousPlayer.duration) {
+    if (stage.hidden || currentPlayer.paused || currentPlayer.currentTime >= previousPlayer.duration) {
       previousPlayer.pause();
     } else if (previousPlayer.paused) {
       previousPlayer.play().catch(() => {});
@@ -1772,8 +2218,8 @@ function draftComparison(endpoint, panel) {
   function redraw() {
     const current = rows.find(row => row.current);
     const chosen = rows.find(row => !row.current && row.id === select.value);
-    view.hidden = !current || !chosen;
-    if (view.hidden) return;
+    toggle.hidden = !current || !chosen;
+    if (toggle.hidden) { compare(false); return; }
     const url = row => endpoint + "/" + row.id + "/video?playback=" + encodeURIComponent(row.playback);
     if (currentPlayer.getAttribute("src") !== url(current)) currentPlayer.src = url(current);
     if (previousPlayer.getAttribute("src") !== url(chosen)) previousPlayer.src = url(chosen);
@@ -1803,7 +2249,7 @@ function draftComparison(endpoint, panel) {
     if (panel.open) load();
     else {
       ++generation;
-      currentPlayer.pause(); previousPlayer.pause();
+      compare(false);
     }
   });
   older.addEventListener("click", () => load(true));
@@ -1823,7 +2269,7 @@ function draftComparison(endpoint, panel) {
   };
 }
 
-function startCutReview(endpoint) {
+function startCutReview(endpoint, confirmStage) {
   const panel = document.getElementById("cut-panel");
   const status = document.getElementById("cut-status");
   const start = document.getElementById("cut-start");
@@ -1831,13 +2277,20 @@ function startCutReview(endpoint) {
   const version = document.getElementById("cut-version");
   const replacement = document.getElementById("cut-replacement");
   const video = document.getElementById("cut-video");
+  wireTransport(document.getElementById("cut-transport"), () => video, video, video.parentElement);
+  video.controls = false;
+  video.addEventListener("loadedmetadata", () => {
+    video.closest(".cut-grid").classList.toggle("cut-portrait", video.videoHeight > video.videoWidth);
+  });
+
   const playbackError = document.getElementById("cut-playback-error");
   const refreshPlayback = document.getElementById("cut-refresh-playback");
   const transcript = document.getElementById("cut-transcript");
   const batch = document.getElementById("cut-batch");
   const clearSelection = document.getElementById("cut-unselect");
   const selectionLabel = document.getElementById("cut-selection");
-  const updateHistory = draftComparison(endpoint, document.getElementById("cut-history"));
+  const updateHistory = draftComparison(endpoint, document.getElementById("cut-history"),
+    document.getElementById("cut-compare-stage"), () => video.pause());
   const selected = new Map();
   const cutTimeline = document.getElementById("cut-timeline");
   let lastWord = null, correctionLocked = true;
@@ -2039,23 +2492,37 @@ function startCutReview(endpoint) {
     let line = el("p");
     let hasTime = false;
     let removal = null;
+    let removalWords = null;
     let wordOrdinal = 0;
     spokenWords = [];
     for (const [i, token] of draft.tokens.entries()) {
       if (token.kind === "removed") {
-        if (removal !== token.removal) {
-          line.append(el("span", { text: t("Removal ") + token.removal + t(" · source ") + timecode(token.source_time) + " " }));
-          if (token.removal) line.append(restore(t("Restore removal ") + token.removal), " ");
+        if (!removalWords || removal !== token.removal) {
+          removalWords = el("span", { class: "transcript-removed-words" });
+          const reasons = {
+            retake: bi("Retake", "Pengambilan ulang"),
+            false_start: bi("False start", "Awal yang salah"),
+            filler: bi("Filler", "Kata pengisi"),
+            manual: bi("Manual cut", "Potongan manual"),
+            pause: bi("Cut with a pause", "Dipotong bersama jeda")
+          };
+          const when = timecode(token.source_time);
+          line.append(el("span", { class: "transcript-removal" },
+            el("span", { class: "transcript-removal-name", text: (reasons[token.reason] || bi("Removed", "Dipotong")) + " · " + when }),
+            removalWords, token.removal ? restore(t("Restore removal ") + token.removal) : null));
           removal = token.removal;
         }
-        line.append(el("span", {}, t("[Removed: "), el("del", {}, wordButton(token, wordOrdinal++)), "] "));
+        removalWords.append(el("span", {}, el("span", { class: "visually-hidden", text: t("[Removed: ") }),
+          el("del", {}, wordButton(token, wordOrdinal++)), el("span", { class: "visually-hidden", text: "]" })), " ");
       }
       else if (token.kind === "pause") {
+        removalWords = null;
         line.append(el("span", { text: bi("[Pause " + token.pause + " · trimmed: " + token.seconds + " s] ",
           "[Jeda " + token.pause + " · dipangkas: " + token.seconds + " dtk] ") }),
           restore(t("Restore pause ") + token.pause), " ");
       }
       else {
+        removalWords = null;
         if (!hasTime) {
           const at = timecode(token.time);
           const seek = el("button", { type: "button", class: "secondary", text: at,
@@ -2076,6 +2543,7 @@ function startCutReview(endpoint) {
         line = el("p");
         hasTime = false;
         removal = null;
+        removalWords = null;
       }
     }
     if (line.hasChildNodes()) lines.append(line);
@@ -2135,11 +2603,12 @@ function startCutReview(endpoint) {
         live(status, result.error + (result.review
           ? t(" The draft is unchanged. Review it or retry the correction.") : ""), "error");
       } else if (result.review) {
-        live(status, approved ? t("Approval saved for this draft.") : t("Draft ready to review."), "muted");
+        status.hidden = true;
       } else {
         live(status, result.can_start ? t("Ready to generate the first draft.")
           : t("Attach one source video and pin a style to start."), "muted");
       }
+      confirmStage(result);
       if (busy) timer = setTimeout(() => refresh(), 2000);
       const state = JSON.stringify([result.stage, result.state, result.review && result.review.id,
         result.review && result.review.approval, result.edit_in_progress]);
@@ -2248,10 +2717,12 @@ function startCutReview(endpoint) {
 }
 
 /* ------------------------------------------------------------ edit preview */
-function startEditReview(endpoint, openProperties) {
+function startEditReview(endpoint, openProperties, confirmStage, showAssets, openStyling) {
   const learning = startLearningReview(endpoint.replace(/\/edit$/, "/learning"));
   const panel = document.getElementById("edit-panel");
   const status = document.getElementById("edit-status");
+  const previewStatus = document.getElementById("edit-preview-status");
+  const stylingProgress = document.getElementById("workspace-styling-progress");
   const header = document.getElementById("edit-stage-header");
   const start = document.getElementById("edit-start");
   const visualOption = document.getElementById("edit-visual-option");
@@ -2264,36 +2735,50 @@ function startEditReview(endpoint, openProperties) {
   const video = document.getElementById("edit-video");
   const timeline = document.getElementById("edit-timeline");
   const historyPanel = document.getElementById("edit-history");
-  const updateHistory = historyPanel && draftComparison(endpoint, historyPanel);
+  const updateHistory = draftComparison(endpoint, historyPanel, document.getElementById("edit-compare-stage"),
+    () => playback.player.pause());
   const overlay = document.getElementById("edit-overlay");
   const cardSelect = document.getElementById("overlay-card");
   const overlayWidth = document.getElementById("overlay-width");
   const overlayTop = document.getElementById("overlay-top");
+  const overlayCenter = document.getElementById("overlay-center");
   const overlayStart = document.getElementById("overlay-start");
   const overlayEnd = document.getElementById("overlay-end");
   const overlayStatus = document.getElementById("overlay-status");
   const overlayReset = document.getElementById("overlay-reset");
   const playback = new EditorPlayback(video);
-  const play = document.getElementById("edit-play");
   const canvas = document.getElementById("edit-live");
   const canvasHandle = document.getElementById("edit-canvas-overlay");
   const resizeHandle = document.getElementById("edit-resize-overlay");
   const canvasStatus = document.getElementById("edit-canvas-status");
   const inspectorEmpty = document.getElementById("edit-inspector-empty");
+  const clipInspector = document.getElementById("edit-clip-inspector");
+  const clipTitle = document.getElementById("edit-clip-title");
+  const clipRange = document.getElementById("edit-clip-range");
+  const trimStart = document.getElementById("edit-trim-start");
+  const trimEnd = document.getElementById("edit-trim-end");
   const undo = el("button", { type: "button", class: "secondary", text: bi("Undo", "Urungkan"), disabled: true });
   const redo = el("button", { type: "button", class: "secondary", text: bi("Redo", "Ulangi"), disabled: true });
   const zoom = el("input", { type: "range", min: 1, max: 5, step: 1, value: 1,
     "aria-label": bi("Timeline zoom", "Skala linimasa") });
-  const toolbar = el("div", { class: "studio-timeline-tools" }, undo, redo, zoom);
+  const split = el("button", { type: "button", class: "secondary",
+    text: bi("Split", "Bagi"), title: bi("Split at the playhead (S)", "Bagi di posisi putar (S)"), hidden: true });
+  const remove = el("button", { type: "button", class: "secondary",
+    text: bi("Delete", "Hapus"), title: bi("Delete selected clip", "Hapus klip terpilih"), hidden: true });
+  const toolbar = el("div", { class: "studio-timeline-tools" }, split, remove, zoom);
+  const transportStart = wireTransport(document.getElementById("edit-transport"), () => playback.player, playback,
+    canvas.parentElement);
+  transportStart.append(undo, redo);
+  video.controls = false;
   const overlayButtons = new Map();
   const draft = new Map();
   const past = [], future = [];
   let livePlayer = null, livePlan = null, editCanApprove = false, fieldError = "";
   let cards = [], overlayReady = false, overlaySubmitting = false, overlayEnabled = false;
   let duration = 0, minimum = 0, timelineLinked = location.hash === "#edit-timeline";
+  let footageInfo = null, selectedClip = null;
 
   function paintTransport() {
-    play.textContent = livePlayer?.paused ? bi("Play", "Putar") : bi("Pause", "Jeda");
     const card = selectedCard();
     const item = card && (draft.get(card.index) || card);
     canvasHandle.hidden = !(livePlayer && overlayEnabled && item &&
@@ -2307,14 +2792,19 @@ function startEditReview(endpoint, openProperties) {
     resizeHandle.style.top = item.box[1] + item.box[3] + "%";
   }
   for (const event of playback.events) playback.addEventListener(event, paintTransport);
-  play.addEventListener("click", () => {
-    if (livePlayer?.paused) livePlayer.play();
-    else livePlayer?.pause();
-  });
 
   function syncLive() {
     if (!livePlayer) return;
-    livePlayer.setPlan({ ...livePlan, cards: livePlan.cards.map((card, index) => {
+    if (livePlan.hostedScene) {
+      const scene = livePlan.hostedScene;
+      livePlayer.update({ ...scene, tracks: scene.tracks.map(track => ({ ...track, items: track.items.map(item => {
+        const edit = draft.get(item.hostedCard);
+        if (!edit) return item;
+        const [x, y, width, height] = edit.box;
+        return { ...item, x: (x + width / 2) * scene.width / 100, y: (y + height / 2) * scene.height / 100,
+          w: width * scene.width / 100, h: height * scene.height / 100, start: edit.start, end: edit.end };
+      }) })) });
+    } else livePlayer.setPlan({ ...livePlan, cards: livePlan.cards.map((card, index) => {
       const item = draft.get(index);
       return item ? { ...card, start: item.start, end: item.end, box: item.box } : card;
     }) });
@@ -2325,15 +2815,16 @@ function startEditReview(endpoint, openProperties) {
     const time = playback.currentTime;
     livePlayer?.dispose?.();
     livePlayer = livePlan = null;
-    canvas.hidden = play.hidden = canvasHandle.hidden = resizeHandle.hidden = true;
+    canvas.hidden = canvasHandle.hidden = resizeHandle.hidden = true;
     video.hidden = false;
     playback.use(video);
     if (video.readyState && time <= video.duration) video.currentTime = time;
   }
   async function showLive(revision) {
+    let plan;
     try {
       const resource = endpoint + "/" + revision + "/composition";
-      const { plan } = await api(resource);
+      ({ plan } = await api(resource));
       if (visibleRevision !== revision) return null;
       if (!plan) {
         canvasStatus.textContent = bi("Playing the rendered draft.", "Sedang memutar draf hasil render.");
@@ -2342,14 +2833,21 @@ function startEditReview(endpoint, openProperties) {
       await import("/assets/editor-player/live.js");
       if (visibleRevision !== revision) return null;
       window.remotion_staticBase = resource + "/media";
+      if (plan.hostedScene) {
+        const scene = plan.hostedScene;
+        for (const asset of Object.values(scene.assets)) {
+          asset.url = resource + "/media/" + (asset.proxy || asset.src).split("/").map(encodeURIComponent).join("/");
+        }
+      }
       const currentTime = video.currentTime;
       video.pause();
       canvas.hidden = false;
       livePlan = plan;
-      livePlayer = window.KembarPlayer.mount(canvas, plan);
+      livePlayer = plan.hostedScene
+        ? window.KembarPlayer.mountScene(canvas, plan.hostedScene)
+        : window.KembarPlayer.mount(canvas, plan);
       livePlayer.currentTime = currentTime;
       playback.use(livePlayer);
-      play.hidden = false;
       video.hidden = true;
       canvasStatus.textContent = "";
       syncLive();
@@ -2360,7 +2858,7 @@ function startEditReview(endpoint, openProperties) {
         canvasStatus.textContent = bi("Playing the rendered draft. Changes appear after rendering.",
           "Sedang memutar draf hasil render. Perubahan muncul setelah dirender.");
       }
-      return null;
+      return plan || null;
     }
   }
 
@@ -2371,7 +2869,136 @@ function startEditReview(endpoint, openProperties) {
     updateOverlay();
   }
 
+  function clipAtPlayhead() {
+    if (!footageInfo) return -1;
+    return selectedClip ?? footageInfo.clips.findIndex(clip => clip.start <= playback.currentTime && playback.currentTime < clip.end);
+  }
+
+  function splitValues() {
+    const index = clipAtPlayhead();
+    const clip = footageInfo?.clips[index];
+    if (!clip) return null;
+    const frame = 1 / footageInfo.fps;
+    const time = Math.round(playback.currentTime / frame) * frame;
+    return time >= clip.start + frame - 1e-5 && time <= clip.end - frame + 1e-5
+      ? { op: "split", index, time } : null;
+  }
+
+  function paintClipControls() {
+    split.hidden = remove.hidden = !footageInfo;
+    const values = splitValues();
+    const clip = selectedClip === null ? null : footageInfo?.clips[selectedClip];
+    const canEdit = overlayEnabled && !draft.size && !fieldError;
+    split.disabled = !canEdit || !values;
+    trimStart.disabled = trimEnd.disabled = !canEdit || !values;
+    remove.disabled = !canEdit || !clip || footageInfo.clips.length < 2;
+    for (const button of timeline.querySelectorAll("[data-clip-index]")) {
+      button.setAttribute("aria-pressed", String(Number(button.dataset.clipIndex) === selectedClip));
+    }
+  }
+  playback.addEventListener("timeupdate", paintClipControls);
+
+  async function editClip(values) {
+    if (!overlayEnabled || !values) return;
+    try {
+      await submitOption("editor_clip", values);
+    } catch (error) {
+      if (error.status === 401) toSignIn();
+      else live(canvasStatus, error.message, "error");
+    }
+  }
+  split.onclick = () => editClip(splitValues());
+  remove.onclick = () => editClip({ op: "remove", index: selectedClip });
+  function trimToPlayhead(edge) {
+    const values = splitValues();
+    if (!values || selectedClip === null) return;
+    editClip({ op: "trim", index: selectedClip, edge, by: values.time - footageInfo.clips[selectedClip][edge] });
+  }
+  trimStart.onclick = () => trimToPlayhead("start");
+  trimEnd.onclick = () => trimToPlayhead("end");
+
+  function selectClip(index) {
+    selectedClip = index;
+    const clip = index === null ? null : footageInfo.clips[index];
+    clipInspector.hidden = !clip;
+    overlay.hidden = !!clip || !cards.length;
+    inspectorEmpty.hidden = !!clip || !!cards.length;
+    if (clip) {
+      clipTitle.textContent = bi("Clip ", "Klip ") + (index + 1);
+      clipRange.textContent = clip.start.toFixed(3) + " – " + clip.end.toFixed(3) + " s";
+      openProperties();
+    }
+    paintClipControls();
+    paintTransport();
+  }
+  timeline.addEventListener("keydown", event => {
+    if (event.target.matches("input") || event.altKey || event.repeat) return;
+    if (!split.disabled && (event.key.toLowerCase() === "s" ||
+        ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "b"))) {
+      event.preventDefault();
+      split.click();
+    } else if (!remove.disabled && ["Backspace", "Delete"].includes(event.key)) {
+      event.preventDefault();
+      remove.click();
+    }
+  });
+
+  function bindClip(button, track, { clip, kind }, label) {
+    const { index, in: source, start, end } = clip;
+    button.dataset.clipIndex = index;
+    button.classList.add("timeline-footage");
+    button.append(el("span", { class: "timeline-handle", "data-edge": "start", "aria-hidden": "true" }),
+      el("span", { class: "timeline-clip-name", text: label || kind }),
+      el("span", { class: "timeline-handle", "data-edge": "end", "aria-hidden": "true" }));
+    let drag, moved;
+    button.addEventListener("click", event => {
+      if (event.detail && moved) return;
+      playback.player.pause();
+      if (event.detail) {
+        const bounds = track.getBoundingClientRect();
+        playback.currentTime = Math.max(start, Math.min(end, (event.clientX - bounds.left) / bounds.width * duration));
+      }
+      selectClip(index);
+    });
+    button.addEventListener("pointerdown", event => {
+      moved = false;
+      const edge = event.target.dataset.edge;
+      if (!edge || !overlayEnabled || draft.size || fieldError || !event.isPrimary || event.button !== 0) return;
+      drag = { id: event.pointerId, x: event.clientX, edge, delta: 0 };
+      button.setPointerCapture(event.pointerId);
+    });
+    button.addEventListener("pointermove", event => {
+      if (!drag || drag.id !== event.pointerId || !overlayEnabled) return;
+      const dx = event.clientX - drag.x;
+      if (Math.abs(dx) < 3 && !moved) return;
+      moved = true;
+      const { fps, clips, source_duration: sourceDuration } = footageInfo;
+      const previous = clips[index - 1];
+      const lower = previous ? previous.in + previous.end - previous.start : 0;
+      const upper = clips[index + 1]?.in ?? sourceDuration;
+      const length = end - start;
+      const delta = Math.round(dx / track.getBoundingClientRect().width * duration * fps) / fps;
+      const [min, max] = drag.edge === "start" ? [lower - source, length - 1 / fps]
+        : [1 / fps - length, upper - source - length];
+      drag.delta = Math.max(min, Math.min(max, delta));
+      paintTimelineSegment(button, { start, end: end + drag.delta * (drag.edge === "start" ? -1 : 1) }, duration);
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      button.addEventListener(type, event => {
+        if (!drag || drag.id !== event.pointerId) return;
+        const { edge, delta } = drag;
+        drag = null;
+        paintTimelineSegment(button, clip, duration);
+        if (event.type === "pointerup" && moved && Math.abs(delta) > 1e-5) {
+          selectClip(index);
+          editClip({ op: "trim", index, edge, by: delta });
+        }
+      });
+    }
+  }
+
   function selectedCard() {
+    if (selectedClip !== null) return null;
     return cards.find(item => String(item.index) === cardSelect.value);
   }
 
@@ -2423,14 +3050,14 @@ function startEditReview(endpoint, openProperties) {
     const card = selectedCard();
     if (!card) return;
     const start = overlayStart.valueAsNumber, end = overlayEnd.valueAsNumber;
-    const width = overlayWidth.valueAsNumber, top = overlayTop.valueAsNumber;
+    const width = overlayWidth.valueAsNumber, top = overlayTop.valueAsNumber, center = overlayCenter.valueAsNumber;
     const height = Math.round(card.box[3] * width / card.box[2] * 1000) / 1000;
-    const x = Math.round((card.box[0] + (card.box[2] - width) / 2) * 1000) / 1000;
-    const geometryChanged = width !== card.box[2] || top !== card.box[1];
+    const x = Math.round((center - width / 2) * 1000) / 1000;
+    const geometryChanged = width !== card.box[2] || top !== card.box[1] || Math.abs(x - card.box[0]) > 0.0005;
     fieldError = timingError(start, end, card) || (geometryChanged &&
-      (!Number.isFinite(width) || !Number.isFinite(top) || width < 8 || width > 87 ||
-       x < 0 || top < 7.9 || top + height > 85.4)
-      ? t("Choose a width and vertical position within the overlay guides.") : "");
+      (!Number.isFinite(width) || !Number.isFinite(top) || !Number.isFinite(center) || width < 8 || width > 87 ||
+       x < 0 || x + width > 100.01 || top < 7.9 || top + height > 85.4)
+      ? bi("Keep the overlay inside the frame guides.", "Posisikan overlay di dalam panduan bingkai.") : "");
     if (!fieldError) {
       if (!geometryChanged && start === card.start && end === card.end) draft.delete(card.index);
       else draft.set(card.index, { index: card.index, start, end,
@@ -2442,6 +3069,8 @@ function startEditReview(endpoint, openProperties) {
   }
 
   function updateOverlay() {
+    approve.disabled = !statusConfirmed || !editCanApprove || overlaySubmitting || !!draft.size || !!fieldError;
+    paintClipControls();
     const card = selectedCard();
     if (!card) return;
     const error = fieldError || (rangeError() ? t("Choose a time that does not overlap another editable overlay.") : "");
@@ -2455,7 +3084,6 @@ function startEditReview(endpoint, openProperties) {
     overlayReset.disabled = !overlayEnabled || (!draft.size && !fieldError);
     undo.disabled = !overlayEnabled || !past.length;
     redo.disabled = !overlayEnabled || !future.length;
-    approve.disabled = !statusConfirmed || !editCanApprove || overlaySubmitting || !!draft.size || !!fieldError;
     paintTransport();
     return error;
   }
@@ -2469,6 +3097,7 @@ function startEditReview(endpoint, openProperties) {
     overlayEnd.value = item.end;
     overlayWidth.value = item.box[2];
     overlayTop.value = item.box[1];
+    overlayCenter.value = item.box[0] + item.box[2] / 2;
     overlayWidth.min = Math.min(8, card.box[2]);
     overlayWidth.max = Math.max(87, card.box[2]);
     overlayTop.min = Math.min(7.9, card.box[1]);
@@ -2485,6 +3114,7 @@ function startEditReview(endpoint, openProperties) {
     overlayButtons.set(card, button);
     let drag = null, dragged = false;
     function select() {
+      if (selectedClip !== null) selectClip(null);
       if (selectedCard() !== card) {
         cardSelect.value = String(card.index);
         showCard();
@@ -2580,14 +3210,17 @@ function startEditReview(endpoint, openProperties) {
   }
   function moveCanvasDrag(event) {
     if (!overlayEnabled || !canvasDrag || canvasDrag.id !== event.pointerId) return;
-    const [, top, width, height] = canvasDrag.box;
+    const [left, top, width, height] = canvasDrag.box;
+    const center = left + width / 2;
     const frame = canvas.getBoundingClientRect();
     if (canvasDrag.resizing) {
       const delta = (event.clientX - canvasDrag.x) * 200 / frame.width;
-      const maximum = Math.min(87, (85.4 - top) * width / height);
+      const maximum = Math.min(87, (85.4 - top) * width / height, center * 2, (100 - center) * 2);
       overlayWidth.value = Math.min(maximum, Math.max(8, width + delta)).toFixed(3);
     } else {
       const delta = (event.clientY - canvasDrag.y) * 100 / frame.height;
+      const horizontal = (event.clientX - canvasDrag.x) * 100 / frame.width;
+      overlayCenter.value = Math.min(100 - width / 2, Math.max(width / 2, center + horizontal)).toFixed(3);
       overlayTop.value = Math.min(85.4 - height, Math.max(7.9, top + delta)).toFixed(3);
     }
     stageFields();
@@ -2598,6 +3231,7 @@ function startEditReview(endpoint, openProperties) {
     else {
       overlayTop.value = canvasDrag.box[1];
       overlayWidth.value = canvasDrag.box[2];
+      overlayCenter.value = canvasDrag.box[0] + canvasDrag.box[2] / 2;
       stageFields();
     }
     canvasDrag = null;
@@ -2610,13 +3244,18 @@ function startEditReview(endpoint, openProperties) {
     }
   }
   canvasHandle.addEventListener("keydown", event => {
-    if (!overlayEnabled || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    if (!overlayEnabled || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
     event.preventDefault();
     const card = selectedCard();
     const item = draft.get(card.index) || card;
     const before = captureDraft();
-    const delta = event.key === "ArrowUp" ? -0.5 : 0.5;
-    overlayTop.value = Math.min(85.4 - item.box[3], Math.max(7.9, item.box[1] + delta)).toFixed(3);
+    const [left, top, width, height] = item.box;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const center = left + width / 2 + (event.key === "ArrowLeft" ? -0.5 : 0.5);
+      overlayCenter.value = Math.min(100 - width / 2, Math.max(width / 2, center)).toFixed(3);
+    } else {
+      overlayTop.value = Math.min(85.4 - height, Math.max(7.9, top + (event.key === "ArrowUp" ? -0.5 : 0.5))).toFixed(3);
+    }
     stageFields();
     record(before);
   });
@@ -2626,14 +3265,19 @@ function startEditReview(endpoint, openProperties) {
     const card = selectedCard();
     const item = draft.get(card.index) || card;
     const before = captureDraft();
-    const [, top, width, height] = item.box;
+    const [left, top, width, height] = item.box;
+    const center = left + width / 2;
     const delta = event.key === "ArrowLeft" ? -0.5 : 0.5;
-    overlayWidth.value = Math.min(87, (85.4 - top) * width / height, Math.max(8, width + delta)).toFixed(3);
+    overlayWidth.value = Math.min(87, (85.4 - top) * width / height, center * 2, (100 - center) * 2,
+      Math.max(8, width + delta)).toFixed(3);
     stageFields();
     record(before);
   });
   async function loadTimeline(revision) {
     cards = [];
+    footageInfo = selectedClip = null;
+    clipInspector.hidden = true;
+    showAssets({});
     draft.clear();
     past.length = future.length = 0;
     fieldError = "";
@@ -2660,24 +3304,57 @@ function startEditReview(endpoint, openProperties) {
       const { lanes } = response.timeline;
       duration = response.timeline.duration;
       const videoSegments = cutSegments(response.timeline.segments, duration);
-      const footage = videoSegments.length ? videoSegments : [{ start: 0, end: duration }];
+      const displayFootage = response.timeline.footage?.clips || (videoSegments.length ? videoSegments : [{ start: 0, end: duration }]);
+      const scene = response.timeline.scene;
       minimum = response.timeline.minimum_overlay_seconds ?? 1.2;
       cards = lanes.cards.filter(card => card.box);
       function drawTracks(plan) {
-        const audio = plan?.music ? [{ start: 0, end: duration, kind: bi("Music", "Musik") }] : [];
-        for (const cue of plan?.sfx || []) {
-          audio.push({ start: cue.t, end: Math.min(duration, cue.t + (cue.dur ?? 0.35)), kind: "SFX" });
-        }
+        const music = plan ? !!plan.music : !!response.timeline.options?.music;
+        const audio = music && !scene ? [{ start: 0, end: duration, kind: bi("Music", "Musik") }] : [];
+        const effects = plan && !scene ? (plan.sfx || []).map(cue => ({ start: cue.t,
+          end: Math.min(duration, cue.t + (cue.dur ?? 0.35)),
+          label: cue.src.split("/").at(-1).replace(/\.wav$/, "") })) : lanes.audio || [];
+        for (const cue of effects) audio.push({ ...cue,
+          kind: cue.music ? bi("Music", "Musik") : SOUND_LABELS[cue.label]?.() || cue.label });
+        const texts = plan && !scene ? (plan.texts || []).filter(item => item.text)
+          .map(item => ({ start: item.start, end: item.end, label: item.text })) : lanes.text || [];
         overlayButtons.clear();
         drawEditorTimeline(timeline, playback, duration, [
-          [bi("Video", "Video"), footage.map((part, index) => ({ ...part,
-            kind: videoSegments.length ? bi("Clip ", "Klip ") + (index + 1) : bi("Approved cut", "Potongan disetujui") })), "video"],
+          [bi("Video", "Video"), displayFootage.map((part, index) => ({ ...part,
+            clip: footageInfo ? { ...part, index } : null,
+            kind: videoSegments.length || footageInfo
+              ? bi("Clip ", "Klip ") + (index + 1) : bi("Approved cut", "Potongan disetujui") })), "video"],
           [bi("Overlays", "Overlay"), lanes.cards, "overlays"],
+          [bi("Text", "Teks"), texts.map(item => ({ ...item, kind: item.label })), "text"],
           [bi("Captions", "Caption"), lanes.captions, "captions"],
           [bi("Zooms", "Zoom"), lanes.zooms, "zooms"],
           [bi("Audio", "Audio"), audio, "audio"]
-        ], { active: cards.length > 0, bind: bindOverlay, toolbar });
+        ], { active: cards.length > 0, bind: bindOverlay, bindClip, toolbar });
         updateOverlay();
+        paintClipControls();
+        showAssets({
+          media: [...displayFootage.map((part, index) => ({ start: part.start, label: bi("Clip ", "Klip ") + (index + 1) })),
+            ...lanes.cards.map(card => ({ start: card.start, label: card.kind.replaceAll("_", " "),
+              open: card.box ? () => overlayButtons.get(card)?.click() : null }))],
+          text: texts,
+          captions: lanes.captions.map((item, index) => ({ start: item.start,
+            label: item.label || (!scene && plan?.captions?.chunks?.[index]?.text)
+              || bi("Caption ", "Caption ") + (index + 1) })),
+          audio: audio.map(item => ({ start: item.start, label: item.kind })),
+          options: {
+            apply: submitOption, time: () => Math.floor(playback.currentTime * 1000) / 1000,
+            caption: plan?.captions?.style || response.timeline.options?.captions || {},
+            looks: response.timeline.caption_looks || {}, cues: response.timeline.sound_cues || [],
+            music, hasEffects: effects.some(item => !item.music),
+            previewSound: cue => {
+              stopSample();
+              playback.player.pause();
+              soundSample = new Audio("/assets/editor-sounds/" + encodeURIComponent(cue) + ".wav");
+              return soundSample.play();
+            },
+            stopSample
+          }
+        });
       }
       overlayStart.max = overlayEnd.max = duration;
       cardSelect.replaceChildren(...cards.map(card => el("option", { value: card.index,
@@ -2688,7 +3365,10 @@ function startEditReview(endpoint, openProperties) {
       showCard();
       lockOverlay(!statusConfirmed);
       showLive(revision).then(plan => {
-        if (plan && visibleRevision === revision) drawTracks(plan);
+        if (plan && visibleRevision === revision) {
+          footageInfo = response.timeline.footage;
+          drawTracks(plan);
+        }
       });
       if (timelineLinked) {
         timelineLinked = false;
@@ -2709,7 +3389,7 @@ function startEditReview(endpoint, openProperties) {
     if (!overlayEnabled || submitting || revisionSubmitting || !visibleRevision || stageFields() || !draft.size) return;
     const revision = visibleRevision;
     const changes = [...draft.values()].map(item => ({ index: item.index, width: item.box[2],
-      top: item.box[1], start: item.start, end: item.end }));
+      top: item.box[1], center: item.box[0] + item.box[2] / 2, start: item.start, end: item.end }));
     overlaySubmitting = true;
     lockOverlay(true);
     notifyReview("edit", true);
@@ -2725,6 +3405,34 @@ function startEditReview(endpoint, openProperties) {
       notifyReview("edit");
     }
   });
+  let soundSample;
+  function stopSample() {
+    soundSample?.pause();
+    soundSample = null;
+  }
+  async function submitOption(option, values) {
+    if (!statusConfirmed || !overlayReady || submitting || revisionSubmitting || overlaySubmitting || !visibleRevision) {
+      throw new Error(bi("Wait for the current draft to finish.", "Tunggu draf saat ini selesai."));
+    }
+    if (draft.size || fieldError) {
+      throw new Error(bi("Apply or discard the overlay changes first.", "Terapkan atau buang perubahan overlay dulu."));
+    }
+    overlaySubmitting = true;
+    stopSample();
+    lockOverlay(true);
+    approve.disabled = true;
+    notifyReview("edit", true);
+    try {
+      await api(endpoint + "/options", { method: "POST", body: { revision: visibleRevision, option, values } });
+      await refresh();
+      if (!stylingProgress.hidden || !stillsBox.hidden) openStyling();
+    } finally {
+      overlaySubmitting = false;
+      lockOverlay(!statusConfirmed);
+      notifyReview("edit");
+    }
+  }
+
   const playbackError = document.getElementById("edit-playback-error");
   const refreshPlayback = document.getElementById("edit-refresh-playback");
   const result = document.getElementById("edit-result");
@@ -2808,6 +3516,7 @@ function startEditReview(endpoint, openProperties) {
     if (lastFailure === message) return;
     lastFailure = message;
     showInlineFailure(status, message, retry);
+    showInlineFailure(previewStatus, message, retry);
   }
 
   function draw(preview, reloadPlayback) {
@@ -2864,6 +3573,7 @@ function startEditReview(endpoint, openProperties) {
       const data = await api(endpoint);
       if (request !== generation) return;
       const busy = data.state === "queued" || data.state === "running" || data.state === "stills_ready";
+      stylingProgress.hidden = !busy || data.state === "stills_ready";
       if (visualConsent && (currentCutRevision !== data.cut_revision || visualEndpoint !== data.visual_endpoint)) {
         visualConsent.checked = false;
       }
@@ -2950,11 +3660,15 @@ function startEditReview(endpoint, openProperties) {
          live(status, t("This preview was made from an older cut. Review the current cut and start styling again."),
           "error");
       } else if (data.review) {
-        status.hidden = true;
+        live(status, bi("Styling complete. The edit is ready to review.", "Styling selesai. Pratinjau siap ditinjau."), "ok");
       } else {
         live(status, data.can_start ? t("Ready to style the approved cut.")
           : t("Approve the current cut and select a named style before styling."), "muted");
       }
+      if (data.review && (busy || data.review.stale || data.error || requestError)) {
+        live(previewStatus, status.textContent, status.dataset.kind);
+      } else clearStatus(previewStatus);
+      confirmStage(data);
       if (busy) timer = setTimeout(() => refresh(), 2000);
       const state = JSON.stringify([data.stage, data.state, data.review && data.review.id,
         data.approval_blocker, data.approval_usable]);
@@ -2964,6 +3678,7 @@ function startEditReview(endpoint, openProperties) {
     } catch (error) {
       if (request !== generation) return;
       if (error.status === 401) { toSignIn(); return; }
+      stylingProgress.hidden = true;
       if (start) start.disabled = true;
       approve.disabled = true;
       statusConfirmed = false;
@@ -2989,6 +3704,8 @@ function startEditReview(endpoint, openProperties) {
         turns.hidden = true;
         renderedTurns = "";
         live(status, t("This edit preview is not available."), "error");
+        live(previewStatus, status.textContent, "error");
+        confirmStage({ state: "idle", review: null });
         return;
       }
       if (visibleRevision) live(version, t("Last loaded preview · ") + short(visibleRevision));
@@ -3507,7 +4224,7 @@ function startLearningReview(endpoint) {
 }
 
 /* -------------------------------------------------------------- references */
-function startReferences() {
+function startReferences(onSaved) {
   const status = document.getElementById("references-status");
   const grid = document.getElementById("reference-grid");
   const fileInput = document.getElementById("reference-files");
@@ -3944,6 +4661,7 @@ function startReferences() {
         "Tersimpan: " + savedStyle.name + ". Sekarang tersedia saat kamu menyiapkan proyek."), "ok");
 
       loadSavedStyles();
+      onSaved?.(savedStyle);
     } catch (error) {
       if (error.status === 401) { toSignIn(); return; }
       save.disabled = false;

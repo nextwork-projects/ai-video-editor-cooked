@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 from time import monotonic, sleep
 
-from . import visual_prep
+from . import editor_scene, visual_prep
 from .config import Config, ConfigError
 from .cut_worker import dump, file_digest, tree_digest
 from .cuts import media_duration
@@ -120,7 +120,7 @@ def apply_operation(plan, operation, directory, words, sound=None):
     An operation the engine cannot honour fails by name and leaves the prior preview in place.
     """
     action = operation["action"]
-    if action in ("caption_size_up", "caption_words_down", "captions_hide"):
+    if action in ("caption_size_up", "caption_words_down", "captions_hide", "editor_captions"):
         return  # already reflected in the rebuilt plan's caption style
     if action == "zoom_off":
         plan["zooms"] = []
@@ -171,7 +171,26 @@ def apply_operation(plan, operation, directory, words, sound=None):
     elif action == "sfx_on":
         import sfx
         import plan as plan_module
-        plan["sfx"] = plan_module.place_sfx(plan, words, sfx.kit(Path(directory)), sound)
+        manual = [cue for cue in plan.get("sfx", []) if cue.get("editor_added")]
+        plan["sfx"] = plan_module.place_sfx(plan, words, sfx.kit(Path(directory)), sound) + manual
+    elif action == "editor_sound":
+        import sfx
+        values = operation["guidance"]
+        duration = plan["durationInFrames"] / plan["fps"]
+        if values["cue"] not in sfx.KIT or not 0 <= values["time"] < duration:
+            raise EditError("processing_failed")
+        sfx.kit(Path(directory))
+        plan.setdefault("sfx", []).append({"t": values["time"], "src": f".sfx/{values['cue']}.wav",
+                                          "editor_added": True})
+    elif action == "editor_text":
+        values = operation["guidance"]
+        duration = plan["durationInFrames"] / plan["fps"]
+        end = min(duration, values["time"] + values["duration"])
+        if end - values["time"] < 0.499:
+            raise EditError("processing_failed")
+        plan.setdefault("texts", []).append({"kind": "label", "text": values["text"].strip(),
+            "style": values["look"], "start": values["time"], "end": end, "size_pct": values["size_pct"],
+            "x_pct": 50, "y_pct": values["y_pct"], "width_pct": 84, "color": "#FFFFFF"})
     else:
         raise EditError("processing_failed")
 
@@ -312,7 +331,7 @@ def _archive_workspace(directory, archive_path):
             path = directory / name
             if path.is_file():
                 z.write(path, name)
-        for folder in ("images", ".sfx"):
+        for folder in ("images", ".sfx", "media"):
             base = directory / folder
             if base.is_dir():
                 for path in sorted(base.rglob("*")):
@@ -331,6 +350,26 @@ def _extract_archive(archive_path, directory):
             if info.filename.startswith("/") or ".." in parts:
                 continue
             z.extract(info, directory)
+
+
+def _render_scene(directory, document, command, *, stills=False):
+    from importlib import import_module
+
+    scene = import_module("plugins.ai-editor.lib.ai_editor.scene")
+    public, props = scene.stage(directory, document)
+    renderer = directory / "remotion" / "render.mjs"
+    renderer_directory = renderer.parent.resolve()
+    if not stills:
+        command("node", renderer, "local", public, props, directory / "render.mp4", cwd=renderer_directory)
+        return
+    folder = directory / "stills"
+    frames = max(1, round(document["duration"] * document["fps"]))
+    labels = {str(frame): f"{frame / document['fps']:.2f}s"
+              for frame in (0, frames // 2, frames - 1)}
+    command("node", renderer, "stills", public, props, folder, *(f"{frame}={frame}" for frame in labels),
+            cwd=renderer_directory)
+    dump(folder / "labels.json", labels)
+    command(sys.executable, SCRIPTS / "sheet.py", directory, "--plan", "plan.json")
 
 
 class Engine:
@@ -366,11 +405,11 @@ class Engine:
                 raise subprocess.TimeoutExpired("edit_pipeline", budget)
             return seconds
 
-        def command(*args, capture=False, allow_failure=False, max_seconds=None):
+        def command(*args, capture=False, allow_failure=False, max_seconds=None, cwd=directory):
             timeout = remaining()
             if max_seconds is not None:
                 timeout = min(timeout, max_seconds)
-            with subprocess.Popen([str(arg) for arg in args], cwd=directory, env=env, umask=0o077,
+            with subprocess.Popen([str(arg) for arg in args], cwd=cwd, env=env, umask=0o077,
                                   start_new_session=True, stdin=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE if capture else subprocess.DEVNULL) as task:
@@ -498,9 +537,19 @@ class Engine:
         except Exception as exc:
             print(f"music bed skipped: {type(exc).__name__}", file=sys.stderr)
         operations = operations or []
+        scene_ops = []
         for operation in operations:
-            apply_operation(plan_data, operation, directory, words, sound=style.get("sound"))
-        if operations and revision_detail(plan_data) != operations[-1]["detail"]:
+            action = operation["action"]
+            if action == editor_scene.ACTION or (scene_ops and action in editor_scene.SCENE_ACTIONS):
+                scene_ops.append(operation)
+            else:
+                apply_operation(plan_data, operation, directory, words, sound=style.get("sound"))
+                if action == "sfx_off":
+                    scene_ops = [op for op in scene_ops if op["action"] != "editor_sound"]
+        detail = revision_detail(plan_data)
+        if any(op["action"] == "editor_sound" for op in scene_ops):
+            detail["sound"] = "on"
+        if operations and detail != operations[-1]["detail"]:
             raise EditError("processing_failed")
         # Caption contrast treatment (upstream plan.main): pages that would read
         # under target on the footage behind them get its smallest treatment.
@@ -511,7 +560,6 @@ class Engine:
                 print(line, file=sys.stderr)
         except Exception as exc:  # noqa: BLE001
             print(f"caption treatment skipped: {type(exc).__name__}", file=sys.stderr)
-        dump(directory / "plan.json", plan_data)
         face_file = directory / "face.json"
         face_data = json.loads(face_file.read_text()) if face_file.is_file() else None
         findings = check.check_plan(plan_data, face=face_data if any(
@@ -519,6 +567,9 @@ class Engine:
             cuts=cuts_list, edit=str(directory))
         if any(f.get("level") == "FAIL" for f in findings):
             raise EditError("processing_failed")
+        if scene_ops:
+            plan_data[editor_scene.SCENE_KEY] = editor_scene.build_scene(directory, plan_data, cut_manifest, scene_ops)
+        dump(directory / "plan.json", plan_data)
         # Surface plan-vs-style differences to the worker log (upstream prints
         # the style_check report; an agent fixes those lines, hosted logs them).
         try:
@@ -528,6 +579,11 @@ class Engine:
             print(f"style check skipped: {type(exc).__name__}", file=sys.stderr)
         if self.renderer is not None:
             video = Path(self.renderer(directory, directory / "plan.json", env, remaining()))
+        elif scene_ops:
+            _render_scene(directory, plan_data[editor_scene.SCENE_KEY], command, stills=stills_only)
+            if stills_only:
+                raise _StillsReady(directory / "plan.json", directory / "stills" / "sheet.png")
+            video = directory / "render.mp4"
         else:
             # Stills gate (upstream step 5): rendered stills must pass check.py
             # plan before anything is rendered or published.
@@ -563,13 +619,16 @@ class Engine:
         plan_sha = file_digest(directory / "plan.json")
         cut_sha = file_digest(cut_path)
         artifact = {"sha256": file_digest(video), "bytes": video.stat().st_size}
-        if not 0 < artifact["bytes"] <= MAX_BYTES or abs(
-                media_duration(video) - plan_data["durationInFrames"] / plan_data["fps"]) > 0.5:
+        scene = plan_data.get(editor_scene.SCENE_KEY)
+        duration = scene["duration"] if scene else plan_data["durationInFrames"] / plan_data["fps"]
+        if not 0 < artifact["bytes"] <= MAX_BYTES or abs(media_duration(video) - duration) > 0.5:
             raise EditError("processing_failed")
         engine_sha, lock_sha = _engine_digest()
         ffmpeg = command("ffmpeg", "-version", capture=True).decode().splitlines()[0]
         ffprobe = command("ffprobe", "-version", capture=True).decode().splitlines()[0]
         sfx_state = "on" if plan_data.get("sfx") else "off"
+        if scene and operations:
+            sfx_state = operations[-1]["detail"]["sound"]
         music_state = "on" if plan_data.get("music") else "off"
         behavior = {
             "captions": f"{len(plan_data['captions']['chunks'])} captions",
@@ -581,7 +640,7 @@ class Engine:
             "engine_commit": "cooked-pinned-style-edit", "engine_sha256": engine_sha,
             "dependency_lock_sha256": lock_sha, "runtime": f"{sys.platform} python {sys.version.split()[0]}",
             "ffmpeg": ffmpeg, "ffprobe": ffprobe, "renderer": type(self.renderer).__name__
-            if self.renderer is not None else "cooked-edit.py-render",
+            if self.renderer is not None else ("cooked-scene-render" if scene else "cooked-edit.py-render"),
             "style_id": snapshot["style_id"], "style_version": snapshot["version"],
             "guidance_digest": snapshot["guidance_digest"],
             "instructions_digest": snapshot["instructions_digest"],
@@ -631,8 +690,8 @@ class Engine:
                 raise subprocess.TimeoutExpired("edit_pipeline", budget)
             return seconds
 
-        def command(*args, capture=False):
-            with subprocess.Popen([str(arg) for arg in args], cwd=directory, env=env, umask=0o077,
+        def command(*args, capture=False, cwd=directory):
+            with subprocess.Popen([str(arg) for arg in args], cwd=cwd, env=env, umask=0o077,
                                   start_new_session=True, stdin=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE if capture else subprocess.DEVNULL) as task:
@@ -659,10 +718,13 @@ class Engine:
         link = directory / "remotion"
         if shared.is_dir() and not link.exists():
             link.symlink_to(shared, target_is_directory=True)
-        command(sys.executable, SCRIPTS / "edit.py", "render", str(directory),
-                "--plan", "plan.json")
-        command(sys.executable, SCRIPTS / "check.py", "render", str(directory),
-                "--plan", "plan.json", "--style", str(directory / "style.json"))
+        if document := plan_data.get(editor_scene.SCENE_KEY):
+            _render_scene(directory, document, command)
+        else:
+            command(sys.executable, SCRIPTS / "edit.py", "render", str(directory),
+                    "--plan", "plan.json")
+            command(sys.executable, SCRIPTS / "check.py", "render", str(directory),
+                    "--plan", "plan.json", "--style", str(directory / "style.json"))
         return self._finish(job, snapshot, plan_data, cut_path, directory,
                             operations or [], directory / "render.mp4", command)
 

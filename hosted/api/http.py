@@ -64,7 +64,9 @@ EDIT_COMPOSITION = re.compile(r"^/api/work/([0-9a-f]{32})/edit/([0-9a-f]{32})/co
 EDIT_COMPOSITION_MEDIA = re.compile(EDIT_COMPOSITION.pattern[:-1] + r"/media/([^?]+)$")
 PLAYER_BUNDLE = re.compile(r"^/assets/editor-player/(live\.js|chunks/[\w-]+\.js)$")
 PLAYER_FONT = re.compile(r"^/assets/editor-fonts/(s/[a-z0-9]+/v[0-9]+/[\w-]+\.(woff2|woff|ttf|otf))$")
+SOUND_SAMPLE = re.compile(r"^/assets/editor-sounds/([a-z-]{2,16})\.wav$")
 EDIT_OVERLAY = re.compile(r"^/api/work/([0-9a-f]{32})/edit/overlay$")
+EDIT_OPTIONS = re.compile(r"^/api/work/([0-9a-f]{32})/edit/options$")
 MASTER = re.compile(r"^/api/work/([0-9a-f]{32})/master$")
 MASTER_DOWNLOAD = re.compile(r"^/api/work/([0-9a-f]{32})/master/([0-9a-f]{32})/(video|export)$")
 EDIT_STATUS = re.compile(r"^/api/work/([0-9a-f]{32})/edit$")
@@ -342,6 +344,16 @@ class Handler(BaseHTTPRequestHandler):
                     raise Refused(404, "not_found") from None
                 self._send(200, body, content_type="font/" + match[2])
                 return
+            if match := SOUND_SAMPLE.fullmatch(path):
+                self._require_principal()
+                from ..editor_options import sound_sample
+                from ..edits import EditError
+                try:
+                    body = sound_sample(match[1])
+                except EditError:
+                    raise Refused(404, "not_found") from None
+                self._send(200, body, content_type="audio/wav")
+                return
             if path.startswith("/assets/"):
                 name = path[len("/assets/"):]
                 if name not in ASSET_NAMES:
@@ -610,6 +622,14 @@ class Handler(BaseHTTPRequestHandler):
                                       selection=payload.get("selection"))
                 status = 202 if "outcome" in answer and answer["outcome"] == "queued" else 200
                 self._json(status, answer)
+                return
+            if match := EDIT_OPTIONS.fullmatch(path):
+                principal = self._require_principal()
+                if (set(payload) != {"revision", "option", "values"}
+                        or type(payload["option"]) is not str or type(payload["values"]) is not dict):
+                    raise Refused(400, "invalid_request", "Send the revision and its editor settings.")
+                answer = self.app.edit(principal, match[1], "options", **payload)
+                self._json(202 if answer["outcome"] == "queued" else 200, answer)
                 return
             if match := EDIT_OVERLAY.fullmatch(path):
                 principal = self._require_principal()

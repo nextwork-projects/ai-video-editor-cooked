@@ -570,7 +570,7 @@ class Application:
 
     def edit(self, principal, project_id, action, *, revision=None, text=None, consent=False,
              playback=None, visual_endpoint=None, before=None, index=None, width=None, top=None, timing=None,
-             asset_name=None, changes=None):
+             asset_name=None, changes=None, option=None, values=None):
         self._require(principal)
         try:
             if action == "status":
@@ -589,6 +589,9 @@ class Application:
                 return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
             if action == "overlay_batch":
                 job_id, replayed = self.parts.edits.overlays(principal, project_id, revision, changes)
+                return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
+            if action == "options":
+                job_id, replayed = self.parts.edits.editor_options(principal, project_id, revision, option, values)
                 return {"job_id": job_id, "outcome": "replayed" if replayed else "queued"}
             if action == "video":
                 return self.parts.edits.playback(principal, project_id, revision, playback)
@@ -630,6 +633,7 @@ class Application:
                       "needs_clarification": 422, "unsupported_revision": 422,
                       "revision_egress_not_consented": 422, "provider_decision_invalid": 422,
                       "no_change": 422, "overlay_bounds": 422, "overlay_time": 422, "overlay_overlap": 422,
+                      "editor_option_invalid": 422,
                       "interpretation_unavailable": 503, "visual_prep_unavailable": 503}.get(error.code, 409)
             raise ApiError(status, error.code, error.message, guidance=error.guidance) from None
 
