@@ -28,7 +28,7 @@ export type Item = {
   motion?: string; card?: Card; look?: Record<string, unknown>;
 };
 export type Track = { id: string; kind: "visual" | "audio" | "captions"; name?: string; hidden?: boolean; muted?: boolean; locked?: boolean;
-  magnet?: boolean; items: Item[] };
+  magnet?: boolean; plan?: boolean; items: Item[] };
 export type SceneDoc = { width: number; height: number; fps: number; duration: number; background?: string; assets: Record<string, Asset>;
   tracks: Track[] };
 
@@ -286,7 +286,7 @@ export const SceneEdit: React.FC<SceneDoc> = ({ tracks, assets, background }) =>
       premountFor={premount && pre ? pre : undefined}>{child}</Sequence>);
   return (
     <AbsoluteFill style={{ backgroundColor: background ?? "#000000", overflow: "hidden" }}>
-      {tracks.map((tr) => (
+      {tracks.filter((tr) => !tr.plan).map((tr) => (   // a plan row: already in the draft's pixels, the timeline only
         <AbsoluteFill key={tr.id}>
           {tr.items.map((it) => {
             const a = it.asset ? assets[it.asset] : undefined;

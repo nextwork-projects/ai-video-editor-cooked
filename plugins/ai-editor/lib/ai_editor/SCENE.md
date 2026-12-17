@@ -225,6 +225,12 @@ already covered keep their framing. Each zoom key is scaled about its own zoom's
   or the cut's decisions), framing and grade on each clip, zooms as keys on the clips they fall in, each card as an image or video item, each text as a text item, captions as one captions item, every
   sound as an audio item.
 - Any other draft becomes a scene with its MP4 as clips on the bottom track and its hand edits as items (above).
+- Plan rows: when `<edit>/overlays.json` is there (a Remotion draft's overlays, written by the YouTube side), the MP4
+  draft also gets one visual track per row with `"plan": true`, top row on top. Each item is an image (its thumb) or
+  a shape (no thumb), with `plan_id` and `ref` kept as written. The timeline draws them and move, trim and delete
+  work. The player, stills and export never draw them: the pixels are already in the MP4 (`stage` drops them, and so
+  does the `Scene` composition). No magnet. New items never land on a plan row, and a plan block only moves to
+  another plan row. A rebuild for a new draft takes the rows from the new overlays.json, not from the old scene.
 - A skill writes a scene, never a flattened MP4: SCENE-SKILLS.md (what changes in a house skill).
 - `scene.py` is also the helper skills call: `Scene(w, h, fps)`, `.video(src, ...)`, `.image(...)`,
   `.text(...)`, `.audio(...)`, `.captions(...)`, `.save(edit)`.

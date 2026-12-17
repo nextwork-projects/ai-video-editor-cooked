@@ -186,10 +186,10 @@ SC.size=function(){const o=$('scover'),r=$('scl').getBoundingClientRect(),P=o.pa
   SC.vis={l:(L.left-x0)/k,t:(L.top-y0)/k,r:(L.right-x0)/k,b:(tb-y0)/k}};   // the part of the stage a handle can show on, in frame pixels
 new ResizeObserver(()=>{if(SC.on){SC.size();SC.draw()}}).observe($('scl'));
 const scNow=()=>v.currentTime;
-const scAt=t=>scAll().filter(o=>scVis(o.it)&&o.tr.kind==='visual'&&!o.tr.hidden&&o.it.start<=t+1e-4&&t<o.it.end);   // bottom first
+const scAt=t=>scAll().filter(o=>scVis(o.it)&&o.tr.kind==='visual'&&!o.tr.hidden&&!o.tr.plan&&o.it.start<=t+1e-4&&t<o.it.end);   // bottom first; a plan row is in the draft's pixels, never on the stage
 function scHit(px,py,t){return scAt(t).filter(o=>{const g=scGeo(o.it,t),a=-g.r*Math.PI/180,dx=px-g.x,dy=py-g.y,lx=dx*Math.cos(a)-dy*Math.sin(a),ly=dx*Math.sin(a)+dy*Math.cos(a);
   return Math.abs(lx)<=g.w/2&&Math.abs(ly)<=g.h/2}).reverse()}   // top first
-SC.draw=function(guides){if(!SC.on)return;guides=guides||SC.drag&&SC.gd;const t=scNow(),o=$('scover'),ids=[...SC.sel].filter(id=>{const q=scGet(id);return q&&scVis(q.it)&&q.it.start<=t+1e-4&&t<q.it.end});
+SC.draw=function(guides){if(!SC.on)return;guides=guides||SC.drag&&SC.gd;const t=scNow(),o=$('scover'),ids=[...SC.sel].filter(id=>{const q=scGet(id);return q&&!q.tr.plan&&scVis(q.it)&&q.it.start<=t+1e-4&&t<q.it.end});
   let h='';
   ids.forEach((id,n)=>{const it=scGet(id).it,g=scGeo(it,t),cr=SC.crop&&ids.length===1&&/^(video|image)$/.test(it.type),c=it.crop||{l:0,t:0,r:0,b:0};
     if(cr){const fw=g.w/Math.max(.02,1-c.l-c.r),fh=g.h/Math.max(.02,1-c.t-c.b);h+=`<div class="scghost" style="left:${g.x-g.w/2-c.l*fw}px;top:${g.y-g.h/2-c.t*fh}px;width:${fw}px;height:${fh}px;transform-origin:${g.w/2+c.l*fw}px ${g.h/2+c.t*fh}px;transform:rotate(${g.r}deg)"></div>`}
@@ -371,7 +371,8 @@ $('edtracks').addEventListener('pointerdown',e=>{const el=e.target.closest('.eit
       const tk=document.elementsFromPoint(ev.clientX,ev.clientY).find(x=>x.classList&&x.classList.contains('etrack')),E=$('edtracks'),qk=q.tr.kind;
       document.querySelectorAll('.etrack.scdrop').forEach(x=>x.classList.remove('scdrop'));dest=null;
       if(Math.abs(ev.clientY-y0)>10&&SC.sel.size===1&&qk!=='captions'){E.dataset.ld=qk==='audio'?'sca':'scv';
-        if(tk&&tk.dataset.new===qk)dest={new:qk};else if(tk&&tk.dataset.sctk&&tk.dataset.kind===qk&&tk.dataset.sctk!==q.tr.id)dest={id:tk.dataset.sctk};if(dest&&tk)tk.classList.add('scdrop')}}
+        const same=k=>!!(SC.s.tracks.find(x=>x.id===k)||{}).plan===!!q.tr.plan;   // a plan row's block stays on plan rows, anything else off them
+        if(tk&&tk.dataset.new===qk&&!q.tr.plan)dest={new:qk};else if(tk&&tk.dataset.sctk&&tk.dataset.kind===qk&&tk.dataset.sctk!==q.tr.id&&same(tk.dataset.sctk))dest={id:tk.dataset.sctk};if(dest&&tk)tk.classList.add('scdrop')}}
     else{const it0=scAll(b0).find(o=>o.it.id===id).it;dt=snapDt(ev,side,it0.start,it0.end,dt,ps,W0);scTrim(SC.s,id,side,dt);const n=scGet(id).it;v.currentTime=Math.max(0,side==='l'?n.start:n.end-.01)}
     SC.show(true);SC.tl()};
   const up=async()=>{document.removeEventListener('pointermove',mv,true);document.removeEventListener('pointerup',up,true);SC.drag=0;edHold=0;delete $('edtracks').dataset.ld;
@@ -592,10 +593,10 @@ $('ibody').addEventListener('click',e=>{if(!SC.on)return;const B=$('ibody'),k=e.
 // when it fits
 const scLK=t=>t==='text'?'text':t==='audio'?'audio':t==='captions'?'captions':'media';
 function scPlace(s,type,a,b,pref,spans){spans=spans||[[a,b]];const k=scLK(type),kind=k==='audio'?'audio':k==='captions'?'captions':'visual',main=s.tracks.find(x=>x.kind==='visual');
-  const fits=t=>t.kind===kind&&!t.locked&&!(kind==='audio'?t.muted:t.hidden)&&!(kind==='visual'&&(t.magnet??t===main))&&t.items.every(i=>scLK(i.type)===k)&&!t.items.some(i=>spans.some(([a,b])=>i.start<b-1e-3&&i.end>a+1e-3));
+  const fits=t=>t.kind===kind&&!t.plan&&!t.locked&&!(kind==='audio'?t.muted:t.hidden)&&!(kind==='visual'&&(t.magnet??t===main))&&t.items.every(i=>scLK(i.type)===k)&&!t.items.some(i=>spans.some(([a,b])=>i.start<b-1e-3&&i.end>a+1e-3));
   const pt=pref&&s.tracks.find(x=>x.id===pref);if(pt&&fits(pt))return pt;
   const hit=pref!=='new'&&[...s.tracks].reverse().find(fits);if(hit)return hit;
-  const mine=s.tracks.map((t,i)=>t.kind===kind&&t.items.length&&t.items.every(x=>scLK(x.type)===k)&&!(kind==='visual'&&(t.magnet??t===main))?i:-1).filter(i=>i>=0),kinds=s.tracks.map(t=>t.kind);
+  const mine=s.tracks.map((t,i)=>t.kind===kind&&!t.plan&&t.items.length&&t.items.every(x=>scLK(x.type)===k)&&!(kind==='visual'&&(t.magnet??t===main))?i:-1).filter(i=>i>=0),kinds=s.tracks.map(t=>t.plan?'plan':t.kind);   // plan rows stay on top
   const idx=mine.length?mine[mine.length-1]+1:kind==='visual'?kinds.lastIndexOf('visual')+1:s.tracks.length;
   const base={text:'Text',audio:'Audio',media:type==='image'?'Images':type==='video'?'Video':'Shapes'}[k]||'Track',names=new Set(s.tracks.map(t=>t.name));let name=base;for(let n=2;names.has(name);n++)name=base+' '+n;
   const tr={id:scId(kind==='audio'?'a':'v'),kind,name,items:[],locked:false,...(kind==='audio'?{muted:false}:{hidden:false})};s.tracks.splice(idx,0,tr);return tr}
