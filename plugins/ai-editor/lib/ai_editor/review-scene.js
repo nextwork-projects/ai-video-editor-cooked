@@ -18,6 +18,7 @@ body.scene #hits,body.scene #tlayer,body.scene #tedit,body.scene #clayer,body.sc
 .scbox i[data-h=rot]{border-radius:50%;cursor:grab}.scbox i[data-h=rot]::before{content:"";position:absolute;left:50%;top:100%;width:calc(1.5px / var(--k));height:calc(18px / var(--k));background:#FFFFFF}
 .scbox i[data-h=rot].dn::before{top:auto;bottom:100%}.scbox.crop i{background:#FFD60A}.scghost{position:absolute;outline:calc(1px / var(--k)) dashed rgba(255,255,255,.6);background:rgba(0,0,0,.35);pointer-events:none}
 .scg{position:absolute;background:#FF2D92;pointer-events:none}
+.scpg{position:absolute;inset:0;background:rgba(255,255,255,.18) center/100% 100% no-repeat;opacity:.6;pointer-events:none}.scpg.rd{border-radius:50%}   /* a plan block's ghost: where its pixels go on the next render */
 .sced{position:absolute;outline:calc(1.5px / var(--k)) dashed rgba(255,255,255,.95);outline-offset:calc(3px / var(--k));white-space:pre-wrap;overflow-wrap:anywhere;caret-color:#FFFFFF;cursor:text}
 .eitem.sc{cursor:grab;overflow:visible}.eitem.sc>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;pointer-events:none}.eitem.sc.sel{outline:2px solid #FFFFFF;outline-offset:1px;z-index:2}
 .eitem.sc::before,.eitem.sc::after{content:"";position:absolute;top:0;bottom:0;width:8px;cursor:ew-resize;z-index:2}.eitem.sc::before{left:-1px}.eitem.sc::after{right:-1px}
@@ -174,7 +175,7 @@ SC.check=async function(){const want=!!(S&&view&&isCur()&&S.stage==='edit'&&!S.s
     if(!window.CookedLive||!CookedLive.mountScene)await import('/live/live.js');if(!SC.pl)SC.pl=CookedLive.mountScene($('scl'),SC.s);else SC.pl.update(SC.s);
     if(!SC.on){SC.on=true;if(LV.on){LV.on=false;LV.shim&&LV.shim.pause();document.body.classList.remove('live')}document.body.classList.add('scene');v.use(SC.pl);SC.size();SC.draw();SC.insp()}
     $('edtracks')._h=null;renderEdTracks();return true}catch(e){console.warn('scene mode off:',e);return SC.off()}};
-SC.off=function(){if(SC.on){SC.on=false;document.body.classList.remove('scene');v.use(null);SC.pl&&SC.pl.pause();SC.sel.clear();SC.crop=false;$('edtracks')._h=null;$('scover').innerHTML=''}return false};
+SC.off=function(){if(SC.on){SC.on=false;document.body.classList.remove('scene');v.use(null);SC.pl&&SC.pl.pause();SC.sel.clear();SC.crop=false;$('edtracks')._h=null;$('scover').innerHTML=''}SC.lay();return false};
 SC.fetch=async function(){try{const j=await (await fetch('/scene'+SCQ())).json();if(j&&j.tracks){SC.s=j;SC.show()}}catch(e){}};
 // the scene drawn: the player at once, the boxes, the rows, the inspector, the transcript's struck words
 SC.show=function(fast){if(!SC.on)return;const s=SC.edit?scCopy(SC.s):SC.s;if(SC.edit){const o=scAll(s).find(o=>o.it.id===SC.edit);if(o)o.it.opacity=0}
@@ -187,17 +188,18 @@ SC.size=function(){const o=$('scover'),r=$('scl').getBoundingClientRect(),P=o.pa
 new ResizeObserver(()=>{if(SC.on){SC.size();SC.draw()}}).observe($('scl'));
 const scNow=()=>v.currentTime;
 const scAt=t=>scAll().filter(o=>scVis(o.it)&&o.tr.kind==='visual'&&!o.tr.hidden&&!o.tr.plan&&o.it.start<=t+1e-4&&t<o.it.end);   // bottom first; a plan row is in the draft's pixels, never on the stage
-function scHit(px,py,t){return scAt(t).filter(o=>{const g=scGeo(o.it,t),a=-g.r*Math.PI/180,dx=px-g.x,dy=py-g.y,lx=dx*Math.cos(a)-dy*Math.sin(a),ly=dx*Math.sin(a)+dy*Math.cos(a);
+const scPlanAt=t=>[...SC.sel].map(scGet).filter(q=>q&&q.tr.plan&&!q.tr.hidden&&q.it.start<=t+1e-4&&t<q.it.end);   // a picked plan block: its box on the stage
+function scHit(px,py,t){return [...scAt(t),...scPlanAt(t)].filter(o=>{const g=scGeo(o.it,t),a=-g.r*Math.PI/180,dx=px-g.x,dy=py-g.y,lx=dx*Math.cos(a)-dy*Math.sin(a),ly=dx*Math.sin(a)+dy*Math.cos(a);
   return Math.abs(lx)<=g.w/2&&Math.abs(ly)<=g.h/2}).reverse()}   // top first
-SC.draw=function(guides){if(!SC.on)return;guides=guides||SC.drag&&SC.gd;const t=scNow(),o=$('scover'),ids=[...SC.sel].filter(id=>{const q=scGet(id);return q&&!q.tr.plan&&scVis(q.it)&&q.it.start<=t+1e-4&&t<q.it.end});
+SC.draw=function(guides){if(!SC.on)return;guides=guides||SC.drag&&SC.gd;const t=scNow(),o=$('scover'),ids=[...SC.sel].filter(id=>{const q=scGet(id);return q&&scVis(q.it)&&q.it.start<=t+1e-4&&t<q.it.end});
   let h='';
-  ids.forEach((id,n)=>{const it=scGet(id).it,g=scGeo(it,t),cr=SC.crop&&ids.length===1&&/^(video|image)$/.test(it.type),c=it.crop||{l:0,t:0,r:0,b:0};
+  ids.forEach((id,n)=>{const it=scGet(id).it,g=scGeo(it,t),pl=!!it.plan_id,cr=SC.crop&&!pl&&ids.length===1&&/^(video|image)$/.test(it.type),c=it.crop||{l:0,t:0,r:0,b:0};
     if(cr){const fw=g.w/Math.max(.02,1-c.l-c.r),fh=g.h/Math.max(.02,1-c.t-c.b);h+=`<div class="scghost" style="left:${g.x-g.w/2-c.l*fw}px;top:${g.y-g.h/2-c.t*fh}px;width:${fw}px;height:${fh}px;transform-origin:${g.w/2+c.l*fw}px ${g.h/2+c.t*fh}px;transform:rotate(${g.r}deg)"></div>`}
-    const hs=ids.length>1?[]:it.type==='text'?['nw','ne','se','sw','e','w']:['nw','ne','se','sw','n','e','s','w'],P={nw:[0,0],n:[50,0],ne:[100,0],e:[100,50],se:[100,100],s:[50,100],sw:[0,100],w:[0,50]};
+    const hs=ids.length>1?[]:pl?['nw','ne','se','sw']:it.type==='text'?['nw','ne','se','sw','e','w']:['nw','ne','se','sw','n','e','s','w'],P={nw:[0,0],n:[50,0],ne:[100,0],e:[100,50],se:[100,100],s:[50,100],sw:[0,100],w:[0,50]};
         // a box bigger than the stage (zoomed footage): its handles come in to the edge you can see, so a corner is always there to drag
     const V=SC.vis,m=14/SC.k,cl=(p,lo,hi,a0,len)=>V&&!g.r?Math.max(lo+m,Math.min(hi-m,a0+p/100*len))-a0:p/100*len,hx=p=>cl(p,V&&V.l,V&&V.r,g.x-g.w/2,g.w),hy=p=>cl(p,V&&V.t,V&&V.b,g.y-g.h/2,g.h);
     const up=g.y-g.h/2<30/SC.k||V&&!g.r&&g.y-g.h/2-26/SC.k<V.t+m,ry=up?(V&&!g.r&&g.y-g.h/2<V.t+m?hy(0):hy(100))+26/SC.k:hy(0)-26/SC.k;   // past the top: just inside the edge you can see
-    h+=`<div class="scbox${cr?' crop':''}${n?' sub':''}" data-b="${esc(id)}" style="left:${g.x-g.w/2}px;top:${g.y-g.h/2}px;width:${g.w}px;height:${g.h}px;transform:rotate(${g.r}deg)">${hs.map(k=>`<i data-h="${k}" style="left:${hx(P[k][0])}px;top:${hy(P[k][1])}px"></i>`).join('')}${hs.length&&!cr?`<i data-h="rot" class="${up?'dn':''}" style="left:${hx(50)}px;top:${ry}px"></i>`:''}</div>`});
+    h+=`<div class="scbox${cr?' crop':''}${n?' sub':''}" data-b="${esc(id)}" style="left:${g.x-g.w/2}px;top:${g.y-g.h/2}px;width:${g.w}px;height:${g.h}px;transform:rotate(${g.r}deg)">${pl?`<b class="scpg${it.camShape==='round'?' rd':''}"${(SC.s.assets[it.asset]||{}).url?` style="background-image:url('${(SC.s.assets[it.asset]).url}')"`:''}></b>`:''}${hs.map(k=>`<i data-h="${k}" style="left:${hx(P[k][0])}px;top:${hy(P[k][1])}px"></i>`).join('')}${hs.length&&!cr&&!pl?`<i data-h="rot" class="${up?'dn':''}" style="left:${hx(50)}px;top:${ry}px"></i>`:''}</div>`});
   for(const[a,p]of guides||[])h+=a==='x'?`<i class="scg" style="left:${p-1/SC.k}px;top:0;width:${2/SC.k}px;height:100%"></i>`:`<i class="scg" style="top:${p-1/SC.k}px;left:0;height:${2/SC.k}px;width:100%"></i>`;
   const ed=o.querySelector('.sced');o.innerHTML=h;if(ed)o.appendChild(ed)};
 v.addEventListener('timeupdate',()=>{if(SC.on&&!SC.drag)SC.draw()});v.addEventListener('seeked',()=>{if(SC.on&&!SC.drag){SC.draw();SC.insp();SC.cutsCur()}});
@@ -439,7 +441,7 @@ const SCAN=[['none','None'],['cut','Cut'],['fade','Fade'],['pop','Pop'],['slide-
 const KEYP=['x','y','scale','w','h','rotation','opacity'],SCEASE=[['linear','Linear'],['in','Ease in'],['out','Ease out'],['inout','Ease in and out'],['hold','Hold']];
 const SCSW=['#FFFFFF','#000000','#FFD60A','#FF3B30','#0A84FF','#34C759'];
 // every field an item has (the schema the panel draws from; several picked share a control only when all have its field)
-function scFields(it){const V=scVis(it),F=[],a=p=>F.push(p);
+function scFields(it){if(it.plan_id)return ['x','y','w','h','start','end'];const V=scVis(it),F=[],a=p=>F.push(p);
   if(it.type==='text'){a('text');a('font');a('weight');a('size');a('color');a('align');a('line_height');a('box');if(it.box){a('box.color');a('box.pad');a('box.radius');a('box.opacity')}a('outline');if(it.outline){a('outline.color');a('outline.width')}if(it.shadow){a('shadow.color');a('shadow.distance');a('shadow.angle')}}
   if(it.type==='shape'){a('fill');a('stroke');if(it.stroke){a('stroke.color');a('stroke.width')}}
   if(V){['x','y','w'].forEach(a);if(it.type!=='text')a('h');if(it.type!=='card')a('scale');a('rotation');a('opacity');if(/^(video|image)$/.test(it.type)){a('fit');['l','t','r','b'].forEach(k=>a('crop.'+k))}
@@ -491,7 +493,7 @@ const scRgba=(c,o)=>{const m=/^#([0-9a-f]{6})$/i.exec(c||'');if(!m||o>=1)return 
 const scShadowCss=(sh,k=1)=>{const a=(sh.angle??90)*Math.PI/180,d=sh.distance,[dx,dy]=d==null?[0,sh.y??12]:[d*Math.cos(a),d*Math.sin(a)];return `${(dx*k).toFixed(1)}px ${(dy*k).toFixed(1)}px ${((sh.blur??30)*k).toFixed(1)}px ${scRgba(sh.color||'#000000',sh.opacity??.35)}`};
 let scSecs={},scTabs={};try{scSecs=JSON.parse(localStorage.getItem('review-scsec')||'{}')||{};scTabs=JSON.parse(localStorage.getItem('review-sctab')||'{}')||{}}catch(e){}
 const scOpen=id=>id in scSecs?!!scSecs[id]:false,scSave=(k,o)=>{try{localStorage.setItem(k,JSON.stringify(o))}catch(e){}};
-function scTabsOf(it){const m={text:'Text',shape:'Shape',video:'Video',image:'Image',card:'Card',captions:'Captions'}[it.type];
+function scTabsOf(it){if(it.plan_id)return [];const m={text:'Text',shape:'Shape',video:'Video',image:'Image',card:'Card',captions:'Captions'}[it.type];
   return [...(m?[['main',m]]:[]),...(/^(video|audio)$/.test(it.type)?[['audio','Audio']]:[]),...(scVis(it)?[['anim','Animation']]:[]),...(/^(video|audio)$/.test(it.type)?[['speed','Speed']]:[])]}
 const SCI={left:'<svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h8M2 12h11"/></svg>',center:'<svg viewBox="0 0 16 16"><path d="M2 4h12M4 8h8M2.5 12h11"/></svg>',right:'<svg viewBox="0 0 16 16"><path d="M2 4h12M6 8h8M3 12h11"/></svg>'};
 SC.insp=function(){if(!SC.on||(scPcol()?SC.noprops:SC.noside))return;const ids=[...SC.sel].filter(k=>scGet(k)),B=$('ibody');
@@ -501,7 +503,7 @@ SC.insp=function(){if(!SC.on||(scPcol()?SC.noprops:SC.noside))return;const ids=[
     hk=p=>(one.keys&&one.keys[p]||[]).some(q=>Math.abs(one.start+q[0]-t)<1/(SC.s.fps||30)),has=p=>KEYP.includes(p)&&!!(one.keys&&one.keys[p]&&one.keys[p].length),
     fx=(x,st)=>x==null||x===''||isNaN(+x)?'':String(+(+x).toFixed(st<1?2:0)),A=(p,l)=>` data-p="${p}" aria-label="${l}"`;
   // the diamond at the end of an animatable row: quiet until animated, solid when animated, filled yellow on a key here
-  const kb=(ps,l)=>{if(!solo||!scVis(one))return '';if(!ps.length)return '<i class="scsk"></i>';const on=ps.some(hk),hs=ps.some(has);return `<button class="sckey${on?' on':hs?' has':''}" data-kp="${ps}" title="${on?'Remove the keyframe here':hs?'Animated: add a keyframe here (the value now)':'Animate: add a keyframe here, then change the value at another time'}" aria-label="keyframe ${l.toLowerCase()}"></button>`};
+  const kb=(ps,l)=>{if(!solo||!scVis(one)||one.plan_id)return '';if(!ps.length)return '<i class="scsk"></i>';const on=ps.some(hk),hs=ps.some(has);return `<button class="sckey${on?' on':hs?' has':''}" data-kp="${ps}" title="${on?'Remove the keyframe here':hs?'Animated: add a keyframe here (the value now)':'Animate: add a keyframe here, then change the value at another time'}" aria-label="keyframe ${l.toLowerCase()}"></button>`};
   const num=(p,l,st,o={})=>{const k=o.k||1,x=val(p)??o.def;return `<div class="scf scn" title="${l}">${o.pr?`<span class="scl" data-scrub>${o.pr}</span>`:''}<input type="number" id="sci-${p.replace('.','-')}"${A(p,l)} step="${+(st*k).toFixed(4)}"${k!==1?` data-k="${k}"`:''}${o.min!=null?` min="${o.min*k}"`:''}${o.max!=null?` max="${o.max*k}"`:''}${o.ph?` placeholder="${o.ph}"`:''} value="${x==null||x===''?'':fx(x*k,st*k)}">${o.u?`<em>${o.u}</em>`:''}</div>`},
     slider=(p,l,mn,mx,st,o={})=>{if(!sh(p))return '';const x=val(p)??o.def;return `<div class="scc"><div class="sch"><span>${l}</span></div><div class="scrow"><input type="range" class="scrg" id="scr-${p.replace('.','-')}"${A(p,l)} min="${mn}" max="${mx}" step="${st}" value="${x==null?mn:x}">${num(p,l,st,{...o,min:o.min===undefined?mn:o.min,max:o.max===undefined?mx:o.max})}${kb(KEYP.includes(p)?[p]:[],l)}</div></div>`},
     field=(p,l,st,o={})=>sh(p)?`<div class="scrow scline"><span class="sct">${l}</span>${num(p,l,st,o)}</div>`:'',
@@ -528,6 +530,7 @@ SC.insp=function(){if(!SC.on||(scPcol()?SC.noprops:SC.noside))return;const ids=[
   // the tabs this pick has (several: the ones they all have), the open one remembered per kind
   const tl=scTabsOf(one).filter(([k])=>its.every(i=>scTabsOf(i).some(x=>x[0]===k))),kind=its.every(i=>i.type===one.type)?one.type:'mixed',tab=tl.some(x=>x[0]===scTabs[kind])?scTabs[kind]:(tl[0]||[])[0];
   let body='';
+  if(its.every(i=>i.plan_id))body+=grp(pos()+size());
   if(tab==='main'){
     if(sh('text'))body+=grp(`${solo?`<textarea class="scta" id="sci-text" data-p="text" aria-label="Words">${esc(val('text')||'')}</textarea>`:''}
       <div class="sclooks" role="group" aria-label="Look">${SCPLOOK.map(k=>{const n=SCLOOK[k][0];return `<button class="sctile sclook${its.every(i=>scLookOf(i)===k)?' on':''}" data-look="${k}" title="${n}"><span class="scllive" style="${scLookCss(SCLOOK[k][1]({size:60}),17)}">Aa</span><em>${n}</em></button>`}).join('')}</div>`
@@ -546,7 +549,7 @@ SC.insp=function(){if(!SC.on||(scPcol()?SC.noprops:SC.noside))return;const ids=[
     body+=grp(`<div class="scseg scfull" role="tablist"><button class="sctile${ad==='in'?' on':''}" data-atab="in">In</button><button class="sctile${ad==='out'?' on':''}" data-atab="out">Out</button></div>`
       +tiles(p,SCAN.map(([k,n])=>[k,n,`<span class="scap"><b class="sca-${k} ${ad}">Abc</b></span><em>${n}</em>`]),'scanims','Animation '+ad,'none')+slider('anim.dur','Duration',0,2,.05,{u:'s',max:10,def:.3}))}
   body+=fold('time','Timing',field('start','Start',.01,{u:'s',min:0})+field('end','End',.01,{u:'s',min:0})+(sh('in')?field('in','Starts in source',.01,{u:'s',min:0}):''));
-  const nm=its.length>1?`${its.length} picked`:esc(one.name||(one.type==='text'?one.text:one.type).replace(/^./,m=>m.toUpperCase())),sub=its.length>1?'A change goes on all of them':one.type.replace(/^./,m=>m.toUpperCase());
+  const nm=its.length>1?`${its.length} picked`:esc(one.name||(one.type==='text'?one.text:one.type).replace(/^./,m=>m.toUpperCase())),sub=its.length>1?'A change goes on all of them':one.plan_id?(one.kind==='camera'?'Your camera':'Overlay')+'. The next render draws the move':one.type.replace(/^./,m=>m.toUpperCase());
   const kd=solo&&scKd(),kg=kd&&KG.find(x=>x[0]===kd.g),kk=kd?scKeysAt(one,kg[2],kd.u):[],ke=kk.length?kk[0][2]||'linear':null;   // the keyframe picked on the lane
   const kh=kk.length?`<div class="isec sckds"><div class="tf"><span>${kg[1]} keyframe</span><div class="tfv"><em class="num">${fmtx(one.start+kd.u)}</em></div></div><div class="tf"><span>Ease to the next</span><div class="tfv"><select id="scke" aria-label="ease to the next keyframe">${(SCEASE.some(o=>o[0]===ke)?SCEASE:[[ke,ke],...SCEASE]).map(([k,n])=>`<option value="${k}"${k===ke?' selected':''}>${n}</option>`).join('')}</select></div></div><button class="ifull" id="sckdel">Delete keyframe</button></div>`:'';
   const tabs=tl.length>1?`<div class="sctabs" role="tablist">${tl.map(([k,n])=>`<button role="tab" class="${k===tab?'on':''}" data-tab="${k}" aria-selected="${k===tab}">${n}</button>`).join('')}</div>`:'';
@@ -695,7 +698,7 @@ document.addEventListener('pointerdown',e=>{if(!SC.on||e.button||!e.target.close
 try{SC.noside=localStorage.getItem('review-scside')==='0'}catch(e){}
 function scSide(open){SC.noside=!open;document.body.classList.toggle('scnoside',!open);try{localStorage.setItem('review-scside',open?'1':'0')}catch(e){}}
 document.body.classList.toggle('scnoside',!!SC.noside);
-const scOT=openTool;openTool=function(n){if(n==='insp'&&scPcol()){scProps(true);return}if(SC.on&&n&&SC.noside)scSide(true);const r=scOT(n);$('xbody').hidden=n!=='sctext';if(scPcol())$('ibody').hidden=false;if(n==='sctext'){$('tsht').textContent='Text';$('railtext').classList.add('on');SC.textPanel()}return r};
+const scOT=openTool;openTool=function(n){if(n==='insp'&&scPcol()){scProps(true);return}if(SC.on&&n&&SC.noside)scSide(true);const r=scOT(n);$('xbody').hidden=n!=='sctext';$('lbody').hidden=n!=='sclayout';$('raillay').classList.toggle('on',n==='sclayout');if(n==='sclayout'){$('tsht').textContent='Layout';SC.lay()}if(scPcol())$('ibody').hidden=false;if(n==='sctext'){$('tsht').textContent='Text';$('railtext').classList.add('on');SC.textPanel()}return r};
 $('tclose').addEventListener('click',e=>{if(!SC.on)return;e.stopImmediatePropagation();scSide(false);scOT(null)},true);
 $('railinsp').onclick=()=>{if(scPcol())return scProps(SC.noprops);if(SC.noside||tool!=='insp'){scSide(true);openTool('insp');SC.insp()}else{scSide(false);scOT(null)}};
 // the timeline's Split and Delete buttons (beside the zoom, in the one row of controls): the same as S / ⌘B and Delete
@@ -908,3 +911,51 @@ body.scene #tside #ibody{display:none}body.scene.tside:not(.scnoside) #tside{dis
 
 // the more menu's Duplicate this timeline shows while a scene is on
 {let was=null;new MutationObserver(()=>{const on=document.body.classList.contains('scene');$('scdup').hidden=!on;if(on!==was){was=on;if(typeof renderVer==='function'&&typeof S!=='undefined'&&S)renderVer()}}).observe(document.body,{attributes:true,attributeFilter:['class']})}   // and the version menu (Duplicate, New trial reel) shows once the timeline is on
+
+// ---- the Layout panel (Tella's): the picked plan block (a You camera block or an overlay) gets a preset from
+// overlays.json's presets (scene.plan_presets), one tile per group drawn from its boxes, then Left / Right and Standard /
+// Overlap when the group has both. A pick sets the block's preset and box (and a camera's shape) in one undo; its ghost moves
+{const st=document.createElement('style');st.textContent=`
+#lbody{flex:1;overflow:auto;padding:12px 16px 20px;display:flex;flex-direction:column;gap:16px}#lbody[hidden]{display:none}#lbody .tsub{margin:0}
+.sclays{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sclay{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px 8px 7px;border:0;border-radius:10px;background:var(--chip);cursor:pointer;outline:1.5px solid transparent;outline-offset:-1.5px;min-width:0}
+.sclay:hover{outline-color:var(--line2)}.sclay.on{outline-color:var(--ink)}.sclay svg{display:block;width:100%;height:auto;border-radius:5px}
+.sclay em{font-style:normal;font-size:12px;line-height:16px;color:var(--muted);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sclay.on em{color:var(--strong)}
+.sclayo{display:flex;flex-direction:column;gap:6px}.sclayo>span{font-size:12px;line-height:16px;color:var(--muted)}
+#raillay:disabled{cursor:default;opacity:.4}#raillay:disabled i{background:none}`;document.head.appendChild(st)}
+{const x=document.createElement('div');x.id='lbody';x.hidden=true;$('tside').appendChild(x)}
+const scLayP=()=>(SC.s&&SC.s.plan_presets)||{};
+const scLayIt=()=>{const q=[...SC.sel].map(scGet).find(q=>q&&q.it.plan_id);return q&&q.it};
+const scLaySide=P=>{const b=P.cam&&!(P.cam[2]>=1900)?P.cam:P.ov;return P.side||(b&&b[0]+b[2]/2<960?'left':'right')};
+const scLayStyle=P=>{if(P.style)return P.style;const a=P.ov,b=P.cam;return a&&b&&b[2]<1900&&a[0]<b[0]+b[2]&&b[0]<a[0]+a[2]&&a[1]<b[1]+b[3]&&b[1]<a[1]+a[3]?'overlap':'standard'};
+// a preset as a small frame: the screen's box and the camera (a card with a person, a circle, the person alone, or full)
+function scLaySvg(P){const r=(b,c,o='')=>`<rect x="${b[0]}" y="${b[1]}" width="${b[2]}" height="${b[3]}" rx="36" fill="${c}"${o}/>`,c=P.cam,sh=P.camShape||'card';
+  const man=b=>{const cx=b[0]+b[2]/2,u=Math.min(b[2],b[3]*.8),hy=b[1]+b[3]*.42;return `<circle cx="${cx}" cy="${hy}" r="${u*.2}" fill="var(--strong)"/><path d="M${cx-u*.42} ${b[1]+b[3]} a${u*.42} ${u*.36} 0 0 1 ${u*.84} 0z" fill="var(--strong)"/>`};
+  let h=`<rect width="1920" height="1080" fill="var(--panel)"/>`;if(P.ov)h+=r(P.ov,'var(--quiet)',' opacity=".55"');
+  if(c&&sh!=='none'){if(sh==='round')h+=`<circle cx="${c[0]+c[2]/2}" cy="${c[1]+c[3]/2}" r="${Math.min(c[2],c[3])/2}" fill="var(--line2)"/><clipPath id="lc${c.join('_')}"><circle cx="${c[0]+c[2]/2}" cy="${c[1]+c[3]/2}" r="${Math.min(c[2],c[3])/2}"/></clipPath><g clip-path="url(#lc${c.join('_')})">${man(c)}</g>`;
+    else if(sh==='cutout')h+=man(c);else h+=`<svg x="${c[0]}" y="${c[1]}" width="${c[2]}" height="${c[3]}" overflow="hidden">${r([0,0,c[2],c[3]],'var(--line2)')}${man([0,0,c[2],c[3]])}</svg>`}
+  return `<svg viewBox="0 0 1920 1080" aria-hidden="true">${h}</svg>`}
+SC.lay=function(){const rb=$('raillay'),P=scLayP(),it=SC.on&&scLayIt();rb.hidden=!(SC.on&&Object.keys(P).length);rb.disabled=!it&&tool!=='sclayout';
+  rb.title=it||tool==='sclayout'?'Layout: where the overlay and your camera sit':'Layout: pick a block on the You or Overlays row first';
+  const B=$('lbody');if(B.hidden)return;
+  if(!it){const h='<p class="tsub">Pick a block on the You row or an overlay on the timeline, then pick a layout for it.</p>';if(B._h!==h)B.innerHTML=B._h=h;return}
+  const cur=P[it.preset],gs=[...new Set(Object.values(P).map(x=>x.group||'Other'))],side=cur?scLaySide(cur):'right';
+  const rep=g=>{const ns=Object.keys(P).filter(k=>(P[k].group||'Other')===g);return cur&&(cur.group||'Other')===g?it.preset:ns.find(k=>scLaySide(P[k])===side)||ns[0]};
+  const seg=(lab,key,opts,val)=>`<div class="sclayo"><span>${lab}</span><div class="scseg scfull" role="group" aria-label="${lab}">${opts.map(([v,n])=>`<button class="sctile${v===val?' on':''}" data-${key}="${v}">${n}</button>`).join('')}</div></div>`;
+  let h=`<p class="tsub">${it.kind==='camera'?'Where your camera sits':'Where this overlay sits'} from ${fmtx(it.start)} to ${fmtx(it.end)}. The next render draws it.</p><div class="sclays" role="group" aria-label="Layouts">`
+    +gs.map(g=>{const k=rep(g),x=P[k];return `<button class="sclay${cur&&(cur.group||'Other')===g?' on':''}" data-lgroup="${esc(g)}" data-lpre="${esc(k)}" title="${esc(x.label||g)}">${scLaySvg(x)}<em>${esc(x.label||g)}</em></button>`}).join('')+'</div>';
+  if(cur){const ns=Object.values(P).filter(x=>(x.group||'Other')===(cur.group||'Other')),sides=new Set(ns.map(scLaySide)),sts=new Set(ns.map(scLayStyle));
+    if(sides.size>1)h+=seg('Position','lside',[['left','Left'],['right','Right']],side);
+    if(sts.size>1)h+=seg('Style','lstyle',[['standard','Standard'],['overlap','Overlap']],scLayStyle(cur))}
+  if(B._h!==h)B.innerHTML=B._h=h};
+// a preset on the picked block: its preset name, its box (the camera's box for a You block, the screen's for an overlay), one undo
+SC.layPick=function(k){const it=scLayIt(),P=scLayP()[k];if(!it||!P)return;const b=it.kind==='camera'?P.cam:P.ov;
+  return SC.change(`layout: ${(P.label||P.group||k).toLowerCase()}`,()=>{const o=scGet(it.id).it;o.preset=k;if(it.kind==='camera'&&P.camShape)o.camShape=P.camShape;
+    if(b)Object.assign(o,{x:b[0]+b[2]/2,y:b[1]+b[3]/2,w:b[2],h:b[3]})})};
+$('lbody').addEventListener('click',e=>{if(!SC.on)return;const it=scLayIt(),P=scLayP(),t=e.target.closest('[data-lpre],[data-lside],[data-lstyle]');if(!it||!t)return;
+  if(t.dataset.lpre)return SC.layPick(t.dataset.lpre);const cur=P[it.preset];if(!cur)return;
+  const ns=Object.keys(P).filter(k=>(P[k].group||'Other')===(cur.group||'Other')),want=x=>t.dataset.lside?scLaySide(x)===t.dataset.lside:scLayStyle(x)===t.dataset.lstyle,
+    keep=x=>t.dataset.lside?scLayStyle(x)===scLayStyle(cur):scLaySide(x)===scLaySide(cur),k=ns.find(k=>want(P[k])&&keep(P[k]))||ns.find(k=>want(P[k]));
+  if(k&&k!==it.preset)SC.layPick(k)});
+$('raillay').onclick=()=>openTool(tool==='sclayout'?null:'sclayout');
+{const f=SC.insp;SC.insp=function(){const r=f.apply(this,arguments);SC.lay();return r}}

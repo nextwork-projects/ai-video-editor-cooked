@@ -911,11 +911,15 @@ def from_video(edit, video, gone=(), texts=(), sounds=(), library=None):
 def plan_rows(S, e, gone=()):
     """overlays.json (the Remotion plan's overlays, written by the YouTube side) as plan tracks: one visual track per row,
     top row on top, an image per item (its thumb; a shape when it has none) keeping ref and plan_id. The timeline draws
-    them; the player, stills and export never do (the pixels are in the draft already). Times move onto the cut's clock."""
+    them; the player, stills and export never do (the pixels are in the draft already). Times move onto the cut's clock.
+    v2: an item's `box` [x, y, w, h] (top-left, frame px) is its x/y/w/h (centre), `kind`/`camShape`/`preset` ride along,
+    and the file's `presets` (the Layout panel's) go in as scene["plan_presets"]. v1 items fill the frame."""
     f = e / "overlays.json"
     if not f.is_file():
         return
     ov = jload(f)
+    if ov.get("presets"):
+        S.sc["plan_presets"] = ov["presets"]
     on_cut = lambda t: t - sum(min(b, t) - a for a, b in gone if a < t)
     W, H = S.sc["width"], S.sc["height"]
     for row in reversed(ov.get("rows") or []):   # the last visual track is the top row of the timeline
@@ -925,7 +929,9 @@ def plan_rows(S, e, gone=()):
             a, b = round(on_cut(x["start"]), 6), round(on_cut(x["end"]), 6)
             if b - a < 0.05:
                 continue   # inside a piece cut out
-            it = {"start": a, "end": b, "name": x.get("name") or x["id"], "plan_id": x["id"], "ref": x.get("ref"), "x": W / 2, "y": H / 2, "w": W, "h": H}
+            bx = x.get("box") if isinstance(x.get("box"), list) and len(x["box"]) == 4 else [0, 0, W, H]   # ponytail: boxes in the draft's px (1920x1080)
+            it = {"start": a, "end": b, "name": x.get("name") or x["id"], "plan_id": x["id"], "ref": x.get("ref"),
+                  "x": bx[0] + bx[2] / 2, "y": bx[1] + bx[3] / 2, "w": bx[2], "h": bx[3], **{k: x[k] for k in ("kind", "camShape", "preset") if k in x}}
             if x.get("thumb") and (e / x["thumb"]).is_file():
                 tr["items"].append({"type": "image", "asset": S.asset(x["thumb"]), **it})
             else:
@@ -1580,6 +1586,21 @@ def demo():
         _, ppf = stage(e, pv)
         staged = jload(ppf)
         assert not any(t.get("plan") for t in staged["tracks"]) and "b1" not in staged["assets"] and not (e / ".scene/pub/a/b1.jpg").exists()
+        assert (film["x"], film["y"], film["w"], film["h"]) == (160, 284, 320, 568) and "plan_presets" not in pv, "v1: the whole frame, no presets"
+        # v2: a box is the item's place (centre x/y), kind/camShape/preset kept, presets carried for the Layout panel
+        v2 = jload(e / "overlays.json")
+        v2.update(version=2, rows=[{"id": "you", "name": "You"}, *v2["rows"]], presets={"bubble-br": {"group": "Camera Bubble", "label": "Bubble",
+                  "cam": [1640, 800, 220, 220], "camShape": "round"}})
+        v2["items"] += [{"id": "you-1", "row": "you", "kind": "camera", "name": "You", "start": 2.5, "end": 4, "thumb": None, "box": [1560, 330, 240, 380],
+                         "camShape": "card", "preset": None, "ref": {"list": "beats", "i": 1, "j": 2}}]
+        v2["items"][0]["box"] = [100, 50, 200, 100]
+        jsave(e / "overlays.json", v2)
+        p2 = from_video(e, "take.mp4", gone=[[1, 2]])
+        you = next(t for t in p2["tracks"] if t["id"] == "plan-you")["items"][0]
+        f2 = next(t for t in p2["tracks"] if t["id"] == "plan-overlays")["items"][0]
+        assert (you["x"], you["y"], you["w"], you["h"], you["kind"], you["camShape"], you["preset"]) == (1680, 520, 240, 380, "camera", "card", None), you
+        assert (f2["x"], f2["y"], f2["w"], f2["h"]) == (200, 100, 200, 100) and p2["plan_presets"]["bubble-br"]["camShape"] == "round", f2
+        assert [t["id"] for t in p2["tracks"] if t.get("plan")][-1] == "plan-you" and validate(p2), "You is the top row"
         moved = copy.deepcopy(pv)
         moved["tracks"][-1]["items"][0]["start"] = 2   # Max moves the film; the next draft's overlays.json is what counts
         assert carry(pv, moved, pv)[0]["tracks"][-1]["items"][0]["start"] == 1.5
