@@ -38,7 +38,8 @@ question. Keep whichever line does the job; cut the one that only points at it.
 `build_timeline.py` sets the pause target by the take's shape. A tall take (a reel) uses 0.15 s,
 left at 0.10 s. A wide take (16:9, a YouTube video) uses 0.30 s, left at 0.20 s, because long-form
 cut at reel speed reads as jumpy. The user's taste sets either one (`cut.max_pause`,
-`cut.max_pause_wide`); `--max-pause` overrides both. Cases where a pause is doing work:
+`cut.max_pause_wide`); without one, the copied creator's measured pause (`style.json` `pace.max_pause_s`) sets
+it; `--max-pause` overrides all of them. Cases where a pause is doing work:
 
 - **A joke's beat.** The pause after a setup, before a punchline, after a punchline (the look at
   camera, the deadpan), or before a reaction is the joke. Cut it and the line dies. Quote the words
