@@ -536,7 +536,7 @@ body.tside #tside{display:flex}
 @media (max-width:1279px){body.tside .transport{flex-wrap:wrap;height:auto;row-gap:6px}}
 .tsh{display:flex;align-items:center;gap:6px;padding:16px 16px 8px}.tsh b{flex:1;font-size:15px;line-height:20px;font-weight:600;color:var(--strong)}
 .tsh button{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-size:18px;line-height:1;color:var(--body)}.tsh button[hidden]{display:none}.tsh button:hover{background:var(--hover);color:var(--ink)}
-#tbody[hidden],#cbody[hidden],#sbody[hidden],#mbody[hidden]{display:none!important}
+#tbody[hidden],#cbody[hidden],#sbody[hidden],#mbody[hidden],#rbody[hidden]{display:none!important}
 #mbody{flex:1;min-height:0;overflow:auto;padding:4px 16px 16px;display:flex;flex-direction:column;gap:10px}
 #mfind{height:32px;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--strong);padding:0 10px;font-size:13px}
 .mgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
@@ -546,6 +546,12 @@ body.tside #tside{display:flex}
 .mtile i{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:11px;display:grid;place-items:center;background:rgba(12,10,9,.6);color:#FFFFFF}
 .cnew.cadd{outline:0}
 #sbody{flex:1;min-height:0;overflow:auto;padding:4px 16px 16px;display:flex;flex-direction:column;gap:10px}
+#rbody{flex:1;min-height:0;overflow:auto;padding:4px 16px 16px;display:flex;flex-direction:column;gap:12px}
+#rbody textarea,#rbody input{width:100%;box-sizing:border-box;border:1px solid var(--line2);border-radius:8px;background:var(--panel);color:var(--strong);font:inherit;font-size:13px;line-height:18px;padding:8px 10px;resize:vertical}
+#rbody textarea:focus,#rbody input:focus{outline:none;border-color:var(--ink)}
+#rbody .radd{display:flex;flex-direction:column;gap:8px}#rbody .radd .pbtn{align-self:flex-start;height:36px;padding:0 14px}
+#rbody .rto,#rbody .rnone{margin:0;font-size:12px;line-height:16px;color:var(--muted)}
+#rbody .rsub{display:block;padding-top:8px;border-top:1px solid var(--line);font-size:13px;line-height:18px;font-weight:600;color:var(--strong)}
 .srow{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px}
 .slib{display:flex;flex-direction:column;gap:10px}.smom{padding-top:14px;border-top:1px solid var(--line)}
 .smom[open]{display:flex;flex-direction:column;gap:12px}.smom summary{display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;cursor:pointer;list-style:none}.smom summary::-webkit-details-marker{display:none}
@@ -921,6 +927,7 @@ body.making #making{display:flex}
  <button class="ritem rtool" id="railcap" type="button" hidden title="Captions: words at a time and the look"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15h4M13 15h4M7 11h10"/></svg></i>Captions</button>
 <button class="ritem rtool" id="railinsp" type="button" title="Properties: what you picked"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></i>Properties</button>
  <button class="ritem rtool" id="railsnd" type="button" hidden title="Sounds: pick which sound plays where"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/></svg></i>Sounds</button>
+ <button class="ritem rtool" id="railrul" type="button" title="Rules: what cooked. learned from your notes"><i><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/></svg></i>Rules</button>
  <div class="rflex"></div>
  <a class="ritem rjob" id="railjobs" data-home data-view="videos" href="#" hidden><i><span id="jobn">0</span><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="var(--line)" stroke-width="2.5"/><path d="M12 2a10 10 0 0 1 9.5 13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg></i>Making</a>
  <button class="ritem" id="railupd" type="button"><i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg></i><span id="railupdt">Update</span></button>
@@ -941,7 +948,7 @@ body.making #making{display:flex}
 </ol><b>Keyboard shortcuts</b><div id="keys"></div></section>
 
 <main>
-<section id="tside" aria-label="Text"><div class="tsh"><b id="tsht">Text</b><button id="tplus" title="Add text (the default look)" aria-label="add text">+</button><button id="tclose" title="Close" aria-label="close the text panel">×</button></div><div id="tbody"></div><div id="cbody" hidden></div><div id="sbody" hidden></div><div id="mbody" hidden></div><div id="ibody" hidden></div></section>
+<section id="tside" aria-label="Text"><div class="tsh"><b id="tsht">Text</b><button id="tplus" title="Add text (the default look)" aria-label="add text">+</button><button id="tclose" title="Close" aria-label="close the text panel">×</button></div><div id="tbody"></div><div id="cbody" hidden></div><div id="sbody" hidden></div><div id="mbody" hidden></div><div id="ibody" hidden></div><div id="rbody" hidden></div></section>
 <div class="left">
  <div class="stagewrap">
  <div id="stagebar" role="status"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="4" cy="4.5" r="2.2"/><circle cx="4" cy="11.5" r="2.2"/><path d="M5.8 5.6L14 11.5M5.8 10.4L14 4.5"/></svg><span id="stagetext"></span></div>
@@ -1877,13 +1884,33 @@ function checksHtml(vr){
   const v=alt?(vr.alts||[]).find(x=>x.name===alt):null,c=alt?v&&v.checks:vr.checks;if(!c)return '';
   return `<p class="since checks">${[c.line.split('; skipped')[0],...(c.skipped||[]).map(x=>`Skipped ${x.name.replace('_',' ')}: ${x.why}`)].map(esc).join('<br>')}</p>`;
 }
-// the rules this draft used (review.py round_data -> /data rules): one quiet line, the list under it, each with Turn off
-let rulesOpen=false;
+// the rules this draft used (review.py round_data -> /data rules): one quiet line here; the list is the Rules tool
 function rulesUsedHtml(){
   const rs=data().rules||[];if(!rs.length)return '';
-  const li=rs.map(r=>`<div class="rl${r.off?' off':''}"><div><b>${esc(r.rule)}.</b><i>${esc([r.where,r.did?'Set '+r.did:'',r.off?'Turned off':''].filter(Boolean).join(' · '))}</i></div><button data-roff="${r.id}">${r.off?'Turn on':'Turn off'}</button></div>`).join('');
-  return `<button class="rused" data-rused aria-expanded="${rulesOpen}">This draft used ${rs.length} of your rules</button>${rulesOpen?`<div class="rlist">${li}</div>`:''}`;
+  return `<button class="rused" data-rused>This draft used ${rs.length} of your rules</button>`;
 }
+// the Rules tool (left rail): add a rule in one line (POST /teach/rule, no Claude, Undo in the toast), find one, turn one off
+function ruleRow(r){return `<div class="rl${r.off?' off':''}"><div><b>${esc(r.rule)}.</b><i>${esc([r.where,r.did?'Set '+r.did:'',r.off?'Turned off':''].filter(Boolean).join(' · '))}</i></div><button data-roff="${r.id}">${r.off?'Turn on':'Turn off'}</button></div>`}
+function renderRulesList(){const l=$('rlistp');if(!l)return;const q=($('rfind')&&$('rfind').value||'').trim().toLowerCase(),rs=data().rules||[];
+  const hit=rs.filter(r=>!q||[r.rule,r.where,r.did].join(' ').toLowerCase().includes(q));
+  l.innerHTML=hit.length?hit.map(ruleRow).join(''):`<p class="rnone">${rs.length?'No rule has those words.':'This draft used none of your rules yet.'}</p>`}
+function renderRulesPanel(){const b=$('rbody');if(!S||tool!=='rules')return;const rs=data().rules||[];
+  const here=((S.teach&&S.teach.targets)||[]).find(x=>x.here),to=here?here.name:'this video\'s style';
+  b.innerHTML=`<div class="radd"><textarea id="rnew" rows="2" placeholder="Add a rule, like: captions two words at a time" aria-label="a new rule"></textarea><button class="pbtn go" id="rsave" type="button">Save rule</button><p class="rto">Saves to ${esc(to)}. The next draft uses it.</p></div>
+    <b class="rsub">This draft used ${rs.length}</b>${rs.length>6?'<input id="rfind" type="search" placeholder="Find a rule" aria-label="find a rule">':''}<div class="rlist" id="rlistp"></div>`;
+  renderRulesList()}
+async function toggleRule(id){const r=(data().rules||[]).find(x=>x.id===id);if(!r)return;
+  const j=await post('/rule/off',{id:r.id,off:!r.off});if(j.id==null)return toast(j.error||'That did not save.');
+  for(const d of Object.values(DATA))for(const x of d.rules||[])if(x.id===r.id)x.off=j.off;   // every draft that used it
+  renderRulesList()}
+$('rbody').addEventListener('input',e=>{if(e.target.id==='rfind')renderRulesList()});
+$('rbody').addEventListener('keydown',e=>{e.stopPropagation();if(e.target.id==='rnew'&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();$('rsave').click()}});
+$('rbody').addEventListener('click',async e=>{
+  const o=e.target.closest('[data-roff]');if(o)return toggleRule(+o.dataset.roff);
+  if(e.target.id!=='rsave')return;const text=$('rnew').value.trim();if(!text)return $('rnew').focus();
+  e.target.disabled=true;const r=await fetch('/teach/rule',{method:'POST',body:JSON.stringify({text})});let j={};try{j=await r.json()}catch(x){}
+  e.target.disabled=false;if(!r.ok||!j.ok)return toast(j.error||'That did not save. Try again.');
+  $('rnew').value='';toastUndo(j.msg||'Saved.',j.receipt);await load(true)});
 // the recipe the edit used (review.py round_data -> /data recipe): one quiet line; Swap leaves a note for Claude
 function recipeHtml(){
   const r=data().recipe;if(!r)return '';
@@ -1896,12 +1923,7 @@ $('list').addEventListener('change',async e=>{
   toast(`Noted. Submit feedback to Claude to remake it as ${o.label}.`);load();
 });
 $('list').addEventListener('click',async e=>{
-  if(e.target.closest('[data-rused]')){rulesOpen=!rulesOpen;return renderList()}
-  const b=e.target.closest('[data-roff]');if(!b)return;
-  const r=(data().rules||[]).find(x=>x.id===+b.dataset.roff);if(!r)return;
-  const j=await post('/rule/off',{id:r.id,off:!r.off});if(j.id==null)return toast(j.error||'That did not save.');
-  for(const d of Object.values(DATA))for(const x of d.rules||[])if(x.id===r.id)x.off=j.off;   // every draft that used it
-  renderList();
+  if(e.target.closest('[data-rused]'))return openTool('rules');
 });
 function workHtml(){
   const p=pending(),e=S.events[S.events.length-1],picked=!!(S.sent&&e&&e.handled);
@@ -2849,10 +2871,10 @@ const tword=()=>{const w=$('tword');return w?w.value.trim():tx?tx.word||'':''};
 const editable=c=>!(S.sent&&!c.queued)&&c.round>=S.round;
 let tool=null;   // the left panel's tool: 'media', 'text', 'captions', 'sounds' or none
 function openTool(n){if(n!=='text'&&tx)setText(null);tool=n;tpanel=n==='text';document.body.classList.toggle('tside',PH?document.body.classList.contains('tside'):!!n);   // PH: not under a press, the video would jump away from the pointer
-  $('railtext').classList.toggle('on',n==='text');$('railcap').classList.toggle('on',n==='captions');$('railsnd').classList.toggle('on',n==='sounds');$('railmed').classList.toggle('on',n==='media');
-  $('tsht').textContent={captions:'Captions',sounds:'Sounds',media:'Media',insp:'Properties'}[n]||'Text';
-  $('tplus').hidden=n!=='text';$('tbody').hidden=n!=='text';$('cbody').hidden=n!=='captions';$('sbody').hidden=n!=='sounds';$('mbody').hidden=n!=='media';$('ibody').hidden=n!=='insp';if(n!=='insp')IN.sig=null;
-  if(n==='media')renderMedPanel();if(n==='text')renderTextPanel();if(n==='captions')renderCapPanel();if(n==='sounds')renderSndPanel();drawCapPrev()}
+  $('railtext').classList.toggle('on',n==='text');$('railcap').classList.toggle('on',n==='captions');$('railsnd').classList.toggle('on',n==='sounds');$('railmed').classList.toggle('on',n==='media');$('railrul').classList.toggle('on',n==='rules');
+  $('tsht').textContent={captions:'Captions',sounds:'Sounds',media:'Media',insp:'Properties',rules:'Rules'}[n]||'Text';
+  $('tplus').hidden=n!=='text';$('tbody').hidden=n!=='text';$('cbody').hidden=n!=='captions';$('sbody').hidden=n!=='sounds';$('mbody').hidden=n!=='media';$('ibody').hidden=n!=='insp';$('rbody').hidden=n!=='rules';if(n!=='insp')IN.sig=null;
+  if(n==='media')renderMedPanel();if(n==='text')renderTextPanel();if(n==='captions')renderCapPanel();if(n==='sounds')renderSndPanel();if(n==='rules')renderRulesPanel();drawCapPrev()}
 function openPanel(on){openTool(on?'text':null)}
 function setText(style,edit){
   if(!style){tx=null}
@@ -2922,7 +2944,7 @@ async function delText(id,fresh){const was=fresh?null:(S.texts||[]).find(x=>Stri
   if(tx&&tx.edit&&String(tx.edit.id)===String(id))setText(null);toast(r.error||'Text deleted');
   if(was&&!r.error){let cur=id;edPush('delete text',async()=>{const a=await post('/text/add',TXF(was));if(!(a.id||a.ok))throw new Error(a.error||'');cur=a.text_id||a.id;await load()},()=>edSave('/text/delete',{id:cur}))}
   await load()}
-$('railtext').onclick=()=>openTool(tool==='text'?null:'text');$('railcap').onclick=()=>openTool('captions');$('railsnd').onclick=()=>openTool('sounds');$('railmed').onclick=()=>openTool('media');$('tclose').onclick=()=>openTool(null);$('tplus').onclick=()=>setText('outline');
+$('railtext').onclick=()=>openTool(tool==='text'?null:'text');$('railcap').onclick=()=>openTool('captions');$('railsnd').onclick=()=>openTool('sounds');$('railmed').onclick=()=>openTool('media');$('railrul').onclick=()=>openTool(tool==='rules'?null:'rules');$('tclose').onclick=()=>openTool(null);$('tplus').onclick=()=>setText('outline');
 $('tbody').addEventListener('click',async e=>{
   const st=e.target.closest('#ttiles [data-ts]');if(st){if(tx){tx.style=st.dataset.ts;tsig=null;$('tbody')._tf=null;renderTextPanel();renderTexts()}else setText(st.dataset.ts);return}
   const tc=e.target.closest('[data-tc]');if(tc&&tx){setTcol(tc.dataset.tc);return}
