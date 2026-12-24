@@ -66,9 +66,12 @@ def trim_filter(s, e, fps, vstart, total):
     phone often stamps that frame late (past the half-frame edge), and the window would drop it. It
     keeps exactly e - s frames by count instead, repeating the last frame if the decode is one short."""
     t0, t1 = video_window(s, e, fps, vstart)
+    # fps= re-stamps every frame on the output grid with a one-frame duration. FFmpeg 9.1's constant-rate
+    # output reads frame durations, and a late-stamped neighbour's long one came out as a duplicate (61 of 60).
+    grid = f"setpts=N/({fps})/TB,fps={fps}"
     if e < total:
-        return f"trim=start={max(0.0, t0):.6f}:end={t1:.6f},setpts=N/({fps})/TB"
-    return (f"trim=start={max(0.0, t0):.6f},setpts=N/({fps})/TB,"
+        return f"trim=start={max(0.0, t0):.6f}:end={t1:.6f},{grid}"
+    return (f"trim=start={max(0.0, t0):.6f},{grid},"
             f"tpad=stop_mode=clone:stop=1,trim=end_frame={e - s}")
 
 
@@ -223,8 +226,10 @@ def main():
             got = count_frames(out)
             print(f"  check: {got} frames of {want}, {want / fps:.2f}s")
             if got != want:
+                off_by = [f"span {i} ({s}-{e}): {packets(seg_of(i))} of {e - s}" for i, (s, e) in enumerate(frames)
+                          if packets(seg_of(i)) != e - s]   # which span, or none: the join or the mux
                 shutil.rmtree(cache(), ignore_errors=True)   # never reuse a segment from a render that failed
-                return "frame mismatch"
+                return "frame mismatch" + (f": {'; '.join(off_by[:5])}" if off_by else ", every span right: the join")
 
         lock = d.resolve() / ".segments" / "prewarm.lock"
         if a.segments_only:   # never prunes: the real render owns the cache

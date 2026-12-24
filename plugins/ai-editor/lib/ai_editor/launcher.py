@@ -320,7 +320,8 @@ def plan(os_name=None, plugin=PLUGIN, claude=None, prompt=PROMPT, plugins=None, 
     --plugin-dir (a checkout's plugins/ folder, so creator-teardown comes too)."""
     os_name = os_name or platform.system()
     claude = claude or shutil.which("claude") or ("claude.exe" if os_name == "Windows" else "claude")
-    cmd = [claude]
+    # a .py stand-in (the demos' fake Claude) runs through Python: Windows cannot start a script on its own
+    cmd = [sys.executable, claude] if str(claude).endswith(".py") else [claude]
     if "/.claude/plugins/" not in Path(plugin).as_posix() + "/":
         cmd += ["--plugin-dir", str(Path(plugin).parent)]
     else:
