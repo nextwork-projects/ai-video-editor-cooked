@@ -6570,6 +6570,14 @@ def demo():
         raise AssertionError("took a cross-site POST")
     except urllib.error.HTTPError as e:
         assert e.code == 403
+    for o in ("https://evil.example", "https://" + urlsplit(base).netloc.replace("127.0.0.1", "evil.example")):   # https from another site
+        try:
+            urllib.request.urlopen(urllib.request.Request(base + "/theme?t=" + tok, b'{"theme":"dark"}', {"Origin": o}, method="POST"))
+            raise AssertionError("took a cross-site https POST")
+        except urllib.error.HTTPError as e:
+            assert e.code == 403
+    # the same page over https (a phone through `tailscale serve`, which forwards the Host)
+    urllib.request.urlopen(urllib.request.Request(base + "/theme?t=" + tok, b'{"theme":"dark"}', {"Origin": "https://" + urlsplit(base).netloc}, method="POST")).read()
     os.environ.pop("CLAUDE_CODE_SESSION_ID")
     (folder / "review" / ".session").unlink(missing_ok=True)
     assert asker(folder, "")("") == "demo", "no session known (older Claude Code): a question with no session"

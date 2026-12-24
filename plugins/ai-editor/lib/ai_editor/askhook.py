@@ -202,9 +202,10 @@ def register(srv, url, kind=None, owner=None, where=None, folder=None):
 
 
 def same_origin(h):
-    """A POST from the page itself: no Origin header (curl, the hook) or this server's own address."""
-    o = h.headers.get("Origin")
-    return not o or o == "http://" + (h.headers.get("Host") or "")
+    """A POST from the page itself: no Origin header (curl, the hook) or this server's own address, over http or
+    https (a phone reaching the page through `tailscale serve`, which forwards the same Host)."""
+    o, host = h.headers.get("Origin"), h.headers.get("Host") or ""
+    return not o or o in ("http://" + host, "https://" + host)
 
 
 def _seen(srv):
