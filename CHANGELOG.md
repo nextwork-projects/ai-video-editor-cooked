@@ -2,6 +2,9 @@
 
 What changed for every user, newest first.
 
+## Unreleased
+- A video's page has Make carousel at the top when the Carousels app is running. It sends the latest render (or the cut) and its words to Carousels, which opens on a new Instagram carousel draft of the video. While it works the button says "Making carousel...". If the app stops, the page says why.
+
 ## ai-editor 2.7.67, creator-teardown 2.7.67 (2026-11-28)
 - The window title and the Making count only count videos a Claude is working on. Before, every unfinished folder in edits/ counted ("Making 38" with nothing running). Videos nobody is on now say Stopped.
 - cooked. has an app icon. Setup puts cooked. in ~/Applications on a Mac: double-click it and the editor opens in its own window, with the pan icon in the Dock (right-click it, Options, Keep in Dock). A second click brings the window back instead of opening another. Open several cooked. pages at once as tabs: New Tab (⌘T) or the + in the tab bar, New Window (⌘N), and a video's editor opens as a new tab. Drag a tab out to make it its own window; Window > Merge All Windows puts them back together. The page keeps running after you close the window, and links to other sites open in your browser. On Linux, cooked. is in the applications menu.
