@@ -9,10 +9,17 @@ on:
   schedule:
     - cron: "0 9 * * 1"
 
+# A new push to a branch cancels that branch's run still going: macOS runners are scarce (GitHub cancels a job
+# no runner picks up in about 15 min), and a stale run holding two of them is what starves the next one.
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Manifests, skill and agent frontmatter, the shared contracts copy. Linux only: nothing OS-specific.
   plugins:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -34,6 +41,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30   # 5-10 min when well (ubuntu 5, windows 7, macos 9)
     defaults:
       run:
         shell: bash

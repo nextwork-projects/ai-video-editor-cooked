@@ -1477,7 +1477,7 @@ def demo_install_all():
         assert step_warm() == "skipped"
 
         def disk_full(*a, **k):
-            raise OSError(28, "No space left on device")
+            raise OSError(28, "No space left on device (demo: a full disk on purpose)")
         quiet = disk_full
         import glob as g
         before = set(g.glob(os.path.join(tempfile.gettempdir(), "ave-warm-*")))

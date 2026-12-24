@@ -6281,7 +6281,7 @@ def demo_teach(folder, tmp, get, post, c3, tsk):
     finally:
         os.environ.pop("AI_EDITOR_LIBRARY", None) if old_lib is None else os.environ.update(AI_EDITOR_LIBRARY=old_lib)
     # no Claude on the video: cooked. runs the learn step on the Claude Code CLI (a stub here), headless, in the library
-    fake, argf = tmp / "bin" / "claude", tmp / "bin" / "args.json"
+    fake, argf = tmp / "bin" / "claude.py", tmp / "bin" / "args.json"   # .py: Windows runs it too (launcher.plan)
     fake.parent.mkdir(exist_ok=True)
     fake.write_text(f"#!{sys.executable}\nimport json, os, subprocess, sys\n"
                     f"open({str(argf)!r}, 'w').write(json.dumps({{'argv': sys.argv[1:], 'cwd': os.getcwd()}}))\n"
