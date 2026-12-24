@@ -5,6 +5,8 @@
 """
 import contextlib
 import io
+import json
+import tempfile
 import math
 import sys
 from pathlib import Path
@@ -34,6 +36,20 @@ def test_pause_target():
     assert B.pause_target(None, {"max_pause": 0.12}, True) == 0.30, "a reel's tight taste never tightens a YouTube cut"
     assert B.pause_target(None, {"max_pause": 0.5}, True) == 0.5
     assert B.pause_target(None, {"max_pause": 0.12, "max_pause_wide": 0.22}, True) == 0.22
+    # the copied creator's measured pause: under the user's own taste, over the default
+    assert B.pause_target(None, {}, False, 0.38) == 0.38 and B.pause_target(None, {"max_pause": 0.12}, False, 0.38) == 0.12
+    assert B.pause_target(None, {}, True, 0.38) == 0.38 and B.pause_target(None, {}, True, 0.2) == 0.30
+    with tempfile.TemporaryDirectory() as d:
+        sj = Path(d) / "style.json"
+        assert B.creator_pause(d) is None
+        sj.write_text(json.dumps({"videos": 10, "pace": {"max_pause_s": 0.38}}), encoding="utf-8")
+        assert B.creator_pause(d) == 0.38
+        sj.write_text(json.dumps({"videos": 10, "pace": {"max_pause_s": 4}, "blend": {"take": ["pace"]}}), encoding="utf-8")
+        assert B.creator_pause(d) == 1.0   # clamped
+        sj.write_text(json.dumps({"videos": 10, "pace": {"max_pause_s": 0.38}, "blend": {"take": ["captions"]}}), encoding="utf-8")
+        assert B.creator_pause(d) is None   # her pace was not taken
+        sj.write_text(json.dumps({"handle": "own-talking-head", "own": True, "pace": {"max_pause_s": 0.25}}), encoding="utf-8")
+        assert B.creator_pause(d) is None   # not measured: the default style, an own style copied from it
 
 
 def test_audible_end():

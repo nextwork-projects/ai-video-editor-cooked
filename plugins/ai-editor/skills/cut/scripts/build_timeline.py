@@ -43,7 +43,8 @@ The mechanical jobs this does so nobody types a timestamp:
 
 Pause target: --max-pause (default 0.15 s, tightened to two thirds of it: 0.10 s). A wide take (16:9, a
 YouTube video) defaults to 0.30 s (left at 0.20 s): long-form needs air between lines, and a joke its beat.
-The user's taste sets either one (cut.max_pause, cut.max_pause_wide); keep.json ranges are never trimmed.
+The user's taste sets either one (cut.max_pause, cut.max_pause_wide); without it, a copied creator's measured pause
+(style.json pace.max_pause_s) does. keep.json ranges are never trimmed.
 Exit codes: 0 ok, 1 error
 """
 import argparse
@@ -87,14 +88,30 @@ def is_wide(src):
     return w > h
 
 
-def pause_target(explicit, cut, wide):
+def pause_target(explicit, cut, wide, creator=None):
     """The pause target: --max-pause, else the taste's (cut.max_pause_wide for a wide take, never under the wide
-    default unless set; cut.max_pause for a tall one), else the default for the shape."""
+    default unless set; cut.max_pause for a tall one), else the creator's measured pause (creator_pause), else the
+    default for the shape."""
     if explicit:
         return explicit
     if wide:
-        return cut.get("max_pause_wide") or max(WIDE_MAX_PAUSE, cut.get("max_pause") or 0)
-    return cut.get("max_pause") or DEFAULT_MAX_PAUSE
+        return cut.get("max_pause_wide") or max(WIDE_MAX_PAUSE, cut.get("max_pause") or creator or 0)
+    return cut.get("max_pause") or creator or DEFAULT_MAX_PAUSE
+
+
+def creator_pause(d):
+    """The pause the copied creator leaves between phrases (creator-teardown visual.py pace.max_pause_s, the 90th
+    percentile gap), from this edit's style.json, when it was measured from her videos and the user took her pace.
+    None otherwise."""
+    try:
+        st = json.loads((Path(d) / "style.json").read_text(encoding="utf-8"))
+        if not st.get("videos"):   # not measured: the default style and own styles copied from it say 0.25, unmeasured
+            return None
+        take = (st.get("blend") or {}).get("take")
+        v = float((st.get("pace") or {}).get("max_pause_s") or 0) if take is None or "pace" in take else 0
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return round(min(max(v, 0.1), 1.0), 2) if v else None
 
 
 def probe(src):
@@ -735,7 +752,8 @@ def main():
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "lib"))
     from ai_editor import taste    # the user's own pause setting (taste skill) beats the default
     wide = is_wide(a.source)
-    max_pause = pause_target(a.max_pause, taste.load_json().get("cut", {}), wide)
+    cp = creator_pause(d)
+    max_pause = pause_target(a.max_pause, taste.load_json().get("cut", {}), wide, cp)
     gap_max, gap_keep, splice_max = max_pause, round(2 / 3 * max_pause, 3), max_pause
 
     fps, dur, nframes = probe(a.source)
@@ -800,7 +818,8 @@ def main():
     final = sum(s["end"] - s["start"] for s in spans)
 
     gaps = sorted(splice_gaps(allcuts, words, model_cuts, lvl, splice_noise))
-    print(f"pause      target {max_pause:.2f}s (tighten over {gap_max:.2f}s to {gap_keep:.2f}s){' wide take' if wide else ''}")
+    print(f"pause      target {max_pause:.2f}s (tighten over {gap_max:.2f}s to {gap_keep:.2f}s){' wide take' if wide else ''}"
+          f"{' (the creator pace)' if cp and max_pause == cp else ''}")
     print(f"source     {dur:.2f}s at {fps:.3f} fps")
     print(f"cuts       {len(model_cuts)} from spans.json, {len(allcuts)} after merging with pauses")
     print(f"result     {final:.2f}s  ({dur - final:.2f}s removed, {len(spans)} kept spans)")

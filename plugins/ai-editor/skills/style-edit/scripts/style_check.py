@@ -73,6 +73,10 @@ def check(plan, style):
             n = sorted(len(c["text"].split()) for c in chunks)[len(chunks) // 2]
             if abs(n - want["words_per_caption"]) > 1:
                 out.append((f"{n} words a caption, {h} {want['words_per_caption']}", "set captions.words_per_caption"))
+        if want.get("weight") and cs.get("weight") and abs(int(cs["weight"]) - int(want["weight"])) >= 200:
+            out.append((f"caption weight {cs['weight']}, {h} {want['weight']}", "set captions.weight"))
+        if want.get("color") and cs.get("color") and str(cs["color"]).upper() != str(want["color"]).upper():
+            out.append((f"caption colour {cs['color']}, {h} {want['color']}", "set captions.color"))
         if want.get("case") and cs.get("case") != want["case"]:
             out.append((f"caption case {cs.get('case')}, {h} {want['case']}", "set captions.case"))
         if not want.get("font_match"):
@@ -90,6 +94,8 @@ def check(plan, style):
     nz = sum(2 if x.get("travel_s") else 1 for x in zs)   # a creator punch comes back by itself: two of her measured zooms
     if z.get("per_min") is not None and off(nz, z["per_min"], dur):
         out.append((f"{per_min(nz, dur)} zooms a minute, {h} {z['per_min']}", "plan again; zoom.per_min sets it"))
+    if zs and z.get("scale") and abs(zs[0].get("scale", 1.15) - z["scale"]) > 0.04:
+        out.append((f"zoom scale {zs[0].get('scale', 1.15)}, {h} {z['scale']}", "set zoom.scale"))
     if zs and z.get("kind") and any(x.get("kind") != z["kind"] for x in zs):
         out.append((f"zoom kind {zs[0].get('kind')}, {h} {z['kind']}", "set zoom.kind"))
     g = graphics(style, "graphics")
@@ -163,6 +169,13 @@ def demo():
     capped = check({**plan, "cards": plan["cards"][:1]}, {**style, "cards": {"per_min": 3}})
     assert not any(" cards (" in w for w, _ in capped), capped   # 1 card in 20 s is right under the user's 3 a minute
     assert check({**plan, "cards": []}, {**style, "blend": {"take": ["captions"]}}) == []
+    # weight, colour and zoom scale: compared when both sides say them
+    off_look = check({**plan, "captions": {**plan["captions"], "style": {**plan["captions"]["style"], "weight": 500, "color": "#FFFFFF"}},
+                      "zooms": [{"kind": "punch", "scale": 1.3}]},
+                     {**style, "captions": {**style["captions"], "weight": 800, "color": "#ffe600"}, "zoom": {**style["zoom"], "scale": 1.15}})
+    assert [w.split(",")[0] for w, _ in off_look] == ["caption weight 500", "caption colour #FFFFFF", "zoom scale 1.3"], off_look
+    assert check({**plan, "captions": {**plan["captions"], "style": {**plan["captions"]["style"], "weight": 700, "color": "#ffe600"}}},
+                 {**style, "captions": {**style["captions"], "weight": 800, "color": "#FFE600"}}) == []
     plan["captions"]["chunks"] = [{"text": "a b c", "treat": "backing"}] * 8
     assert "plain" in check(plan, style)[0][0], check(plan, style)
     assert "matches @h" in report([], style) and "default style" in report([], {"handle": "default"})
