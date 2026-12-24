@@ -225,6 +225,21 @@ already covered keep their framing. Each zoom key is scaled about its own zoom's
   or the cut's decisions), framing and grade on each clip, zooms as keys on the clips they fall in, each card as an image or video item, each text as a text item, captions as one captions item, every
   sound as an audio item.
 - Any other draft becomes a scene with its MP4 as clips on the bottom track and its hand edits as items (above).
+- Plan rows: when `<edit>/overlays.json` is there (a Remotion draft's overlays, written by the YouTube side), the MP4
+  draft also gets one visual track per row with `"plan": true`, top row on top. Each item is an image (its thumb) or
+  a shape (no thumb), with `plan_id` and `ref` kept as written. The timeline draws them and move, trim and delete
+  work. The player, stills and export never draw them: the pixels are already in the MP4 (`stage` drops them, and so
+  does the `Scene` composition). No magnet. New items never land on a plan row, and a plan block only moves to
+  another plan row. A rebuild for a new draft takes the rows from the new overlays.json, not from the old scene.
+- overlays.json v2: an item's `box` `[x, y, w, h]` (top-left, frame px) becomes its `x`/`y` (centre) and `w`/`h`;
+  `kind`, `camShape` and `preset` are kept on the item, and the file's `presets` go in as `scene["plan_presets"]`. A v1
+  item fills the frame. A picked plan block shows its box on the stage with corner handles (move and resize snap like
+  any item, no rotation), and its thumb as a see-through ghost inside the box. Properties shows Position and Size only.
+  The Layout rail tool (shown when `plan_presets` is there, enabled while a plan block is picked) draws one tile per
+  preset `group`, plus Left / Right and Standard / Overlap when the group has both (from a preset's `side` / `style`,
+  else from its boxes: camera centre left of 960, camera box over the screen box). A pick sets the block's `preset`,
+  its box (`cam` for a `camera` block, `ov` otherwise) and a camera's `camShape`, one undo. plan_rows apply reads
+  `x`/`y`/`w`/`h` and `preset` from scene.json.
 - A skill writes a scene, never a flattened MP4: SCENE-SKILLS.md (what changes in a house skill).
 - `scene.py` is also the helper skills call: `Scene(w, h, fps)`, `.video(src, ...)`, `.image(...)`,
   `.text(...)`, `.audio(...)`, `.captions(...)`, `.save(edit)`.

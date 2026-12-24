@@ -160,6 +160,8 @@ def validate(sc):
         tids.add(tid)
         if tr.get("kind") not in ("visual", "audio", "captions"):
             errs.append(f"track {tid}: kind must be visual, audio or captions (got {tr.get('kind')!r})")
+        if tr.get("plan") and tr.get("kind") != "visual":
+            errs.append(f"track {tid}: a plan track (plan: true) is a visual one")
         for it in tr.get("items") or []:
             iid, t = it.get("id"), it.get("type")
             where = f"item {iid} ({t}) on track {tid}"
@@ -902,7 +904,38 @@ def from_video(edit, video, gone=(), texts=(), sounds=(), library=None):
     for x in sorted(texts, key=lambda x: x.get("lane", 0)):
         S.track(lane_name("Text", x.get("lane", 0)), "visual", **({"hidden": True} if x.get("lane_off") else {}))["items"] += text_items(x, W, H)
     placed(S, e, sounds, library)
+    plan_rows(S, e, gone)
     return S.done()
+
+
+def plan_rows(S, e, gone=()):
+    """overlays.json (the Remotion plan's overlays, written by the YouTube side) as plan tracks: one visual track per row,
+    top row on top, an image per item (its thumb; a shape when it has none) keeping ref and plan_id. The timeline draws
+    them; the player, stills and export never do (the pixels are in the draft already). Times move onto the cut's clock.
+    v2: an item's `box` [x, y, w, h] (top-left, frame px) is its x/y/w/h (centre), `kind`/`camShape`/`preset` ride along,
+    and the file's `presets` (the Layout panel's) go in as scene["plan_presets"]. v1 items fill the frame."""
+    f = e / "overlays.json"
+    if not f.is_file():
+        return
+    ov = jload(f)
+    if ov.get("presets"):
+        S.sc["plan_presets"] = ov["presets"]
+    on_cut = lambda t: t - sum(min(b, t) - a for a, b in gone if a < t)
+    W, H = S.sc["width"], S.sc["height"]
+    for row in reversed(ov.get("rows") or []):   # the last visual track is the top row of the timeline
+        tr = {"id": f"plan-{row['id']}", "kind": "visual", "name": row.get("name") or row["id"], "plan": True, "magnet": False, "items": []}
+        S.sc["tracks"].append(tr)   # not S.track: a row named like another track ("Video") is still its own
+        for x in (x for x in ov.get("items") or [] if x.get("row") == row["id"]):
+            a, b = round(on_cut(x["start"]), 6), round(on_cut(x["end"]), 6)
+            if b - a < 0.05:
+                continue   # inside a piece cut out
+            bx = x.get("box") if isinstance(x.get("box"), list) and len(x["box"]) == 4 else [0, 0, W, H]   # ponytail: boxes in the draft's px (1920x1080)
+            it = {"start": a, "end": b, "name": x.get("name") or x["id"], "plan_id": x["id"], "ref": x.get("ref"),
+                  "x": bx[0] + bx[2] / 2, "y": bx[1] + bx[3] / 2, "w": bx[2], "h": bx[3], **{k: x[k] for k in ("kind", "camShape", "preset") if k in x}}
+            if x.get("thumb") and (e / x["thumb"]).is_file():
+                tr["items"].append({"type": "image", "asset": S.asset(x["thumb"]), **it})
+            else:
+                tr["items"].append({"type": "shape", "fill": "#3A3A3A", **it})
 
 
 # ---------------------------------------------------------------- media and render
@@ -958,6 +991,10 @@ def stage(edit, sc, tag="render"):
         shutil.rmtree(pub)
     (pub / "a").mkdir(parents=True)
     props = copy.deepcopy(sc)
+    props["tracks"] = [t for t in props["tracks"] if not t.get("plan")]   # plan rows: the draft's pixels already, never composited
+    used = {i.get("asset") for t in props["tracks"] for i in t["items"]}
+    plan_only = {i.get("asset") for t in sc["tracks"] if t.get("plan") for i in t["items"]} - used
+    props["assets"] = {k: v for k, v in props["assets"].items() if k not in plan_only}
     for aid, a in props["assets"].items():
         f = path_of(e, a)
         if not f.is_file():
@@ -1303,16 +1340,16 @@ def lane(sc, typ, a, b, track=None):
     others of its kind. Never the footage track (the magnet one), never over a clip. Returns (track id, ops making it)."""
     k, kind = lane_kind(typ), TYPES[typ]
     def fits(t):
-        return (t["kind"] == kind and not t.get("locked") and not t.get("muted" if kind == "audio" else "hidden")
+        return (t["kind"] == kind and not t.get("plan") and not t.get("locked") and not t.get("muted" if kind == "audio" else "hidden")
                 and not (kind == "visual" and magnet(sc, t)) and all(lane_kind(i.get("type")) == k for i in t["items"])
                 and not any(i["start"] < b - 1e-3 and i["end"] > a + 1e-3 for i in t["items"]))
     pool = [t for t in sc["tracks"] if track in (t["id"], t.get("name"))] if track else list(reversed(sc["tracks"]))
     for t in pool:
         if fits(t):
             return t["id"], []
-    ids, kinds = {t["id"] for t in sc["tracks"]}, [t["kind"] for t in sc["tracks"]]
+    ids, kinds = {t["id"] for t in sc["tracks"]}, ["plan" if t.get("plan") else t["kind"] for t in sc["tracks"]]   # plan rows stay on top
     tid = next(f"{kind[0]}{n}" for n in range(1, 999) if f"{kind[0]}{n}" not in ids)
-    mine = [i for i, t in enumerate(sc["tracks"]) if t["kind"] == kind and t["items"] and all(lane_kind(x.get("type")) == k for x in t["items"])
+    mine = [i for i, t in enumerate(sc["tracks"]) if t["kind"] == kind and not t.get("plan") and t["items"] and all(lane_kind(x.get("type")) == k for x in t["items"])
             and not (kind == "visual" and magnet(sc, t))]
     idx = mine[-1] + 1 if mine else (len(kinds) - kinds[::-1].index("visual") if kind == "visual" and "visual" in kinds else len(kinds))
     base = track or {"text": "Text", "audio": "Sounds", "media": "Images" if typ == "image" else "Motion" if typ == "video" else "Shapes"}[k]
@@ -1395,6 +1432,7 @@ def carry(base, cur, new):
     (then Claude was asked); an item the user added goes in on its own track; one the user deleted stays out unless the
     new draft changed it. Returns (scene, how many changes were kept)."""
     out = copy.deepcopy(new)
+    base, cur = ({**x, "tracks": [t for t in x["tracks"] if not t.get("plan")]} for x in (base, cur))   # plan rows: from the new overlays.json only
     b2c, b2n = _pairs(base, cur, 0.05), _pairs(base, out)
     tr_of = {id(i): t for t in out["tracks"] for i in t["items"]}
     in_base = {id(c) for c in b2c.values()}
@@ -1531,6 +1569,42 @@ def demo():
         assert "cut" not in vt[0] and vt[1]["cut"]["before"] == {"reason": "by hand", "words": "", "dur": 1} and vt[2]["cut"]["before"]["dur"] == 0.5
         assert not vt[0].get("locked") and v["duration"] == 4.5 and [t["name"] for t in v["tracks"]] == ["Video", "Text", "Text 2"]
         assert v["tracks"][2]["hidden"] and v["tracks"][1]["items"][0]["text"] == "Yo", v["tracks"]
+        # overlays.json: a plan track per row, top row last (drawn on top), on the cut's clock; never staged for the render
+        (e / ".scene" / "ov").mkdir(parents=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x36", "-frames:v", "1", str(e / ".scene/ov/b1.jpg")], check=True)
+        jsave(e / "overlays.json", {"version": 1, "rows": [{"id": "overlays", "name": "Overlays"}, {"id": "views", "name": "Video"}], "items": [
+            {"id": "b1", "row": "overlays", "name": "Film", "start": 2.5, "end": 4, "thumb": ".scene/ov/b1.jpg", "ref": {"list": "beats", "i": 1}},
+            {"id": "b2", "row": "views", "name": "Face", "start": 0, "end": 1, "thumb": None, "ref": {"list": "beats", "i": 0}},
+            {"id": "b3", "row": "views", "name": "Gone", "start": 1.2, "end": 1.8, "thumb": None, "ref": {"list": "beats", "i": 2}}]})
+        pv = from_video(e, "take.mp4", gone=[[1, 2]])
+        pt = [t for t in pv["tracks"] if t.get("plan")]
+        assert [t["name"] for t in pv["tracks"]] == ["Video", "Video", "Overlays"] and pv["tracks"][-1] is pt[-1] and not magnet(pv, pt[0]), pv["tracks"]
+        film, face = pt[1]["items"][0], pt[0]["items"]
+        assert (film["type"], film["start"], film["end"], film["plan_id"], film["ref"]) == ("image", 1.5, 3, "b1", {"list": "beats", "i": 1}), film
+        assert [(i["type"], i["plan_id"]) for i in face] == [("shape", "b2")], "no thumb: a shape; inside a cut piece: left out"
+        assert validate(pv) and lane(pv, "image", 1.5, 3)[0] not in {t["id"] for t in pt}, "a new picture never lands on a plan row"
+        _, ppf = stage(e, pv)
+        staged = jload(ppf)
+        assert not any(t.get("plan") for t in staged["tracks"]) and "b1" not in staged["assets"] and not (e / ".scene/pub/a/b1.jpg").exists()
+        assert (film["x"], film["y"], film["w"], film["h"]) == (160, 284, 320, 568) and "plan_presets" not in pv, "v1: the whole frame, no presets"
+        # v2: a box is the item's place (centre x/y), kind/camShape/preset kept, presets carried for the Layout panel
+        v2 = jload(e / "overlays.json")
+        v2.update(version=2, rows=[{"id": "you", "name": "You"}, *v2["rows"]], presets={"bubble-br": {"group": "Camera Bubble", "label": "Bubble",
+                  "cam": [1640, 800, 220, 220], "camShape": "round"}})
+        v2["items"] += [{"id": "you-1", "row": "you", "kind": "camera", "name": "You", "start": 2.5, "end": 4, "thumb": None, "box": [1560, 330, 240, 380],
+                         "camShape": "card", "preset": None, "ref": {"list": "beats", "i": 1, "j": 2}}]
+        v2["items"][0]["box"] = [100, 50, 200, 100]
+        jsave(e / "overlays.json", v2)
+        p2 = from_video(e, "take.mp4", gone=[[1, 2]])
+        you = next(t for t in p2["tracks"] if t["id"] == "plan-you")["items"][0]
+        f2 = next(t for t in p2["tracks"] if t["id"] == "plan-overlays")["items"][0]
+        assert (you["x"], you["y"], you["w"], you["h"], you["kind"], you["camShape"], you["preset"]) == (1680, 520, 240, 380, "camera", "card", None), you
+        assert (f2["x"], f2["y"], f2["w"], f2["h"]) == (200, 100, 200, 100) and p2["plan_presets"]["bubble-br"]["camShape"] == "round", f2
+        assert [t["id"] for t in p2["tracks"] if t.get("plan")][-1] == "plan-you" and validate(p2), "You is the top row"
+        moved = copy.deepcopy(pv)
+        moved["tracks"][-1]["items"][0]["start"] = 2   # Max moves the film; the next draft's overlays.json is what counts
+        assert carry(pv, moved, pv)[0]["tracks"][-1]["items"][0]["start"] == 1.5
+        (e / "overlays.json").unlink()
         # Claude's changes: marked by "claude", the page's touch clears it; diff undoes and redoes any change
         back = apply(s4, diff(s4, sc), e)
         assert [[{k: i.get(k) for k in ("id", "start", "end", "x", "in")} for i in t["items"]] for t in back["tracks"]] == \
