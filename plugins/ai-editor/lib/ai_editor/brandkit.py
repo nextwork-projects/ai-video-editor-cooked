@@ -577,8 +577,9 @@ White, lower case, one word at a time.
     assert job_state()["state"] == "failed" and "not installed" in job_state()["why"]
     start_job(url="example.com", cli=shutil.which("true") or "true", wait=True)
     assert job_state()["state"] == "failed" and "without writing" in job_state()["why"], job_state()
-    fake = tmp / "fake-claude"
-    fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > args.txt\nprintf '## Colours\\n- Accent: #112233\\n' > BRAND.draft.md\n", encoding="utf-8")
+    fake = tmp / "fake-claude.py"   # Python, not sh: Windows runs it too (launcher.plan)
+    fake.write_text("import sys\nfrom pathlib import Path\nPath('args.txt').write_text('\\n'.join(sys.argv[1:]), encoding='utf-8')\n"
+                    "Path('BRAND.draft.md').write_text('## Colours\\n- Accent: #112233\\n', encoding='utf-8')\n", encoding="utf-8")
     fake.chmod(0o755)
     start_job(url="https://example.com", images=[{"name": "shot.png", "data": base64.b64encode(b"png").decode()}], cli=str(fake), wait=True)
     assert job_state()["state"] == "done" and state()["draft"].startswith("## Colours"), job_state()

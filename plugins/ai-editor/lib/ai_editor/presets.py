@@ -533,13 +533,15 @@ def demo():
     rr.failed["k2"] = (time.time() - FAIL_TTL_S - 1, "old")
     assert rr.error("k2") is None and rr.want("k2", {}) is None and "k2" in rr.queue
     global render_batch
-    real_rb, render_batch = render_batch, lambda b: 1 / 0
+    def crash(b):   # a render that throws: the thread must not die with busy set
+        raise RuntimeError("demo: a render that crashes on purpose")
+    real_rb, render_batch = render_batch, crash
     rr2 = Renderer()
     rr2.queue = {"k3": {}}
     rr2.busy = True
     rr2._run()
     render_batch = real_rb
-    assert not rr2.busy and rr2.error("k3").startswith("ZeroDivisionError"), rr2.failed
+    assert not rr2.busy and rr2.error("k3").startswith("RuntimeError: demo:"), rr2.failed
     # the cache is capped
     cd = cache_dir()
     cd.mkdir(parents=True)
