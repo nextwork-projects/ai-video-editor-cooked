@@ -78,16 +78,16 @@ def main():
     fake = serve(Fake)
     os.environ["COOKED_CAROUSELS_URL"] = f"http://127.0.0.1:{fake.server_address[1]}"
 
-    # the latest render (the draft on the page) and its words
+    # the clean cut and its words, even with a render on the page (a render has captions burned in)
     f, srv = edit("talk", ["review/v-edit2.mp4", "words.json", "cut.mp4"])
     assert call(srv, "/carousel/health") == (200, {"ok": True})
     code, j = call(srv, "/carousel", {})
     assert code == 200 and j["url"] == "carousels://open?c=talk&v=edit", (code, j)
-    assert GOT[-1] == {"video": str((f / "review" / "v-edit2.mp4").resolve()), "words": str((f / "words.json").resolve()),
+    assert GOT[-1] == {"video": str((f / "cut.mp4").resolve()), "words": str((f / "words.json").resolve()),
                        "title": "My edit", "slug": "talk", "source": "cooked", "edit": str(f.resolve())}, GOT[-1]
     assert OPENED == ["carousels://open?c=talk&v=edit"], OPENED
 
-    # no render on disk: cut.mp4, and no words.json: null
+    # cut.mp4 and no words.json: null
     f, srv2 = edit("cutonly", ["cut.mp4"])
     assert call(srv2, "/carousel", {})[0] == 200
     assert GOT[-1]["video"] == str((f / "cut.mp4").resolve()) and GOT[-1]["words"] is None and GOT[-1]["slug"] == "cutonly", GOT[-1]

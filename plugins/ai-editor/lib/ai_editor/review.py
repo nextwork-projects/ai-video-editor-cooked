@@ -2937,11 +2937,13 @@ def carousels_up():
 
 
 def carousel_body(folder, d):
-    """What the Carousels app gets: the draft on the page (the latest render on the edit), else cut.mp4, and the
-    words timed to it."""
-    v, w = Path(d.get("video") or "-"), Path(d.get("transcript") or "-")
-    if d.get("raw") or not v.is_file():   # the raw take is not what the words are timed to
-        v, w = folder / "cut.mp4", folder / "words.json"
+    """What the Carousels app gets: cut.mp4 and words.json (clean frames: a render has its captions burned in,
+    and the app puts its own on), else the draft on the page and the words timed to it."""
+    v, w = folder / "cut.mp4", folder / "words.json"
+    if not v.is_file():
+        v, w = Path(d.get("video") or "-"), Path(d.get("transcript") or "-")
+    if d.get("raw") and v != folder / "cut.mp4":   # the raw take is not what the words are timed to
+        return None
     if not v.is_file():
         return None
     if not w.is_file():
