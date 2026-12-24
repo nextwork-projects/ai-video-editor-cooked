@@ -2,6 +2,10 @@
 
 What changed for every user, newest first.
 
+## ai-editor 2.7.68, creator-teardown 2.7.68 (2026-12-04)
+- The Text panel has a Font dropdown, each font shown in its own face. Pick one and every new text uses it; with a text picked, it changes that text's font at once (Undo puts it back). Before, the font was only in Properties after adding a text.
+- A copy of a timeline (+ Duplicate or + Trial reel) can be deleted: its tab has an × on hover. The toast has Undo to bring it back, edits and all. Versions Claude made don't show the ×.
+
 ## ai-editor 2.7.67, creator-teardown 2.7.67 (2026-11-28)
 - The window title and the Making count only count videos a Claude is working on. Before, every unfinished folder in edits/ counted ("Making 38" with nothing running). Videos nobody is on now say Stopped.
 - cooked. has an app icon. Setup puts cooked. in ~/Applications on a Mac: double-click it and the editor opens in its own window, with the pan icon in the Dock (right-click it, Options, Keep in Dock). A second click brings the window back instead of opening another. Open several cooked. pages at once as tabs: New Tab (⌘T) or the + in the tab bar, New Window (⌘N), and a video's editor opens as a new tab. Drag a tab out to make it its own window; Window > Merge All Windows puts them back together. The page keeps running after you close the window, and links to other sites open in your browser. On Linux, cooked. is in the applications menu.
