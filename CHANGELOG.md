@@ -2,6 +2,10 @@
 
 What changed for every user, newest first.
 
+## ai-editor 2.7.71, creator-teardown 2.7.71 (2026-12-25)
+- A page Claude opens (the home page, or a video's editor when a draft is ready) opens as a tab of the cooked. app's window, or brings back the tab already on it. Before, it opened in your default browser as a window of its own, which some browsers (Aside) cannot put in full screen. Without the cooked. app, pages still open in your browser.
+- View > Enter Full Screen (⌃⌘F) in the cooked. app. Before, the app had no full screen menu item, so ⌃⌘F did nothing.
+
 ## ai-editor 2.7.67, creator-teardown 2.7.67 (2026-11-28)
 - The window title and the Making count only count videos a Claude is working on. Before, every unfinished folder in edits/ counted ("Making 38" with nothing running). Videos nobody is on now say Stopped.
 - cooked. has an app icon. Setup puts cooked. in ~/Applications on a Mac: double-click it and the editor opens in its own window, with the pan icon in the Dock (right-click it, Options, Keep in Dock). A second click brings the window back instead of opening another. Open several cooked. pages at once as tabs: New Tab (⌘T) or the + in the tab bar, New Window (⌘N), and a video's editor opens as a new tab. Drag a tab out to make it its own window; Window > Merge All Windows puts them back together. The page keeps running after you close the window, and links to other sites open in your browser. On Linux, cooked. is in the applications menu.

@@ -3,7 +3,9 @@
 // page's address (that starts the page server when none runs) and shows it in a WKWebView. A second double-click or
 // a Dock click brings the window back instead of opening another. Pages of cooked. (127.0.0.1) open as tabs of the
 // app (File > New Tab ⌘T, New Window ⌘N; drag a tab out for a window of its own, Window > Merge All Windows to join
-// them); every other link opens in the default browser. Self-check: `cooked --check` exits 0.
+// them); every other link opens in the default browser. A cooked. page Claude opens (`open -a cooked.app <url>`,
+// askhook.open_page) comes in as a tab of the open window, or brings forward the tab already on it. Every window can go
+// full screen (the green button, View > Enter Full Screen ⌃⌘F). Self-check: `cooked --check` exits 0.
 import Cocoa
 import WebKit
 
@@ -40,6 +42,7 @@ final class Page: NSObject, WKUIDelegate, WKNavigationDelegate, WKDownloadDelega
         window.title = "cooked."
         window.tabbingIdentifier = "cooked"   // every window of the app can be a tab of another
         window.tabbingMode = .automatic
+        window.collectionBehavior.insert(.fullScreenPrimary)   // the green button and ⌃⌘F, tabs and all
         window.isReleasedWhenClosed = false
         window.contentView = web
         window.delegate = self
@@ -162,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var main: Page?
     var pages: [Page] = []
     var home: URL?   // the home page's address, for New Tab and New Window
+    var launched = false, waiting: [URL] = []   // pages asked for before the first window was up
     let config: WKWebViewConfiguration = {
         let c = WKWebViewConfiguration()
         c.preferences.javaScriptCanOpenWindowsAutomatically = true
@@ -218,6 +222,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if p.window.frame.origin == .zero { p.window.center() }
         p.show()
         load(p)
+        launched = true
+        let w = waiting
+        waiting = []
+        w.forEach(show)
+    }
+
+    /// `open -a cooked.app <url>` (askhook.open_page: Claude opening the home page or a video's editor): cooked.'s pages
+    /// as tabs of the window in front, never a window of their own. Other addresses go to the browser.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if !launched { waiting += urls; return }
+        urls.forEach(show)
+    }
+
+    /// The tab already on that page (same server: host and port) comes forward, else a new tab.
+    func show(_ u: URL) {
+        guard isLocal(u), ["http", "https"].contains(u.scheme ?? "") else { NSWorkspace.shared.open(u); return }
+        if let p = pages.first(where: { $0.web.url?.host == u.host && $0.web.url?.port == u.port }) {
+            if p.web.url != u { p.web.load(URLRequest(url: u)) }
+            p.show()
+            return
+        }
+        let front = pages.first(where: { $0.window === NSApp.keyWindow }) ?? main ?? pages.first
+        open(u, tabOf: front?.window)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -252,7 +279,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu("View", [("Reload", #selector(reload(_:)), "r"), ("Back", #selector(goBack(_:)), "["),
                       ("Forward", #selector(goForward(_:)), "]"), ("-", nil, ""),
                       ("Show Tab Bar", #selector(NSWindow.toggleTabBar(_:)), ""),
-                      ("Show All Tabs", #selector(NSWindow.toggleTabOverview(_:)), "\\")])
+                      ("Show All Tabs", #selector(NSWindow.toggleTabOverview(_:)), "\\"), ("-", nil, ""),
+                      ("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f")])
+        bar.items.last?.submenu?.items.last?.keyEquivalentModifierMask = [.control, .command]   // ⌃⌘F, as in every Mac app
         menu("Window", [("Minimize", #selector(NSWindow.miniaturize(_:)), "m"), ("-", nil, ""),
                         ("Show Previous Tab", #selector(NSWindow.selectPreviousTab(_:)), "{"),
                         ("Show Next Tab", #selector(NSWindow.selectNextTab(_:)), "}"),

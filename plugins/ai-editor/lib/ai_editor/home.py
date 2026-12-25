@@ -76,7 +76,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import webbrowser
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -3247,7 +3246,7 @@ def serve(root=None, port=None, open_browser=True):
     url = running()
     if url:
         if open_browser:
-            webbrowser.open(url)
+            askhook.open_page(url)
         return None, url
     token = stable_token()
     srv = bind(make_handler(token), port)
@@ -3266,7 +3265,7 @@ def serve(root=None, port=None, open_browser=True):
     except Exception:
         pass
     if open_browser:
-        webbrowser.open(url)
+        askhook.open_page(url)
     return srv, url
 
 
