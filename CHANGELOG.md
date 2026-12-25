@@ -2,6 +2,9 @@
 
 What changed for every user, newest first.
 
+## ai-editor 2.7.70, creator-teardown 2.7.70 (2026-12-24)
+- Every version tab has its own timeline. A trial reel or any other version made from its own edit (its cut, captions, cards, texts and sounds) shows each of them as items above the timeline, like the main draft, and the export renders that timeline. Before, a version was one flat video clip, so nothing in it could be moved or changed. Versions you already have are rebuilt the first time you open their tab, and a new render of a version keeps the changes you made on the old one.
+
 ## ai-editor 2.7.67, creator-teardown 2.7.67 (2026-11-28)
 - The window title and the Making count only count videos a Claude is working on. Before, every unfinished folder in edits/ counted ("Making 38" with nothing running). Videos nobody is on now say Stopped.
 - cooked. has an app icon. Setup puts cooked. in ~/Applications on a Mac: double-click it and the editor opens in its own window, with the pan icon in the Dock (right-click it, Options, Keep in Dock). A second click brings the window back instead of opening another. Open several cooked. pages at once as tabs: New Tab (⌘T) or the + in the tab bar, New Window (⌘N), and a video's editor opens as a new tab. Drag a tab out to make it its own window; Window > Merge All Windows puts them back together. The page keeps running after you close the window, and links to other sites open in your browser. On Linux, cooked. is in the applications menu.

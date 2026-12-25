@@ -93,6 +93,7 @@ import base64
 import contextlib
 import difflib
 import filecmp
+import glob
 import hashlib
 import hmac
 import io
@@ -1645,24 +1646,86 @@ def scene_base(folder, name):
     return folder / ".scene" / (name[:-len(".json")] + ".base.json")
 
 
-def scene_new_draft(folder, d, sc):
+def plan_of(video, also=()):
+    """The plan an MP4 was rendered from: plan*.json beside it when it is that plan's render*.mp4 (or its .cut copy) and
+    neither changed since (render*.plan.json, render*.stamp.json). also: other renders to try (a version's own folder,
+    its render before review.py copied it), which count only when they are the same size as video. None when none is."""
+    v = Path(video)
+    for r in (v, *map(Path, also)):
+        stem = r.name[:-len(".cut.mp4")] if r.name.endswith(".cut.mp4") else r.stem
+        pf, src = r.with_name("plan" + stem[len("render"):] + ".json"), r.with_name(stem + ".mp4")
+        st = src.with_suffix(".stamp.json")
+        if not stem.startswith("render") or not pf.is_file() or not v.is_file():
+            continue
+        try:
+            if r.is_file():
+                if r != v and r.stat().st_size != v.stat().st_size:
+                    continue
+                if st.is_file() and src.is_file() and not render_stamped(src):
+                    continue   # the render changed after (finish.sh overlays): its plan would lose them
+            elif r == v or load(st)["size"] != v.stat().st_size:
+                continue   # a render backed up to Drive counts by its stamp's size
+            if src.with_suffix(".plan.json").is_file() and load(src.with_suffix(".plan.json")) != load(pf):
+                continue   # the plan changed after this render
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        return str(pf.resolve())
+    return None
+
+
+def alt_plan(folder, a):
+    """A version's plan: the one it was posted with, else (a version posted before 2.7.70, or with only --video) the plan of
+    a render the same size as its MP4 in a folder beside the edit (<edit>-t1/, <edit>-hook2/, the trial-reels layout)."""
+    if a.get("plan") and Path(a["plan"]).is_file():
+        return a["plan"]
+    folder = Path(folder)
+    near = [r for x in sorted(folder.parent.glob(glob.escape(folder.name) + "-*")) if x.is_dir()
+            for r in sorted({*x.glob("render*.mp4"), *(f.with_name(f.name[:-len(".stamp.json")] + ".mp4") for f in x.glob("render*.stamp.json"))})]
+    return plan_of(a.get("video") or "-", near)
+
+
+def alt_scene(folder, a):
+    """A version as a scene: its plan (alt_plan) through scene.from_plan in the plan's own folder, so its cut, captions,
+    cards, texts and sounds are items on the timeline (scene.moved points every file at this edit), else its MP4 as one
+    clip. Marked with the MP4 it was built for (built), so a new render of the version is noticed."""
+    sc, pf = None, alt_plan(folder, a)
+    if pf:
+        own = Path(pf).parent
+        try:
+            sc = scene.from_plan(own, load(Path(pf)), sounds=placed_raw(own) if own.resolve() != Path(folder).resolve() else None,
+                                 library=sfx_mod().library_dir())
+            sc = scene.moved(sc, own, folder, scene.name_of(a["name"])[len("scene."):-len(".json")])
+        except Exception as e:   # noqa: BLE001  any refusal (split, board, cover, cutouts) or failure: the version's MP4
+            print(f"scene: from-plan ({a['name']}): {e}; the version as a video instead", file=sys.stderr)
+            sc = None
+    sc = sc or scene.from_video(folder, Path(a["video"]))
+    sc["built"] = {"video": str(a.get("video") or ""), **({"plan": pf} if pf else {})}
+    return sc
+
+
+def scene_new_draft(folder, d, sc, alt=None):
     """A new draft came in on a scene made for an older one (a render, not round --scene, which answers in the scene
     itself): the scene is built again from the new draft, so everything the draft has is on the timeline, and every change
     the user made on the old one is carried over (scene.carry). A scene from before 2.7.50 has no base to compare with:
-    a flat one (only the old draft's MP4) is built again, any other is kept and marked as this draft's."""
-    built, video = sc.get("built"), str(d.get("video") or "")
-    if d.get("scene_from") or (built or {}).get("video") == video:
+    a flat one (only the old draft's MP4) is built again, any other is kept and marked as this draft's. alt: a version
+    (review.json alts) and its own scene, the same way; a flat one is built again too once its plan is found."""
+    a = next((x for x in d.get("alts") or [] if x["name"] == alt), None) if alt else None
+    if alt and not a:
         return sc
-    bp = scene_base(folder, scene.NAME)
+    built, video = sc.get("built"), str((a or d).get("video") or "")
+    if (not alt and d.get("scene_from")) or (built or {}).get("video") == video:
+        return sc
+    name = scene.name_of(alt)
+    bp = scene_base(folder, name)
     if not built:
         flat = all(i.get("type") == "video" and str((sc["assets"].get(i.get("asset")) or {}).get("src", "")).startswith("review/")
                    for t in sc["tracks"] for i in t["items"])
         old = {(sc["assets"].get(i.get("asset")) or {}).get("src") for t in sc["tracks"] for i in t["items"]}
-        if not (flat and old and not any(video.endswith(str(o)) for o in old)):
-            sc["built"] = {"video": video, "round": [d.get("stage"), d.get("round")]}
+        if not (flat and old and (not any(video.endswith(str(o)) for o in old) or alt and alt_plan(folder, a))):
+            sc["built"] = {"video": video, **({} if alt else {"round": [d.get("stage"), d.get("round")]})}
             scene.jsave(bp, sc)
-            return scene.save(folder, sc)
-    new = main_scene(folder, d)
+            return scene.save(folder, sc, name)
+    new = alt_scene(folder, a) if alt else main_scene(folder, d)
     kept = 0
     if built and bp.is_file():
         try:
@@ -1674,8 +1737,9 @@ def scene_new_draft(folder, d, sc):
         new_kept = new
     scene.jsave(bp, new)
     new_kept["carried"] = {"n": kept, "round": [d.get("stage"), d.get("round")]}
-    print(f"scene: draft {d.get('round')} is on the timeline; {kept} of your changes on the old one kept", file=sys.stderr)
-    return scene.save(folder, new_kept)
+    what = f"version {alt}" if alt else f"draft {d.get('round')}"
+    print(f"scene: {what} is on the timeline; {kept} of your changes on the old one kept", file=sys.stderr)
+    return scene.save(folder, new_kept, name)
 
 
 def scene_for(folder, d, alt=None):
@@ -1694,23 +1758,19 @@ def scene_for(folder, d, alt=None):
                 sc = scene.save(folder, sc, name)
                 if grown:
                     print(f"scene: {name}: footage grown to cover the frame (no black edge): {', '.join(grown)}", file=sys.stderr)
-            if not alt:
-                sc = scene_new_draft(folder, d, sc)
+            sc = scene_new_draft(folder, d, sc, alt)
             k = f"{folder}|{name}"
             if any(a.get("proxy") and not (folder / a["proxy"]).is_file() for a in sc["assets"].values()) and not PROXY_BUSY.get(k):
                 PROXY_BUSY[k] = threading.Thread(target=lambda: (scene.ensure_proxies(folder, sc), PROXY_BUSY.pop(k, None)), daemon=True)
                 PROXY_BUSY[k].start()   # a copy lost (a clone, a cleanup): made again once
             return sc
-        sc = None
         if alt:   # another version (a trial reel): its own plan when it has one, else its MP4 as a clip
             a = next((a for a in d.get("alts") or [] if a["name"] == alt), None)
             if not a:
                 raise scene.SceneError(f"no version {alt}")
-            try:
-                sc = scene.from_plan(folder, load(Path(a["plan"]))) if a.get("plan") and Path(a["plan"]).is_file() else None
-            except Exception as e:   # noqa: BLE001
-                print(f"scene: from-plan ({alt}): {e}; the version as a video instead", file=sys.stderr)
-            sc = scene.save(folder, sc or scene.from_video(folder, Path(a["video"])), name)
+            sc = alt_scene(folder, a)
+            scene.jsave(scene_base(folder, name), sc)
+            sc = scene.save(folder, sc, name)
         if not alt:
             sc = main_scene(folder, d)
             scene.jsave(scene_base(folder, name), sc)
@@ -4956,10 +5016,12 @@ def cmd_alt(a, folder):
     plan = getattr(a, "plan", None)
     checks = draft_gate(folder, a.video, d0["stage"], d0.get("stills"), a, plan=plan, items=bool(plan))
 
+    own = str(Path(plan).resolve()) if plan else plan_of(a.video)   # its timeline on the page (alt_scene), not one clip
+
     def f(d):
         d["alts"] = [x for x in d.get("alts") or [] if x["name"] != a.name] + [
             {"name": a.name, "video": keep(folder, a.video, d["stage"], d["round"], a.name), "checks": checks,
-             "transcript": str(Path(a.transcript).resolve()) if a.transcript else None,
+             "transcript": str(Path(a.transcript).resolve()) if a.transcript else None, **({"plan": own} if own else {}),
              **({"trial": True} if getattr(a, "trial", False) else {})}]
         log_round(d)
         return d
@@ -6003,6 +6065,46 @@ def demo_layers(tmp):
     sv = scene_for(f, {**d, "alts": [{"name": "t1", "video": str(base)}]}, "t1")
     assert (f / "scene.t1.json").is_file() and not (f / scene.NAME).exists() and [t["name"] for t in sv["tracks"]] == ["Video"], sv["tracks"]
     assert "scene.t1.json" in hand_files(f) and scene_out(f, sv, "t1")["assets"]["draft"]["url"].endswith("&alt=t1")
+    # a version rendered from its own plan (trial-reels: <edit>-t2/plan.json, render.mp4) is that plan's timeline, not one clip:
+    # found by its render's size even posted with only --video, built in its own folder, every file still found from here
+    v2 = tmp / "layers-t2"
+    (v2 / "images").mkdir(parents=True)
+    shutil.copy(base, v2 / "cut.mp4")
+    shutil.copy(base, v2 / "render.mp4")
+    ff("-f", "lavfi", "-i", "color=c=blue:s=16x16", "-frames:v", "1", str(v2 / "images" / "p.png"))
+    save(v2 / "images" / "o.json", {"n": 1})
+    p2 = {"video": "cut.mp4", "width": 64, "height": 36, "fps": 30, "durationInFrames": 120,
+          "texts": [{"kind": "label", "text": "Hook", "start": 0, "end": 1, "x_pct": 50, "y_pct": 30}],
+          "cards": [{"src": "images/p.png", "format": "plain", "box": [10, 10, 50, 50], "start": 1, "end": 2},
+                    {"src": "images/o.json", "format": "post", "box": [10, 10, 50, 50], "start": 2, "end": 3}]}
+    save(v2 / "plan.json", p2)
+    shutil.copy(base, f / "review" / "v-edit3-t2.mp4")
+    assert plan_of(v2 / "render.mp4") == str((v2 / "plan.json").resolve()) and plan_of(base) is None
+    d2 = {**d, "alts": [{"name": "t2", "video": str(f / "review" / "v-edit3-t2.mp4")}]}
+    s2 = scene_for(f, d2, "t2")
+    names = lambda sc: [t["name"] for t in sc["tracks"]]
+    assert {"Video", "Cards", "Text"} <= set(names(s2)) and s2["built"]["plan"] == str((v2 / "plan.json").resolve()), names(s2)
+    assert all(scene.path_of(f, a, False).is_file() for a in s2["assets"].values()), s2["assets"]
+    card = next(i for t in s2["tracks"] for i in t["items"] if i["type"] == "card")
+    assert card["card"]["src"] == "media/t2/images/o.json" and (f / "media/t2/images/o.json").is_file(), card
+    # one made flat before 2.7.70 (its MP4 as one clip, no `built`) is built again from its plan; the render backed up to
+    # Drive (only its stamp left) still counts by the stamp's size
+    scene.save(f, scene.from_video(f, f / "review" / "v-edit3-t2.mp4"), "scene.t2.json")
+    save(v2 / "render.stamp.json", {"size": (v2 / "render.mp4").stat().st_size, "mtime_ns": 0})
+    (v2 / "render.mp4").unlink()
+    assert "Text" in names(scene_for(f, d2, "t2")), "a flat version is built again from its plan"
+    # a new render of the version: built again, the hand edit on the old one carried over
+    sc2 = scene.load(f, "scene.t2.json")
+    sc2["tracks"].append({"id": "mine", "kind": "visual", "name": "Mine", "items": [{"id": "m1", "type": "text", "text": "by hand", "start": 0, "end": 1,
+                                                                                   "x": 32, "y": 18, "w": 60, "size": 4}]})
+    scene.save(f, scene.validate(scene.normalise(sc2)), "scene.t2.json")
+    shutil.copy(base, f / "review" / "v-edit4-t2.mp4")
+    d3 = {**d, "alts": [{"name": "t2", "video": str(f / "review" / "v-edit4-t2.mp4"), "plan": str(v2 / "plan.json")}]}
+    s3 = scene_for(f, d3, "t2")
+    assert s3["built"]["video"].endswith("v-edit4-t2.mp4") and "by hand" in [i.get("text") for t in s3["tracks"] for i in t["items"]], names(s3)
+    assert "Text" in names(s3)
+    (f / "scene.t2.json").unlink()
+    (f / scene_base(f, "scene.t2.json")).unlink()
     (f / "scene.t1.json").unlink()
     ran = []
 
