@@ -2922,6 +2922,67 @@ def resume_text(folder, d):
             f'python3 "{Path(__file__).resolve()}" "{folder.resolve()}" wait')
 
 
+# ---------------------------------------------------------------- Make carousel
+def carousels_url():
+    """Max's Carousels app's local server (COOKED_CAROUSELS_URL to point it elsewhere, as the test does)."""
+    return os.environ.get("COOKED_CAROUSELS_URL", "http://127.0.0.1:48700").rstrip("/")
+
+
+def carousels_up():
+    try:
+        with urllib.request.urlopen(carousels_url() + "/api/health", timeout=2) as r:
+            return r.status == 200 and json.load(r).get("ok") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def carousel_body(folder, d):
+    """What the Carousels app gets: cut.mp4 and words.json (clean frames: a render has its captions burned in,
+    and the app puts its own on), else the draft on the page and the words timed to it."""
+    v, w = folder / "cut.mp4", folder / "words.json"
+    if not v.is_file():
+        v, w = Path(d.get("video") or "-"), Path(d.get("transcript") or "-")
+    if d.get("raw") and v != folder / "cut.mp4":   # the raw take is not what the words are timed to
+        return None
+    if not v.is_file():
+        return None
+    if not w.is_file():
+        w = folder / "words.json"
+    return {"video": str(v.resolve()), "words": str(w.resolve()) if w.is_file() else None,
+            "title": d.get("name") or folder.name, "slug": folder.name, "source": "cooked", "edit": str(folder.resolve())}
+
+
+def open_url(url):
+    if sys.platform == "darwin":
+        subprocess.run(["open", url], check=False)
+
+
+def make_carousel(folder, d):
+    """Make carousel: the edit to the Carousels app, which opens on it to pick a style. (code, body) for the page."""
+    if not carousels_up():
+        return 503, {"error": "Carousels app is not running."}
+    body = carousel_body(folder, d)
+    if body is None:
+        return 400, {"error": "There is no video to make a carousel from yet."}
+    # the app opens its home page on this video, where the user picks a style and makes the carousel
+    req = urllib.request.Request(carousels_url() + "/api/start-video", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "X-Carousels": "1"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            out = json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.load(e).get("error")
+        except (ValueError, AttributeError):
+            why = None
+        return 502, {"error": why or f"The Carousels app said no ({e.code})."}
+    except (OSError, ValueError) as e:
+        return 502, {"error": f"The Carousels app did not answer: {getattr(e, 'reason', e)}"}
+    if out.get("url"):
+        open_url(out["url"])
+    return 200, {"ok": True, **out}
+
+
 # ---------------------------------------------------------------- server
 def make_handler(folder, token):
     rj = folder / "review.json"
@@ -3010,6 +3071,8 @@ def make_handler(folder, token):
                 return
             if path == "/":
                 return self.send(200, themed(HTML.read_bytes()), "text/html; charset=utf-8", cookie=True)
+            if path == "/carousel/health":   # the header's Make carousel shows only when the Carousels app runs
+                return self.send(200, {"ok": carousels_up()})
             if path == "/styles":   # the cut's Approve menu
                 try:
                     return self.send(200, edit_style_picks(folder))
@@ -3297,6 +3360,8 @@ def make_handler(folder, token):
                 return
             if shortcuts.route(self, "POST", path, {}, body):
                 return
+            if path == "/carousel":   # Make carousel: this edit into a draft in the Carousels app
+                return self.send(*make_carousel(folder, load(rj)))
             if path == "/theme":   # the toggle: one choice for the window and every review page
                 try:
                     set_theme(body.get("theme"))
