@@ -2958,16 +2958,17 @@ def open_url(url):
 
 
 def make_carousel(folder, d):
-    """Make carousel: the edit to the Carousels app, which opens on its draft. (code, body) for the page."""
+    """Make carousel: the edit to the Carousels app, which opens on it to pick a style. (code, body) for the page."""
     if not carousels_up():
         return 503, {"error": "Carousels app is not running."}
     body = carousel_body(folder, d)
     if body is None:
         return 400, {"error": "There is no video to make a carousel from yet."}
-    req = urllib.request.Request(carousels_url() + "/api/from-video", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"}, method="POST")
+    # the app opens its home page on this video, where the user picks a style and makes the carousel
+    req = urllib.request.Request(carousels_url() + "/api/start-video", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "X-Carousels": "1"}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:   # the app pulls frames from the video first
+        with urllib.request.urlopen(req, timeout=20) as r:
             out = json.load(r)
     except urllib.error.HTTPError as e:
         try:

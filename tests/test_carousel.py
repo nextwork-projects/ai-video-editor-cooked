@@ -41,6 +41,7 @@ class Fake(BaseHTTPRequestHandler):
         self.reply(200, {"ok": True}) if self.path == "/api/health" else self.reply(404, {})
 
     def do_POST(self):
+        assert self.path == "/api/start-video" and self.headers.get("X-Carousels") == "1", (self.path, dict(self.headers))
         GOT.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         if GOT[-1]["slug"] == "bad":
             return self.reply(400, {"error": "no frames"})
