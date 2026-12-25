@@ -93,8 +93,14 @@ is behind the letters (CSS text-shadow); on a picture, clip or shape it is behin
   (minus the ones mixed in), a track per lane (a hidden or muted lane is a hidden or muted track).
 - Every version (a trial reel, any other version, a tab each above the timeline, review.json `alts`) is its own scene in
   `<edit>/scene.<alt>.json` (`scene.name_of`: a name with characters other than letters, digits, - and _ becomes those
-  plus a short hash). It is made the same way: `from_plan` when the version has its own `plan`, else `from_video` with
-  its MP4 as one clip (the main draft's texts.json, sounds.json and overrides.json are the main draft's only). The
+  plus a short hash). It is made the same way (`review.py alt_scene`): `from_plan` when the version has its own plan,
+  else `from_video` with its MP4 as one clip (the main draft's texts.json, sounds.json and overrides.json are the main
+  draft's only). Its plan: `alt --plan`, else the plan of the render it was posted from (`plan_of`: `<dir>/plan.json`
+  beside `<dir>/render.mp4`, unchanged since), else a render the same size in a folder beside the edit (`<edit>-t1/`,
+  its render's stamp when the MP4 went to Drive). `from_plan` runs in the plan's own folder (its decisions.json,
+  words, sounds.json) and `scene.moved` points every file back at it from the edit. A version with no `built` and only
+  its MP4 (made before 2.7.70) is built again once its plan is found; a new render of a version (another MP4 under the
+  same name) is built again with the user's changes carried over (`scene.carry`, `.scene/scene.<alt>.base.json`). The
   routes take the version: `GET /scene?alt=`, `/scene/asset/<id>?alt=`, `POST /scene/ops {"ops", "alt"}`,
   `POST /export {"alt"}` (saved as `<download name> - <alt>.mp4`, `/export`'s `alt` says which). The page swaps the
   scene when the version changes, with no reload, and keeps an undo history per version.

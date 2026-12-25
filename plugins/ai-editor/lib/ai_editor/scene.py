@@ -860,6 +860,39 @@ def from_plan(edit, plan=None, sounds=None, library=None, proxies=True, frame_it
     return sc
 
 
+def moved(sc, frm, to, tag):
+    """A scene built in another folder (a version's own edit, alt_scene) made to play from `to`: every file src that
+    was relative to `frm` points at the same file (relative when it is inside `to`, else its full path), each proxy gets
+    the version's own name (`tag`) under .scene/, and the files a card names itself are linked into to/media/<tag>/."""
+    frm, to = Path(frm), Path(to)
+    for a in sc["assets"].values():
+        if not Path(a["src"]).is_absolute():
+            a["src"] = rel(to, frm / a["src"])
+        if a.get("proxy"):
+            a["proxy"] = f".scene/{tag}-{Path(a['proxy']).name}"
+
+    def walk(x):
+        if isinstance(x, dict):
+            return {k: walk(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        if isinstance(x, str) and re.fullmatch(r'[^"/][^"]*\.[A-Za-z0-9]{2,5}', x) and ".." not in Path(x).parts and (frm / x).is_file():
+            dst = Path("media") / tag / x
+            if not (to / dst).is_file():
+                (to / dst).parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.link((frm / x).resolve(), to / dst)
+                except OSError:
+                    shutil.copy2(frm / x, to / dst)
+            return dst.as_posix()
+        return x
+    for tr in sc["tracks"]:
+        for it in tr["items"]:
+            if it["type"] == "card":
+                it["card"] = walk(it["card"])
+    return sc
+
+
 def lane_name(name, n):
     return name if not n else f"{name} {n + 1}"
 
