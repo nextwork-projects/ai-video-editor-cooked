@@ -347,6 +347,39 @@ def live(kind=None):
     return [d["url"] for d in live_pages(kind)]
 
 
+def cooked_app(home_dir=None):
+    """The cooked. app setup built on this Mac (~/Applications/cooked.app, its program compiled, not the browser
+    script), or None."""
+    app = Path(home_dir or Path.home()) / "Applications" / "cooked.app"
+    try:
+        exe = (app / "Contents" / "MacOS" / "cooked").read_bytes()[:4]
+    except OSError:
+        return None
+    return app if exe in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe") else None
+
+
+def open_page(url, os_name=None, run=None, home_dir=None, env=None):
+    """A cooked. page in a tab of the cooked. app's window when the app is built on this Mac, else the default
+    browser (which opens a window of its own there). Never the app with a test's own AI_EDITOR_HOME: a test server
+    must not open its page in the user's app. True when it opened."""
+    import platform
+    import subprocess
+    import webbrowser
+    env = os.environ if env is None else env
+    h = Path(home_dir or Path.home())
+    own = env.get("AI_EDITOR_HOME", "").strip()
+    mine = not own or Path(own).expanduser().resolve() == (h / ".ai-video-editor").resolve()
+    app = cooked_app(home_dir) if mine and (os_name or platform.system()) == "Darwin" else None
+    if app and url.startswith(("http://127.0.0.1:", "http://localhost:")):
+        argv = ["open", "-a", str(app), url]
+        try:
+            if (run or (lambda a: subprocess.run(a, capture_output=True, timeout=30).returncode == 0))(argv):
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return webbrowser.open(url)
+
+
 def edit_name(edit):
     """A video's name as Your videos shows it: the editor's label or name, else its folder's name."""
     try:
@@ -861,6 +894,28 @@ def demo():
     srv.shutdown()
     srv.server_close()
     shutil.rmtree(tmp, ignore_errors=True)
+    # a cooked. page opens as a tab of the cooked. app (built), else in the browser
+    import webbrowser
+    ran, real = [], webbrowser.open
+    webbrowser.open = lambda u: ran.append(("browser", u)) or True
+    try:
+        app = tmp / "Applications" / "cooked.app" / "Contents" / "MacOS"
+        app.mkdir(parents=True)
+        (app / "cooked").write_text("#!/bin/sh\n", encoding="utf-8")   # the browser script: not the app
+        u = "http://127.0.0.1:47821/?t=x"
+        assert open_page(u, "Darwin", run=lambda a: ran.append(a) or True, home_dir=tmp, env={}) and ran[-1] == ("browser", u)
+        (app / "cooked").write_bytes(b"\xcf\xfa\xed\xfe" + b"\0" * 8)
+        assert open_page(u, "Darwin", run=lambda a: ran.append(a) or True, home_dir=tmp, env={}) and \
+            ran[-1] == ["open", "-a", str(tmp / "Applications" / "cooked.app"), u], ran[-1]
+        assert open_page("https://example.com", "Darwin", run=lambda a: ran.append(a) or True, home_dir=tmp, env={}) and \
+            ran[-1] == ("browser", "https://example.com"), "another site: the browser"
+        assert open_page(u, "Darwin", run=lambda a: False, home_dir=tmp, env={}) and ran[-1] == ("browser", u), "open failed: the browser"
+        assert open_page(u, "Darwin", run=lambda a: ran.append(a) or True, home_dir=tmp, env={"AI_EDITOR_HOME": str(tmp / "t")}) \
+            and ran[-1] == ("browser", u), "a test's own home: never the user's app"
+        assert open_page(u, "Linux", run=lambda a: ran.append(a) or True, home_dir=tmp, env={}) and ran[-1] == ("browser", u)
+    finally:
+        webbrowser.open = real
+        shutil.rmtree(tmp, ignore_errors=True)
     print("askhook demo ok")
 
 

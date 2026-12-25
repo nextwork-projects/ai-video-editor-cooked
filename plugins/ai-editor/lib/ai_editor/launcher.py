@@ -32,6 +32,7 @@ import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import askhook  # noqa: E402
 import home  # noqa: E402
 import library  # noqa: E402
 
@@ -523,7 +524,7 @@ def main(argv=None):
     if url:
         print(f"Opening your editor...\n  Already open at {url.split('?')[0]}")
         if not dry:
-            webbrowser.open(url)
+            askhook.open_page(url)
         if not window_only:
             st, text = ("listening" if home.listening() else "opened", "") if dry else connect(lib)
             print("  " + CONNECTED.get(st, f"Run this in a new Terminal window so Claude picks up your jobs:\n  {text}"))
@@ -649,8 +650,8 @@ def demo():
         print(f"{os_name:<8} new Claude: {text}")
         assert open_claude(Path("/lib/My Videos"), "x", os_name, run=lambda w, f, o: False)[0] is False, "nothing opened"
     # a page already served: its address opens again, Claude Code is not started a second time
-    opened, real = [], (home.running, webbrowser.open)
-    home.running, webbrowser.open = (lambda: "http://127.0.0.1:47821/?t=x"), opened.append
+    opened, real = [], (home.running, askhook.open_page)
+    home.running, askhook.open_page = (lambda: "http://127.0.0.1:47821/?t=x"), opened.append
     try:
         o = io.StringIO()
         with contextlib.redirect_stdout(o):
@@ -658,7 +659,7 @@ def demo():
         assert opened == ["http://127.0.0.1:47821/?t=x"] and "Already open at http://127.0.0.1:47821/" in o.getvalue()
         assert "t=x" not in o.getvalue(), "the token is not printed"
     finally:
-        home.running, webbrowser.open = real
+        home.running, askhook.open_page = real
     # "Connect Claude": the start prompt and the narrow settings layer, one terminal at a time (recorded, never run)
     real_open, ran = open_claude, []
     open_claude = lambda f, p: real_open(f, p, "Darwin", run=lambda w, fo, o: ran.append(w) or True)
@@ -678,7 +679,7 @@ def demo():
         ran.clear()
         assert connect(tmp) == ("listening", "") and not ran, "one is listening: nothing opens"
         # nextwork-editor with the window open: Claude only when nobody listens, never with --window-only
-        home.running, webbrowser.open = (lambda: "http://127.0.0.1:47821/?t=x"), (lambda u: None)
+        home.running, askhook.open_page = (lambda: "http://127.0.0.1:47821/?t=x"), (lambda u: None)
         for args, listen, want, n in (([], True, "already listening", 0), (["--window-only"], False, None, 0),
                                        ([], False, "starting in a new Terminal", 1)):
             home.update(lambda d: d.pop("connect", None))
@@ -707,7 +708,7 @@ def demo():
             assert out == "ran 2.10.0", out
             print("newest   ok: nextwork-editor runs the newest installed version")
     finally:
-        open_claude, (home.running, webbrowser.open) = real_open, real
+        open_claude, (home.running, askhook.open_page) = real_open, real
     shutil.rmtree(tmp, ignore_errors=True)
     print("launcher demo ok")
 

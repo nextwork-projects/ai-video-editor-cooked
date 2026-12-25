@@ -110,7 +110,6 @@ import time
 import uuid
 import urllib.error
 import urllib.request
-import webbrowser
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -4263,7 +4262,7 @@ def running(folder):
         return None
 
 
-OPEN = webbrowser.open   # a new browser tab (the demo swaps it)
+OPEN = askhook.open_page   # a tab of the cooked. app, else the browser (the demo swaps it)
 
 
 def taken_jobs():
@@ -6540,7 +6539,7 @@ def demo():
     assert opened == [url] * 2, "the home window holds this edit's job: it goes there itself, no second tab"
     hp.unlink()
     sf.unlink()
-    OPEN = webbrowser.open
+    OPEN = askhook.open_page
     r = get("/")
     assert b"review" in r.read() and "HttpOnly" in r.headers["Set-Cookie"]
     # the keyboard shortcuts (shortcuts.py): one table in shortcuts.js, the user's changes in $AI_EDITOR_HOME/keys.json
