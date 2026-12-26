@@ -50,6 +50,7 @@ The server listens on 127.0.0.1 only and every request needs the token in the UR
 SameSite cookie), as review.py does. The address stays the same: port 47821 (the next free one if that is
 taken, remembered in state.json) and one random token per install ($AI_EDITOR_HOME/home/token, 0600), so
 the launcher and a bookmark always open the same page.
+Phone mode (phone.py) adds this computer's Tailscale name through `tailscale serve`, still 127.0.0.1 only.
 
 Sessions: the window is shared by every Claude Code session on the computer, so each job remembers the
 session that took it (`owner`, from CLAUDE_CODE_SESSION_ID). `status` from another session never writes
@@ -95,11 +96,16 @@ import post  # noqa: E402
 import library  # noqa: E402
 import links  # noqa: E402
 import live  # noqa: E402
+import phone  # noqa: E402
 import presets  # noqa: E402
 import recipes  # noqa: E402
 from review import disposition, download_name, load, now, save, set_theme, theme, themed  # noqa: E402  (atomic write; review.py's server owns the rest)
 
 HTML = Path(__file__).with_name("home.html")
+APP_ICON = Path(__file__).with_name("cooked-app.png")   # the sizzle pan, full bleed: the phone rounds the corners
+# no start_url: the phone keeps the address it was added from, token and all (a home-screen app has no Safari cookies)
+MANIFEST = json.dumps({"name": "cooked.", "short_name": "cooked.", "display": "standalone", "background_color": "#100E0E",
+                       "theme_color": "#100E0E", "icons": [{"src": "/cooked-app.png", "sizes": "512x512", "type": "image/png"}]})
 SETUP = Path(__file__).resolve().parents[2] / "skills" / "setup" / "scripts" / "setup.py"
 UPDATE = Path(__file__).resolve().parents[2] / "skills" / "update" / "scripts" / "update.py"
 TRANSCRIBE = Path(__file__).resolve().parents[2] / "skills" / "cut" / "scripts" / "transcribe.py"
@@ -2118,8 +2124,7 @@ def make_handler(token):
             return f"ave-home-{self.server.server_address[1]}"
 
         def authorized(self):
-            host = (self.headers.get("Host") or "").split(":")[0]
-            if host not in ("127.0.0.1", "localhost"):   # DNS rebinding: another name pointing here
+            if not phone.host_ok(self.headers):   # DNS rebinding: another name pointing here (phone.py: the tailnet name)
                 return False
             q = parse_qs(urlsplit(self.path).query).get("t", [""])[0]
             c = SimpleCookie()
@@ -2145,9 +2150,11 @@ def make_handler(token):
             self.wfile.write(body)
 
         def do_GET(self):
+            path = unquote(urlsplit(self.path).path)
+            if path in ("/manifest.webmanifest", "/cooked-app.png") and phone.host_ok(self.headers):   # Add to Home Screen asks without the cookie
+                return self.send(200, APP_ICON.read_bytes(), "image/png", cache="max-age=86400") if path == "/cooked-app.png" else self.send(200, MANIFEST, "application/manifest+json")
             if not self.authorized():
                 return self.send(403, {"error": "open the page with the URL home.py printed"})
-            path = unquote(urlsplit(self.path).path)
             if askhook.route(self, "GET", path, {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}):   # Claude's questions
                 return
             if shortcuts.route(self, "GET", path):   # the keyboard shortcuts, Settings edits them (shortcuts.py)
@@ -2334,6 +2341,11 @@ def make_handler(token):
                 url = review_url(d)
                 if not url:
                     return self.send(500, {"error": "The editor did not open. Try again."})
+                if phone.from_phone(self.headers):   # the phone: the review page's own port through tailscale serve
+                    try:
+                        url = phone.phone_url(url)
+                    except phone.Off as e:
+                        return self.send(503, {"error": str(e)})
                 self.send_response(302)
                 self.send_header("Location", url)
                 self.send_header("Content-Length", "0")
@@ -2376,6 +2388,17 @@ def make_handler(token):
                     return self.send(200, {"url": post.connect_url(str(body.get("platform") or ""))})
                 except (post.NoKey, post.Refused) as e:
                     return self.send(400, {"msg": str(e)})
+            if path == "/phone":   # Settings, Open on your phone (phone.py): {"on": true|false}, or {} for how it is now
+                local = f"http://127.0.0.1:{self.server.server_address[1]}/?t={token}"
+                try:
+                    if body.get("on") is True:
+                        phone.on(local)
+                    elif body.get("on") is False:
+                        phone.off()
+                    url = phone.cfg().get("host") and phone.phone_url(local)
+                    return self.send(200, {"on": bool(url), "url": url or None, "qr": url and phone.qr_svg(url)})
+                except phone.Off as e:
+                    return self.send(200, {"on": bool(phone.cfg().get("host")), "msg": str(e)})
             if path == "/theme":   # the toggle: one choice for the window and every review page (review.py)
                 try:
                     set_theme(body.get("theme"))
@@ -3365,12 +3388,16 @@ def demo():
 
     # no token, or another Host name pointing here: nothing reads or writes
     for p, data, hdr in (("/state", None, {}), ("/key", b'{"name":"gemini","value":"AIzaX"}', {}),
-                         ("/state?t=" + tok, None, {"Host": "evil.example"})):
+                         ("/state?t=" + tok, None, {"Host": "evil.example"}), ("/manifest.webmanifest", None, {"Host": "evil.example"}),
+                         ("/state?t=" + tok, None, {"Host": "mac.tail1.ts.net", "Tailscale-User-Login": "me@x"})):   # phone mode off (phone.py)
         try:
             urllib.request.urlopen(urllib.request.Request(base + p, data, hdr, method="POST" if data else "GET"))
             raise AssertionError(f"{p} answered without the token")
         except urllib.error.HTTPError as e:
             assert e.code == 403, (p, e.code)
+    # Add to Home Screen: the manifest and the pan icon answer without the token, and carry no secret
+    assert json.loads(urllib.request.urlopen(base + "/manifest.webmanifest").read())["display"] == "standalone"
+    assert urllib.request.urlopen(base + "/cooked-app.png").read()[:4] == b"\x89PNG" and tok not in MANIFEST
     r = urllib.request.urlopen(base + "/?t=" + tok)
     page = r.read()   # the brand: pan tile, "cooked." and the pan favicon
     assert b'class="mark"' in page and b"<b>cooked.</b>" in page and b'rel="icon" href="data:image/svg+xml' in page, "brand"
