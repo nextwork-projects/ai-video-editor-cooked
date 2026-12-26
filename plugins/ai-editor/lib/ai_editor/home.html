@@ -2,8 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>cooked.</title>
+<!-- Add to Home Screen on a phone (phone.py): a standalone app with the pan icon -->
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/cooked-app.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="cooked.">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121211'/%3E%3Cg transform='translate%2810 10%29 scale%28.6875%29' fill='%23F2F0EA' color='%23F2F0EA'%3E%3Cpath d='M6 36H46C46 46 40 52 32 52H20C12 52 6 46 6 36Z'/%3E%3Cpath d='M45 36H58A3 3 0 0 1 58 42H45Z'/%3E%3Cpath d='M16 29C13 25 19 22 16 17M26 29C23 25 29 22 26 17M36 29C33 25 39 22 36 17' fill='none' stroke='currentColor' stroke-width='5' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 :root{--bg:#FAFAF9;--panel:#FFFFFF;--ink:#0C0A09;--t2:#57534E;--t3:#78716C;--t4:#A8A29E;--line:#E7E5E4;--soft:#F5F5F4;--ring:#D6D3D1;
@@ -683,6 +690,22 @@ body.rail .sbar{width:80px;padding:16px 8px;align-items:center;gap:6px}
 .rl-new .ic{width:44px;height:44px;border-radius:12px;background:var(--ink);color:var(--onink)}.rl-new:hover .ic{background:var(--ink)}.rl-new{color:var(--ink);font-weight:600;gap:6px;padding-top:4px!important}
 .rl-job .ic{height:36px;background:var(--panel);border:1px solid var(--line);position:relative;font-size:11px;font-weight:700;color:var(--ink)}.rl-job .ic svg{position:absolute;left:13px;top:5px}
 body.rail .sb-theme{margin-top:2px}
+/* a phone (phone.py): the rail is a tab bar along the bottom, clear of the home indicator; the pan, Support, Update and
+   the theme switch stay on the computer (Settings has the theme) */
+@media (max-width:760px){
+  .app{padding-top:env(safe-area-inset-top)}
+  .wrap{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+  body.rail .sbar{position:fixed;top:auto;bottom:0;left:0;right:0;z-index:60;width:auto;height:auto;flex-direction:row;align-items:flex-start;gap:0;
+    padding:6px 4px calc(6px + env(safe-area-inset-bottom));border-right:0;border-top:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+  body.rail .sbar::-webkit-scrollbar{display:none}
+  body.rail .sbar>.rl-pan,body.rail .sbar>.sb-sp,body.rail .sbar>.sb-theme,body.rail .sbar>div[style],body.rail .rl-it[onclick^="supportGo"],body.rail .rl-it[onclick^="sbUpd"]{display:none}
+  body.rail .rl-it{flex:1 1 0;width:auto;min-width:44px;font-size:11px;line-height:13px;white-space:nowrap}
+  body.rail .rl-it .ic{width:40px;height:30px}
+  body.rail .rl-new .ic{width:30px;height:30px;border-radius:9px}body.rail .rl-new{padding-top:2px!important}
+  input,textarea,select{font-size:16px!important}   /* under 16px the phone zooms the page on every tap into a field */
+  .st-qr{width:160px}
+}
+.st-qr{width:180px;border-radius:8px;overflow:hidden;align-self:flex-start}.st-qr svg{display:block;width:100%;height:auto}
 /* components: one primary and one secondary button, small sizes, the ⋯ on a picture, the menu */
 .b1,.b2{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 16px;border-radius:10px;font-size:14px;line-height:18px;font-weight:600;white-space:nowrap;flex-shrink:0;text-decoration:none}
 .b1{background:var(--ink);color:var(--onink);border:0}.b1:hover{opacity:.88}
@@ -2795,11 +2818,21 @@ function stLook(){
 // the editor's keyboard shortcuts: the same editor as the review page's "?" sheet, saved for every video (shortcuts.py)
 function stKeys(){
   return `<div class="scd" style="flex-direction:row;align-items:center;justify-content:space-between;padding:16px 20px"><div style="min-width:0"><b style="font-size:17px;line-height:22px">Keyboard shortcuts</b><div class="t2" style="white-space:normal">The keys the video editor uses. Every open video picks up a change.</div></div><button class="b2 s" onclick="kmOpen()">Edit</button></div>`}
+// cooked. on your phone through Tailscale (phone.py): tailnet only, the link and its QR code
+function stPhone(){
+  const p=ui.phone;if(!p){ui.phone={};post('/phone',{}).then(j=>{ui.phone=j;render()})}
+  const on=p&&p.on;
+  return `<div class="scd"><label class="srow" style="cursor:pointer"><div><div>Open on your phone</div><div class="t2">Through Tailscale, on your own devices only</div></div><input type="checkbox" class="st-check" ${on?'checked':''} ${p&&p.busy?'disabled':''} onchange="phoneSet(this.checked)"></label>
+    ${p&&p.msg?`<div class="t2" style="white-space:normal">${esc(p.msg)}</div>`:''}
+    ${on?`${p.qr?`<div class="st-qr">${p.qr}</div>`:''}<div class="t2" style="white-space:normal">Scan it with your phone's camera, then tap Share and Add to Home Screen. Your phone needs Tailscale on, signed in as you.</div>
+      <div class="lks"><button class="b2 s" onclick="navigator.clipboard.writeText(ui.phone.url).then(()=>toast('Link copied'))">Copy link</button></div>`:''}</div>`;
+}
+async function phoneSet(v){ui.phone={...ui.phone,busy:true};render();ui.phone=await post('/phone',{on:v});render()}
 function kmOpen(){document.getElementById('kmdlg').showModal()}
 function vSettings(){
   return `<div class="pgc"><div class="ph"><h1>Settings</h1><p>Keys, updates, where your videos live, and the look.</p></div><div class="sgrid">
     <div class="scol"><div class="scd" style="gap:16px"><div class="hd"><b>Keys</b><span class="st-lock">${ic('lock',14)}Saved on this computer only</span></div>${KEYS.map(stKey).join('')}${stModal()}</div>${stPost()}</div>
-    <div class="scol">${stUpdate()}${stSupport()}${stFolder()}${stClaude()}${stLook()}${stKeys()}${stAlerts()}
+    <div class="scol">${stUpdate()}${stSupport()}${stFolder()}${stClaude()}${stPhone()}${stLook()}${stKeys()}${stAlerts()}
       <div class="scd"><label class="srow" style="cursor:pointer"><div><div>Recent clips</div><div class="t2">From Movies, Desktop and Downloads</div></div><input type="checkbox" class="st-check" ${R&&R.scan_home?'checked':''} onchange="scanHome(this.checked)"></label>
         ${toolsRow()}</div></div></div></div>`;
 }

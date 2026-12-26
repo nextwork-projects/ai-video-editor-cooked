@@ -412,6 +412,7 @@ aside{width:var(--sidew,320px);flex-shrink:0;background:var(--panel);border-left
 .popen{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;height:34px;padding:0 12px;border-radius:9px;border:1px solid var(--line2);font-size:13px;font-weight:600;color:var(--ink)}
 body.asidex aside{display:none}body:not(.asidex) .popen{background:var(--railon)}.popen:hover{border-color:var(--ink)}
 @media (max-width:760px){.popen{display:none}body.asidex aside{display:flex}}
+@media (max-width:760px){input,textarea,select{font-size:16px!important}}   /* a phone (phone.py): under 16px it zooms the page on every tap into a note */
 .phead>span{color:var(--muted);font-size:13px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ptabs{flex-shrink:0}#pmeta{flex:1 0 auto;max-width:100%;text-align:right}   /* no room beside the tabs: its own line, never "3 not..." */
 .mhead2{display:none}

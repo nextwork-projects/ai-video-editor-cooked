@@ -87,6 +87,7 @@ While `wait` runs the page says Claude is listening; without it the notes still 
 The server listens on 127.0.0.1 only, and every request needs the random token in the URL it
 prints (then a SameSite cookie), as preview.py does: another page open in the browser cannot read
 the notes or press send.
+Phone mode (phone.py) adds this computer's Tailscale name through `tailscale serve`, still 127.0.0.1 only.
 """
 import argparse
 import base64
@@ -119,6 +120,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(1, str(Path(__file__).resolve().parent.parent))   # `from ai_editor import ...` (styleskill, taste)
 import askhook  # noqa: E402
+import phone  # noqa: E402
 import shortcuts  # noqa: E402
 import assets  # noqa: E402
 import live  # noqa: E402
@@ -2940,6 +2942,8 @@ def make_handler(folder, token):
             return f"ave-review-{self.server.server_address[1]}"   # cookies ignore ports: one per server
 
         def authorized(self):
+            if not phone.host_ok(self.headers):   # DNS rebinding: another name pointing here (phone.py: the tailnet name)
+                return False
             q = parse_qs(urlsplit(self.path).query).get("t", [""])[0]
             c = SimpleCookie()
             try:
@@ -3304,7 +3308,13 @@ def make_handler(folder, token):
                     return self.send(400, {"error": "light, dark or system"})
                 return self.send(200, {"theme": theme()})
             if path == "/home":   # the rail with the editor's window closed: start its page (home.py serve), then go there
-                return self.send(200, {"url": ensure_home()}) if ensure_home() else self.send(503, {"error": "The editor's window did not start."})
+                url = ensure_home()
+                if url and phone.from_phone(self.headers):   # the phone: the home page through tailscale serve
+                    try:
+                        url = phone.phone_url(url)
+                    except phone.Off as e:
+                        return self.send(503, {"error": str(e)})
+                return self.send(200, {"url": url}) if url else self.send(503, {"error": "The editor's window did not start."})
             if path == "/update/check":   # the rail's Check for updates: the window asks GitHub (home.py /update/check)
                 url = ensure_home()
                 if not url:
